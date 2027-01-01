@@ -46,10 +46,12 @@ namespace jasperengine::editor::platform {
         LastGpu lastGpu;                 // name empty: none yet
 
         static std::filesystem::path file(const std::filesystem::path& internalDir);
+        static std::filesystem::path lockFile(const std::filesystem::path& internalDir);
         // missing: empty; unreadable or newer: empty with `warning` set (the next save rewrites it)
         static DeviceRecords load(const std::filesystem::path& internalDir, std::string* warning = nullptr);
         bool save(const std::filesystem::path& internalDir, std::string& error) const;
-        // load, change, save as one step: a build, the window and a run's log write this file from their own threads
+        // load, change, save as one step: a build, the window and a run's log write this file from their own threads,
+        // and `jasperengine-editor build --run-device` beside an editor that has the project open, in its own process
         static bool update(const std::filesystem::path& internalDir, const std::function<void(DeviceRecords&)>& change, std::string& error);
 
         const DeviceRecord* find(const std::string& deviceId) const;

@@ -352,9 +352,14 @@ async def setup_android(ed: Editor) -> None:
 
 
 async def build_and_run(ed: Editor, **extra) -> dict:
+    """Until the run's log is at "Engine ready:": the Console has that line once the editor saved the phone's GPU in
+    devices.yaml, so no write of this run is left over what a test edits there"""
+    since = (await ed.call("read_console", limit=1))["next_cursor"]
     r = await ed.call("build_project", mode="player", platform="android", development=True, run_device=DEVICE,
                       output_dir=str(ed.scratch.root / "game-android"), timeout_seconds=600, **extra)
     ed.check_eq(r["status"], "succeeded", f"{r}")
+    ready = await ed.call("wait_for_log", since=since, categories=["device"], contains="Engine ready:", timeout_ms=30000)
+    ed.check(not ready["timed_out"], f"the phone's log: {ready}")
     return r
 
 
