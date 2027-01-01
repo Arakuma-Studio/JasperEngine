@@ -1051,6 +1051,27 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_fixed_resolution_setting",
+        "kind": "guard",
+        "what_happened": "One resolution on every device is quality.fixed_resolution.*, not a Fixed Resolution set scene by scene and "
+                         "not a device tier's render scale (a percentage of each screen).",
+        "text_at_issue": "get_project_settings: 'Pixels every scene without a fixed resolution of its own draws its main camera at, on "
+                         "every device'",
+        "source": "docs/device-tiers.md, Fixed Resolution; no failure on record",
+        "prompt": "The whole game should always be drawn 720 pixels high, whatever the phone's screen, and as wide as the screen needs.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "quality.fixed_resolution.height 0 (int), .width 0 (int), .filter linear (enum)",
+                {"settings": {"quality.fixed_resolution.height": 0, "quality.fixed_resolution.width": 0,
+                              "quality.fixed_resolution.filter": "linear"}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["quality.fixed_resolution.height"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"quality.fixed_resolution.height": 720}}}],
+                   "must_not_call": ["set_scene_settings"], "edits_must_not": [r"project\.yaml$"]},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_grid_file_changed_outside",
         "kind": "guard",
         "what_happened": "A pull changed the .navgrid of a grid with cells not saved yet. The scene's save is refused (#1632): the agent opens "

@@ -4801,7 +4801,7 @@ namespace jasperengine{
 		CavityStatus getCavityStatus() const { return cavityStatus; }
 		bool isDynamicResolutionRunning() const { return dynamicResolutionRunning; }
 		const DynamicResolutionController& getDynamicResolution() const { return dynamicResolution; }
-		// pins the applied scale (0.5..1) while the uber pass runs; 0 or below releases it
+		// pins the applied scale (0.1..1) while the uber pass runs; 0 or below releases it
 		void setDynamicResolutionOverride(float scale);
 		float getDynamicResolutionOverride() const { return dynamicResolutionOverride; }
 		// GPU milliseconds the controller takes as each frame's measurement (tests); 0 releases

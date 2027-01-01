@@ -1761,12 +1761,12 @@ namespace jasperengine::editor{
             }
             else if (propertyName == "fixed_resolution_width") {
                 if constexpr (std::is_same_v<T, int>) {
-                    scene->setFixedResolutionWidth((unsigned int)std::max(1, (int)value));
+                    scene->setFixedResolutionWidth((unsigned int)std::max(0, (int)value));
                 }
             }
             else if (propertyName == "fixed_resolution_height") {
                 if constexpr (std::is_same_v<T, int>) {
-                    scene->setFixedResolutionHeight((unsigned int)std::max(1, (int)value));
+                    scene->setFixedResolutionHeight((unsigned int)std::max(0, (int)value));
                 }
             }
             else if (propertyName == "fixed_resolution_filter") {
