@@ -384,13 +384,13 @@ TEST_F(ShaderCostTargets, AVersionIsMeasuredInTheVariantItDrawsWith) {
     struct Case {
         const char* name;
         std::string vert, frag;
-        bool shorter;
+        bool shorter, levels;   // levels: its vertices are the engine's, so it keeps detail levels and batches
     };
     const Case cases[] = {
-        {"as it was copied", vert, frag, true},
-        {"an edited .vert", vert + "\nconst float EDITED = 1.0;\n", frag, true},
-        {"a .vert with a manifest line", "// @property wave range(0, 1) 0.5 \"Wave\"\n" + vert, frag, false},
-        {"an older copy", vert, older, false},
+        {"as it was copied", vert, frag, true, true},
+        {"an edited .vert", vert + "\nconst float EDITED = 1.0;\n", frag, true, false},
+        {"a .vert with a manifest line", "// @property wave range(0, 1) 0.5 \"Wave\"\n" + vert, frag, false, false},
+        {"an older copy", vert, older, false, true},
     };
     for (const Case& test : cases) {
         SCOPED_TRACE(test.name);
@@ -401,6 +401,7 @@ TEST_F(ShaderCostTargets, AVersionIsMeasuredInTheVariantItDrawsWith) {
         {
             const ShaderManifests::DrawnScope drawing;
             EXPECT_EQ(RenderSystem::supportsDirectionalOnly(alias), test.shorter) << "what the engine draws it with";
+            EXPECT_EQ(RenderSystem::getVertexStage(alias).engine, test.levels);
         }
         ShaderSourceOverrides::set(alias, nullptr);
     }
