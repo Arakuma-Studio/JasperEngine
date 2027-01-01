@@ -8805,6 +8805,8 @@ void editor::Project::Impl::finalizeStop(SceneProject* mainSceneProject, std::ve
         // and the fog: its blends, runtime profile and script writes were the Play's (the
         // snapshot's decode keeps what it does not hold, docs/specs/S101-vapor.md R43)
         FogScene::resetRuntime(sceneProject->scene);
+        // and the variants a light the game made asked for: the scene draws with its own lights' again
+        sceneProject->scene->getSystem<RenderSystem>()->forgetLightKinds();
 
         sceneProject->playState = ScenePlayState::STOPPED;
         // edited again: its light effects back at time 0 (S105 R4)

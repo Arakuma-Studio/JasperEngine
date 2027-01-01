@@ -37,6 +37,7 @@
 
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <vector>
@@ -506,6 +507,52 @@ TEST_F(DrawPerfGpu, ASecondLightIsDrawnWhileItsLowShadowVariantIsMissing){
     EXPECT_EQ(submesh.shaderProperties, several | shaderPropertyBit(4) | ShaderPool::getShadowsLowProperty());
     EXPECT_EQ(submesh.shader, keptSeveral);
     EXPECT_NEAR(centreLuminance(), both, 2.0f) << "the second light was not drawn";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// the editor's Stop: what a light the game made asked for is over, whatever its kind, and the meshes draw with
+// the variant of the scene's own lights again. Until then it stays (the test below)
+TEST_F(DrawPerfGpu, AfterStopTheVariantsFollowTheScenesOwnLights){
+    JASPER_REQUIRE_GPU();
+    LightingTiers::setLightMode(LightMode::PER_OBJECT);
+    sun(false);
+    box(0.0f, 0.0f, 0.0f, true);
+    settle();
+    struct Variant{
+        uint64_t properties;
+        uint64_t defines;
+        bool operator==(const Variant&) const = default;
+    };
+    const auto drawn = [&](){
+        const Submesh& submesh = boxes[0]->getComponent<MeshComponent>().submeshes[0];
+        return Variant{submesh.shaderProperties, submesh.litDefineBits};
+    };
+    const Variant own = drawn();
+    ASSERT_NE(own.properties & DRAW_PERF_DIRECTIONAL_ONLY_BIT, 0u);
+    ASSERT_TRUE(ShaderPool::isSingleLight(own.properties));
+    const struct{ const char* name; std::function<void(Light&)> set; } kinds[] = {
+        {"a second sun", [](Light& light){ light.setType(LightType::DIRECTIONAL); }},
+        {"a point light", [](Light& light){ light.setType(LightType::POINT); }},
+        {"an Area Light", [](Light& light){ light.setType(LightType::AREA); }},
+        {"an IES Profile", [](Light& light){ light.setType(LightType::SPOT); light.setIesProfile(JASPER_TEST_REPO_DIR "/engine/tests/core/fixtures/ies/oval_beam.ies"); }},
+        {"a pattern", [](Light& light){ light.setType(LightType::POINT); light.setPattern(LightPattern::DISCOBALL); }},
+    };
+    for (const auto& kind : kinds){
+        SCOPED_TRACE(kind.name);
+        lights.push_back(std::make_unique<Light>(&scene));
+        kind.set(*lights.back());
+        settle();
+        const Variant with = drawn();
+        EXPECT_FALSE(with == own) << "the light changes no variant";
+        lights.pop_back();
+        settle();
+        EXPECT_EQ(drawn().properties, with.properties) << "the running scene reloaded for a light that left";
+        EXPECT_EQ(drawn().defines, with.defines);
+        scene.getSystem<RenderSystem>()->forgetLightKinds();
+        settle();
+        EXPECT_EQ(drawn().properties, own.properties) << "the variant of the light that left stays";
+        EXPECT_EQ(drawn().defines, own.defines);
+    }
     EXPECT_NO_ENGINE_ERRORS();
 }
 

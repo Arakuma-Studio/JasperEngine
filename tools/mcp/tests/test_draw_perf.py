@@ -1,6 +1,6 @@
 """Cheaper frames (docs/superpowers/specs/2026-11-04-draw-perf-design.md), as agents and scripts see them:
 get_material_variant reports the directional-only Lit variant ('Dlo') of a scene whose lights are all
-directional, and the general one once a point light was in it (until the scene loads again); Lua reads the running game's SetPass
+directional, and the general one once a point light was in it (until the scene loads again, or Stop ends the Play that made it); Lua reads the running game's SetPass
 calls (pipelines applied, Unity's name) from Profiler.frameStats() and DebugOverlay.getStats()."""
 
 from __future__ import annotations
@@ -43,6 +43,39 @@ async def test_directional_only_variant(ed: Editor):
     await ed.call("wait", frames=2)
     v = await ed.call("get_material_variant", entity=box)
     ed.check(v.get("directional_only") is False, f"the point light gone: still the general Lit: {v}")
+
+
+LAMP_MAKER = """local LampMaker = {}
+function LampMaker:init()
+  _G.lamp = Light(self.scene)
+  lamp:setType(LightType.POINT)
+  _G.lampMade = true
+end
+return LampMaker
+"""
+
+
+async def test_stop_brings_the_variant_back(ed: Editor):
+    """A point light a script makes in Play gives the meshes the general Lit; Stop takes the light away, and the
+    scene draws with the variant it had before Play."""
+    made = await ed.call("create_scene", name="Stopped", type="3D", path="scenes/Stopped.scene", close_previous=True, unsaved="discard")
+    scene = made["scene"]["id"]
+    box = (await ed.call("create_entity", scene=scene, type="box", name="Box"))["entity_id"]
+    await ed.call("create_entity", scene=scene, type="empty", name="Maker")
+    await ed.call("create_script", kind="lua", name="LampMaker", entity="Maker", scene=scene, content=LAMP_MAKER)
+    await ed.call("save_scene", scene=scene)
+    before = await variant_when_ready(ed, box, True)
+    ed.check(before.get("directional_only") is True, f"a sun-only scene: {before}")
+    await ed.call("play", action="start", scene=scene)
+    try:
+        await ed.call("wait", until="lampMade == true", timeout_seconds=120)
+        v = await variant_when_ready(ed, box, False)
+        ed.check(v.get("directional_only") is False, f"the script's point light: the general Lit: {v}")
+    finally:
+        await ed.call("play", action="stop", keep_changes="none")
+    v = await variant_when_ready(ed, box, True)
+    ed.check(v.get("directional_only") is True, f"after Stop, the variant from before Play: {v}")
+    ed.check_eq(v["reference"], before["reference"], "the same variant")
 
 
 async def test_setpass_calls_in_lua(ed: Editor):
