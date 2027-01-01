@@ -790,6 +790,7 @@ void prepare<ActionComponent>(ActionComponent& action, Entity, CloneContext& ctx
     const ActionState state = action.state;
     action.state = ActionState::Stopped;
     action.timecount = 0;
+    action.ended = false;
     action.stopTrigger = false;
     action.startTrigger = action.startTrigger || state != ActionState::Stopped;
     action.pauseTrigger = action.pauseTrigger || state == ActionState::Paused;

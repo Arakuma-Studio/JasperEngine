@@ -174,6 +174,13 @@ namespace jasperengine{
 		// starts the one-shot actions the animation's time reached, once per pass; false when a
 		// callback removed the animation
 		bool animationStartOneShots(Entity entity);
+		// a tween, keyframe track or nested animation with Loop off: it starts and stops once in each
+		// turn of its animation
+		bool endsInAnimation(Entity entity);
+		// starts an action that ended again, to hold its end value: no listener is called
+		void actionHold(Entity entity);
+		// stops an action that ran to its end
+		void actionEnd(Entity entity);
 		void animationApplyEnd(const AnimationComponent& animcomp, float time, int depth = 0);
 
 		// Sprite action functions
@@ -190,6 +197,8 @@ namespace jasperengine{
 		float startPhase(Entity entity, ActionComponent& action);
 		// inside updateActionPreview / updateAnimationPreview (the editor's previews start at 0)
 		int previewDepth = 0;
+		// inside actionHold
+		bool holding = false;
 
 		void tweenStop(TweenComponent& tween);
 		// true when a non-looping tween reached its end
