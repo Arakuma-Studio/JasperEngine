@@ -646,6 +646,10 @@ bool JasperEngineWeb::isTouchDevice(){
     });
 }
 
+bool JasperEngineWeb::hasTouchScreen(){
+    return EM_ASM_INT({ return (navigator.maxTouchPoints > 0) ? 1 : 0; }) != 0;
+}
+
 // A game on a page that scrolls: from a press on the canvas until one elsewhere, the keys that scroll and
 // the wheel are the game's and do not move the page too. While something else of the page has the focus (a
 // button reached with Tab, a text field) the keys are its own. Shortcuts (Ctrl, Cmd, Alt, function keys)

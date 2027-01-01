@@ -103,7 +103,7 @@ void editor::InspectorWindow::drawOnScreenStickComponent(ComponentType cpType, S
     settingsAxes.enumEntries = &entriesAxes;
     RowSettings settingsVisibility;
     settingsVisibility.enumEntries = &entriesVisibility;
-    settingsVisibility.help = "Touch Devices Only hides it where System.isTouchDevice() is false (the Game view's Simulate Touch counts as touch). Touch Scheme: shown while the player is using touch (InputActions.currentScheme).";
+    settingsVisibility.help = "Touch Devices Only shows it on phones and tablets (the Game view's Simulate Touch counts as one), and on a computer with a touch screen while the player uses it. Touch Scheme: shown while the player is using touch (InputActions.currentScheme).";
     RowSettings settingsRange;
     settingsRange.stepSize = 0.01f;
     RowSettings settingsDead = settingsRange;
@@ -165,7 +165,7 @@ void editor::InspectorWindow::drawOnScreenButtonComponent(ComponentType cpType, 
     settingsLeaves.help = "A finger that slides off it releases it.";
     RowSettings settingsVisibility;
     settingsVisibility.enumEntries = &entriesVisibility;
-    settingsVisibility.help = "Touch Devices Only hides it where System.isTouchDevice() is false (the Game view's Simulate Touch counts as touch). Touch Scheme: shown while the player is using touch (InputActions.currentScheme).";
+    settingsVisibility.help = "Touch Devices Only shows it on phones and tablets (the Game view's Simulate Touch counts as one), and on a computer with a touch screen while the player uses it. Touch Scheme: shown while the player is using touch (InputActions.currentScheme).";
 
     beginTable(cpType, getLabelSize("Release On Leave"));
     propertyRow(RowPropertyType::String, cpType, "action", "Action", sceneProject, entities, settingsAction);
@@ -199,7 +199,7 @@ void editor::InspectorWindow::drawTouchAreaComponent(ComponentType cpType, Scene
     settingsSensitivity.help = "Canvas pixels to action units; 0.1 is the default Mouse X/Y sensitivity, so a drag feels like the mouse.";
     RowSettings settingsVisibility;
     settingsVisibility.enumEntries = &entriesVisibility;
-    settingsVisibility.help = "Touch Devices Only hides it where System.isTouchDevice() is false (the Game view's Simulate Touch counts as touch). Touch Scheme: shown while the player is using touch (InputActions.currentScheme).";
+    settingsVisibility.help = "Touch Devices Only shows it on phones and tablets (the Game view's Simulate Touch counts as one), and on a computer with a touch screen while the player uses it. Touch Scheme: shown while the player is using touch (InputActions.currentScheme).";
 
     beginTable(cpType, getLabelSize("Horizontal Action"));
     propertyRow(RowPropertyType::String, cpType, "horizontalAction", "Horizontal Action", sceneProject, entities, settingsAction);
