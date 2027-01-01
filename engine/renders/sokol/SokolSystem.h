@@ -220,6 +220,16 @@ namespace jasperengine{
         // vkCmdEndRendering crash NVIDIA's driver; GL only rebinds its framebuffer). It is
         // logged and counted (getNestedPassCount), and begun anyway, as before.
         static void beginPass(const sg_pass& pass);
+        // sg_apply_viewport, in a pass that draws into the window with the window's shift
+        static void applyViewport(int x, int y, int width, int height, bool originTopLeft);
+        // The part of a scissor inside its target once the image is that many pixels higher. sokol's
+        // own clip (Metal, Vulkan) keeps the height of a rect that starts over the top and leaves one
+        // row of a rect that is all over it: such a rect becomes the last row, where the moved image
+        // draws nothing
+        static ScissorRect shiftedScissor(ScissorRect rect, int pixelsUp, int targetHeight);
+        // SystemRender::setWindowShift
+        static void setWindowShift(int pixelsUp);
+        static int getWindowShift();
         // (runs the Frame Debugger's preview of the pass, SokolPassPreview::afterEndPass)
         static void endPass();
         // passes begun while another was open, since start (0 in a correct program)

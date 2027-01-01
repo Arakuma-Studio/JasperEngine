@@ -241,6 +241,7 @@ struct InspectScreenBox {
     std::string text;         // its own text, "" for a control or an image without any
     InspectRect rect;         // a control's or an image's border box; else the lines of the text
     bool cut = false;         // an ancestor's overflow already hides part of it
+    bool textField = false;   // typing in it opens an on-screen keyboard
 };
 
 struct DocumentInfo {

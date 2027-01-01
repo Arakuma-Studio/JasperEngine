@@ -3,6 +3,7 @@ name: UI
 canvasWidth: 1920
 canvasHeight: 1080
 scalingMode: expand
+uiKeyboardAvoidance: true
 textureStrategy: none
 vsync: true
 foliageQuality:
@@ -39,7 +40,7 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 181390949
+startSceneId: 1454535824
 saveLocation: user_folder
 texture:
   platforms:
@@ -56,4 +57,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: f05216e2e26db2a0d405528181b25047
+    filepathGuid: 0d22f8c122ec8db564f7b02a479ab82b

@@ -782,3 +782,15 @@ bool System::getSimulatedSafeArea(EdgeInsets& insets){
     }
     return true;
 }
+
+int System::getSimulatedKeyboardHeight(){
+    const char* text = getenv("JASPERENGINE_SIMULATE_KEYBOARD");
+    if (!text || text[0] == '\0') return 0;
+    char* end = nullptr;
+    const long value = strtol(text, &end, 10);
+    if (*end != '\0' || value < 0 || value > 100000){
+        Log::warn("JASPERENGINE_SIMULATE_KEYBOARD=\"%s\" is not a height in pixels; ignored", text);
+        return 0;
+    }
+    return (int)value;
+}

@@ -3,6 +3,7 @@ name: 3D
 canvasWidth: 1280
 canvasHeight: 720
 scalingMode: expand
+uiKeyboardAvoidance: true
 textureStrategy: none
 vsync: true
 foliageQuality:
@@ -39,7 +40,7 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 2295811491
+startSceneId: 1147765821
 saveLocation: user_folder
 texture:
   platforms:
@@ -56,4 +57,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: a55ffc748832fa0affb23bc67d0c0081
+    filepathGuid: 31407b620a3717472e95779e12ca0e94

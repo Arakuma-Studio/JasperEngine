@@ -1331,6 +1331,8 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_pixelsPerUnit = project->settings().getPixelsPerUnit();
     m_bitmapTextCacheMiB = project->settings().getBitmapTextCacheMiB();
     m_uiDefaultFont = project->settings().getUIDefaultFont();
+    m_uiKeyboardAvoidance = project->settings().isUIKeyboardAvoidanceSet() ? std::optional<bool>(project->settings().isUIKeyboardAvoidance())
+                                                                           : std::nullopt;
     m_uiScale = project->settings().getUIScale();
     m_textureStrategyIndex = findTextureStrategyIndex(project->settings().getTextureStrategy());
     m_vsyncEnabled = project->settings().isVSyncEnabled();
@@ -4857,6 +4859,16 @@ void ProjectSettingsWindow::drawUISettings() {
                     "then the game language's font (Localization), then this, then the engine font. Every open scene follows a change; "
                     "builds ship it. TrueType or OpenType only.");
             }
+            if (settingsui::beginRow("ui.keyboard_avoidance")) {
+                // (the default is a new project's)
+                if (projectBeginSettingsRow("Keyboard Avoidance", !m_uiKeyboardAvoidance.value_or(false))) m_uiKeyboardAvoidance = true;
+                bool avoid = m_uiKeyboardAvoidance.value_or(false);
+                if (ImGui::Checkbox("##UIKeyboardAvoidance", &avoid)) m_uiKeyboardAvoidance = avoid;
+                endSettingsRow("While the on-screen keyboard of a phone, a tablet or a mobile browser covers the text field being typed in "
+                    "(an Input Field or an HTML UI field), the whole image moves up until the field shows. Layouts do not change. "
+                    "Off, the game places its fields itself: Screen.keyboardArea and Engine.onKeyboardAreaChanged say what is covered. "
+                    "On in new projects; a project from before this setting keeps it off.");
+            }
             ImGui::EndTable();
         }
     }
@@ -7880,6 +7892,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setBitmapTextCacheMiB(m_bitmapTextCacheMiB);
     if (m_project->settings().getUIDefaultFont() != m_uiDefaultFont)
         m_project->settings().setUIDefaultFont(m_uiDefaultFont);
+    m_project->settings().setUIKeyboardAvoidance(m_uiKeyboardAvoidance);
     if (m_project->settings().getUIScale() != m_uiScale)
         m_project->settings().setUIScale(m_uiScale);
     m_project->settings().setTextureStrategy(textureStrategyValues[m_textureStrategyIndex]);
