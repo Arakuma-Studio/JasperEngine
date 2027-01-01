@@ -99,6 +99,42 @@ namespace jasperengine::portablemath {
         }
     }
 
+    // Both rounded to float, for code that runs for every body in every step: sincos without the
+    // terms (below 1e-14) that a float cannot hold, and without calls to floor
+    inline void sincosToFloat(double x, float& s, float& c) {
+        const double quarters = x * detail::TWO_OVER_PI + 0.5;
+        if (!(std::fabs(quarters) < 1.0e9)) {   // also what is not finite
+            double wideSin, wideCos;
+            sincos(x, wideSin, wideCos);
+            s = static_cast<float>(wideSin);
+            c = static_cast<float>(wideCos);
+            return;
+        }
+        int quarter = static_cast<int>(quarters);
+        if (quarters < quarter) quarter--;
+        const double k = quarter;
+        const double r = ((x - k * detail::HALF_PI_1) - k * detail::HALF_PI_2) - k * detail::HALF_PI_3;
+        const double z = r * r;
+        double p = 1.0 / 6227020800.0;           // 1 / 13!
+        p = 1.0 / 39916800.0 - z * p;            // 1 / 11!
+        p = 1.0 / 362880.0 - z * p;              // 1 / 9!
+        p = 1.0 / 5040.0 - z * p;                // 1 / 7!
+        p = 1.0 / 120.0 - z * p;                 // 1 / 5!
+        p = 1.0 / 6.0 - z * p;                   // 1 / 3!
+        const float sr = static_cast<float>(r - r * z * p);
+        p = 1.0 / 87178291200.0;                 // 1 / 14!
+        p = 1.0 / 479001600.0 - z * p;           // 1 / 12!
+        p = 1.0 / 3628800.0 - z * p;             // 1 / 10!
+        p = 1.0 / 40320.0 - z * p;               // 1 / 8!
+        p = 1.0 / 720.0 - z * p;                 // 1 / 6!
+        p = 1.0 / 24.0 - z * p;                  // 1 / 4!
+        const float cr = static_cast<float>((1.0 - 0.5 * z) + z * z * p);
+        s = quarter & 1 ? cr : sr;
+        c = quarter & 1 ? sr : cr;
+        if (quarter & 2) s = -s;
+        if ((quarter + 1) & 2) c = -c;
+    }
+
     inline double sin(double x) {
         double s, c;
         sincos(x, s, c);

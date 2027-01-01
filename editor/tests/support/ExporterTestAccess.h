@@ -111,6 +111,17 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // a player build of `project` as `config` says, as far as its content; the export's error on failure
+        static bool cookContent(Exporter& exporter, Project* project, const ExportConfig& config, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config = config;
+            exporter.resetResult();
+            const bool ok = exporter.cookContent(true);
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
         // what a prebuilt iOS build stages its Xcode project with, and the warnings it gave
         static platform::IosProjectSettings iosProjectSettings(Exporter& exporter, Project* project, std::vector<BuildWarning>& warnings) {
             exporter.project = project;
