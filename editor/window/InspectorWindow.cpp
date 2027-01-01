@@ -340,6 +340,14 @@ void editor::InspectorWindow::markMaterialDirty(unsigned int sceneId, Entity ent
                               project->models().getMaterialFileVersion(sceneId, entity, submeshIndex, relativePath)});
 }
 
+void editor::InspectorWindow::writeLinkedMaterial(uint32_t sceneId, Entity entity, int submesh) {
+    SceneProject* sceneProject = project->getScene(sceneId);
+    const MeshComponent* mesh = sceneProject && sceneProject->scene ? sceneProject->scene->findComponent<MeshComponent>(entity) : nullptr;
+    if (!mesh || submesh < 0 || submesh >= (int)mesh->numSubmeshes || mesh->submeshes[submesh].material.name.empty())
+        return;
+    markMaterialDirty(sceneId, entity, submesh, std::filesystem::path(mesh->submeshes[submesh].material.name).lexically_normal().generic_string());
+}
+
 void editor::InspectorWindow::writeDirtyMaterial(const DirtyMaterialEntry& entry) {
     SceneProject* sp = project->getScene(entry.sceneId);
     if (!sp || !sp->scene) {
@@ -4104,20 +4112,8 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
 
         if (materialOpened){
             drawSubmeshMaterialRows(cpType, sceneProject, entities, s, [this, sceneProject, entities, s]() {
-                for (const Entity& entity : entities) {
-                    MeshComponent* mesh = sceneProject->scene->findComponent<MeshComponent>(entity);
-                    if (!mesh || s >= (int)mesh->numSubmeshes) {
-                        continue;
-                    }
-
-                    Material& material = mesh->submeshes[s].material;
-                    if (material.name.empty()) {
-                        continue;
-                    }
-
-                    std::string relativePath = std::filesystem::path(material.name).lexically_normal().generic_string();
-                    markMaterialDirty(sceneProject->id, entity, s, relativePath);
-                }
+                for (const Entity& entity : entities)
+                    writeLinkedMaterial(sceneProject->id, entity, s);
             });
         }
 
