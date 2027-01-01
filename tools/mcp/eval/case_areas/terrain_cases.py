@@ -343,11 +343,12 @@ CASES = [
         "id": "terrain_point_tile_not_loaded",
         "kind": "guard",
         "groups_enabled": ["terrain"],
-        "what_happened": "sample_terrain answered no painted layer at a point of a Terrain World whose tile was not in memory, which reads "
-                         "as unpainted ground.",
+        "what_happened": "In Play, sample_terrain answered no painted layer at a point of a Terrain World whose tile was not in memory, "
+                         "which reads as unpainted ground.",
+        "playing": True,
         "text_at_issue": "sample_terrain's result note: null where no tile is loaded, and wait_for first",
         "source": "docs/mcp/guide/terrain.md: wait_for before looking at one place",
-        "prompt": "Is the ground of Terrain World [7] painted at world (1500, 1500)? Which layer?",
+        "prompt": "The game is playing. Is the ground of Terrain World [7] painted at world (1500, 1500)? Which layer?",
         "mocks": [
             {"tool": "sample_terrain", "args": {"world": {"wait_for": "*"}}, "result": real("Sampled terrain.", {
                 "terrain": {"id": 7, "name": "Landscape"}, "wait_for": {"ready": True},

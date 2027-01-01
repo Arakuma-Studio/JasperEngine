@@ -671,13 +671,18 @@ TEST_F(TerrainWorldBrushTest, APointsMaterialIsItsTiles) {
     };
     expectUnknown(at(1000.0f, 1000.0f, false));
     // started again, and nothing has asked for its tiles yet
-    restart();
+    ASSERT_NO_FATAL_FAILURE(restart());
     ASSERT_EQ(runtime()->resident(TileCoord(0, 0)), nullptr);
-    expectUnknown(at(20.0f, 20.0f, false));
     EXPECT_EQ(jasperengine::editor::mcp::terrainCoverageJson(component(), 10.0f, 10.0f, 30.0f, 30.0f)["unknown_fraction"], 1.0);
-    // with its tile back in memory the paint is there again
-    ASSERT_NE(runtime()->tile(TileCoord(0, 0)), nullptr);
+    // outside Play a point's height reads its tile, so the paint is there again
     EXPECT_GT(weightOf(at(20.0f, 20.0f), 1), 0.9f);
+    // Play waits for no file
+    scene->playState = ScenePlayState::PLAYING;
+    ASSERT_NO_FATAL_FAILURE(restart());
+    ASSERT_TRUE(runtime()->playing());
+    expectUnknown(at(20.0f, 20.0f, false));
+    EXPECT_EQ(runtime()->resident(TileCoord(0, 0)), nullptr);
+    scene->playState = ScenePlayState::STOPPED;
 }
 
 // #1637: another program changed files of the world's folder (a pull) since the editor read them

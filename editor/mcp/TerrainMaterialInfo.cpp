@@ -76,7 +76,7 @@ namespace {
         return component.world ? component.world->store().maps().hasHoles : !component.holeMap.empty();
     }
 
-    // The World's tile under a local point, null where it has none or not in memory: a look reads no files
+    // The World's tile under a local point, null where it has none or not in memory: this reads no file
     std::shared_ptr<const terraincore::WorldTile> worldTileAt(const TerrainWorldRuntime& runtime, float localX, float localZ) {
         const float size = runtime.lattice().tileSize();
         const terraincore::TileCoord tile(terraincore::tileOfLocal(localX, size), terraincore::tileOfLocal(localZ, size));
