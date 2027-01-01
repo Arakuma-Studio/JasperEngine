@@ -543,11 +543,14 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
             std::vector<ShaderKey> warmup;
             // one that does not read is warned about where the export writes it
             if (ShaderWarmup::readShaderKeys(text, warmup)) {
+                std::set<ShaderKey> played;
                 for (ShaderKey key : warmup) {
                     const ShaderKey normalized = ShaderPool::normalizeKey(key);
-                    keys.insert(normalized);
-                    if (onlyPlayed && !given.count(normalized)) onlyPlayed->insert(normalized);
+                    if (!given.count(normalized)) played.insert(normalized);
                 }
+                if (onlyPlayed) onlyPlayed->insert(played.begin(), played.end());
+                ShaderVariantCollector::addLowerTierTwins(played);
+                keys.insert(played.begin(), played.end());
             }
         }
     }

@@ -20,6 +20,7 @@
 #include "player/PlayerModules.h"
 #include "players/PlayerRuntimes.h"
 #include "pool/ShaderPool.h"
+#include "render/LightingTiers.h"
 #include "render/SceneRender.h"
 #include "render/SSAOVariants.h"
 #include "serialization/CookedScene.h"
@@ -411,6 +412,50 @@ TEST_F(ProjectShaderList, ASceneOfHighShadowsShipsTheirFiltersForEveryPlatform) 
     player::PlayerConfig high;
     EXPECT_EQ(shipped("high", high), (std::set<std::string>{plain, filters}));
     EXPECT_TRUE(high.highShadowFilters);
+}
+
+// What only Play recorded (a material a script swaps in) has the features of the computer it was played on.
+// A phone draws the same object without some of them, and a build without the runtime compiler shows nothing
+// for a variant it lacks: the list has those forms too
+TEST_F(ProjectShaderList, AVariantOnlyPlayRecordedShipsForLowerTiersToo) {
+    const uint64_t lit = shaderPropertyBit(3) | shaderPropertyBit(4) | shaderPropertyBit(6);   // Puc, Shw, Nor
+    const uint64_t filters = ShaderPool::getShadowsHQProperty(), ssao = shaderPropertyBit(21);
+    const uint64_t tiles = ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS);
+    const uint64_t contact = ShaderPool::getLightingProperty(ShaderPool::LightingFeature::CONTACT_SHADOWS);
+    const auto mesh = [](uint64_t properties) { return ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, properties)); };
+    std::set<ShaderKey> onlyPlayed;
+    const auto listed = [&](uint64_t recorded, const std::set<ShaderKey>& sceneKeys = {}) {
+        projectShaderListWriteText(project.shaders().getShaderWarmupPath(),
+                                   R"({"version": 1, "family": "gl", "shaders": [{"key": ")" +
+                                       ShaderPool::getShaderKeyText(ShaderPool::getStorageKey(mesh(recorded))) + R"(", "custom": ""}], "pipelines": []})");
+        onlyPlayed.clear();
+        std::set<ShaderKey> keys = project.shaders().finishBuildShaderKeys(sceneKeys, {}, {}, nullptr, &onlyPlayed);
+        std::erase_if(keys, [](const ShaderKey& key) { return ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH; });
+        return keys;
+    };
+
+    const LightMode mode = LightingTiers::getLightMode();
+    LightingTiers::setLightMode(LightMode::AUTOMATIC);
+    EXPECT_EQ(listed(lit | filters | tiles | contact | ssao),
+              (std::set<ShaderKey>{mesh(lit | filters | tiles | contact | ssao), mesh(lit | tiles | contact | ssao), mesh(lit | filters | ssao), mesh(lit | ssao),
+                                   mesh(lit | filters | tiles | contact), mesh(lit | tiles | contact), mesh(lit | filters), mesh(lit)}));
+    EXPECT_EQ(onlyPlayed, std::set<ShaderKey>{mesh(lit | filters | tiles | contact | ssao)}) << "the added forms are not what Play drew";
+    EXPECT_EQ(listed(lit | filters, {mesh(lit | filters)}), std::set<ShaderKey>{mesh(lit | filters)}) << "a scene's own are collected under every tier";
+    LightingTiers::setLightMode(LightMode::TILED);
+    EXPECT_EQ(listed(lit | tiles), std::set<ShaderKey>{mesh(lit | tiles)}) << "every tier draws from tiles";
+    LightingTiers::setLightMode(mode);
+
+    // a GLES3 build leaves the High filters out: the general form is the one a phone has
+    Exporter exporter;
+    player::PlayerConfig game;
+    std::string error;
+    ASSERT_TRUE(ExporterTestAccess::cookShaders(exporter, &project, dir / "phone", {ShaderBackend::GLES3}, listed(lit | filters), game, error)) << error;
+    std::set<std::string> names;
+    std::error_code ec;
+    for (const fs::directory_entry& entry : fs::directory_iterator(dir / "phone" / "shaders", ec)) {
+        if (entry.path().extension() == ".sdat") names.insert(entry.path().stem().string());
+    }
+    EXPECT_EQ(names, std::set<std::string>{"mesh_PucShwNor_glsl300es"});
 }
 
 // A points shader's file, a project's own included, is not called what an older player asks for; the
