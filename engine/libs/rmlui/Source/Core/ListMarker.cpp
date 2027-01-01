@@ -127,6 +127,13 @@ void ElementListMarker::OnPropertyChange(const PropertyIdSet& changed_properties
 		UpdateBox();
 }
 
+void ElementListMarker::OnContextChange()
+{
+	ElementPseudo::OnContextChange();
+	symbol_geometry.Release();
+	geometry_dirty = true;
+}
+
 void ElementListMarker::BuildContent()
 {
 	const Property* property = GetProperty(PropertyId::Content);
