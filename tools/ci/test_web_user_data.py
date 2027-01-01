@@ -1214,6 +1214,12 @@ class WebUserData(unittest.TestCase):
                                      ["start", "b"], ["look", "b"], ["close", "b"], ["room", None], ["start", "c"], ["look", "c"], ["close", "c"], ["start", "d"], ["look", "d"])
         self.assertEqual([self.slots(look["files"]) for look in everything[1:]], [{}, {}, {}])
 
+    def test_a_damaged_older_slot_is_not_shown_while_the_storage_is_full(self):
+        """The game sets a damaged slot aside under another name: a store would need space for it beside the player's save"""
+        full, done = self.older_full(["room", 600], ["start", "a"], ["look", "a"], ["close", "a"], ["room", None], ["start", "b"], ["look", "b"],
+                                     entries={**self.FULL, "Old/saves/bad.g9.jsave": "damaged" + "." * 1000})
+        self.assertEqual((self.slots(full["files"]), self.slots(done["files"])), ({"slot1": [1, 2], "slot2": [5], "slot3": [6]}, {"bad": [9], "slot1": [1, 2], "slot2": [5], "slot3": [6]}))
+
     def test_a_save_deleted_while_the_storage_is_full_does_not_bring_the_older_one_back(self):
         # "new" took the place of the older slot1; a later session, that never saw the older one, deletes it
         _, _, done = self.older_full(["room", 600], ["start", "a"], ["save", "a", slot(900), "new"], ["store", "a"], ["close", "a"],
@@ -1233,6 +1239,11 @@ class WebUserData(unittest.TestCase):
         self.assertEqual((told, self.slots(nothing), NOTE in nothing), ("QuotaExceededError", {}, False))
         self.assertEqual((self.slots(then), NOTE in then), ({"slot1": [900]}, True))
         self.assertEqual(self.slots(done["files"]), {"slot1": [900], "slot2": [5], "slot3": [6]})
+        # a page that closes at once after its first save keeps it, with the note, beside what it deleted
+        left, full, files = self.older_full(["room", 600], ["start", "a"], ["save", "a", slot(900), "new"], ["delete", "a", "slot2"], ["close", "a"], ["stored"],
+                                            ["start", "b"], ["look", "b"], ["close", "b"], ["room", None], ["start", "c"], ["look", "c"])
+        self.assertEqual((self.slots(left), NOTE in left), ({"slot1": [900]}, True))
+        self.assertEqual([self.slots(look["files"]) for look in (full, files)], [{"slot1": [900], "slot3": [6]}] * 2)
         # a page that closes after a store failed leaves no save without the note, however little room there is
         for room in (5, 60, 100, 150, 200, 300):
             told, left, files = self.older_full(["room", 5], ["start", "a"], ["save", "a", slot(900), "x" * 50], ["store", "a"], ["room", room], ["save", "a", slot(901), "x"], ["close", "a"],

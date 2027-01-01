@@ -94,6 +94,13 @@
   }
 
   function isUndone(path, time) { return !!undone && undone.files[path] === time; }
+  function olderFile(path) { return undone.from + path.slice((ROOT + "/" + game).length); }
+  function noteRemoved(here) {
+    Object.keys(undone.files).forEach(function (path) { if (here[path] !== undone.files[path]) undone.without[olderFile(path)] = true; });
+  }
+  function putNote(files, text) {
+    files.put({ timestamp: new Date(), mode: 33206, contents: new TextEncoder().encode(text) }, ROOT + "/" + game + UNDONE);
+  }
   function undoneNote() {
     return "saves of an older name of this game are not copied to saves/ yet: the next start does it\n" +
       Object.keys(undone.without).sort().map(function (file) { return "without: " + file + "\n"; }).join("");
@@ -171,13 +178,13 @@
               undone.written = textOf(note);
               addWithout(undone.without, note);
               Object.keys(undone.files).forEach(function (path) {
-                var time = undone.files[path], file = undone.from + path.slice(home.length);
+                var time = undone.files[path];
                 if (copied && stored[path] === time) {
                   known[path] = time;
                   delete undone.files[path];
-                } else if (now[path] !== time) undone.without[file] = true;
-                else if (copied || undone.without[file]) dropped.push(path);
+                } else if (now[path] === time && (copied || undone.without[olderFile(path)])) dropped.push(path);
               });
+              noteRemoved(now);
               compare();
             });
           });
@@ -283,7 +290,7 @@
         });
         // in the same transaction as the first thing under this game's name
         var home = ROOT + "/" + game, note = undone && !job.copied && home in stored ? undoneNote() : "";
-        if (note && note !== undone.written) files.put({ timestamp: new Date(), mode: 33206, contents: new TextEncoder().encode(note) }, home + UNDONE);
+        if (note && note !== undone.written) putNote(files, note);
         job.reading = false;
       }
       function settle() {
@@ -512,6 +519,8 @@
         var old = ROOT + "/" + undone.from + "/saves/", shown = [], why = undone.why;
         try {
           undone.plan.forEach(function (item) {
+            // (the game would set it aside under a new name, which a store then has to find space for)
+            if (item.damaged) return;
             var path = ROOT + "/" + game + "/saves/" + item.file;
             shown.push(path);
             load(path, entry(old + item.file));
@@ -615,6 +624,8 @@
           tx.oncomplete = function () {
             said.forEach(function (line) { console.info(line); });
             if (marked) try { window.localStorage.removeItem(unreadKey); } catch (e) {}
+            // a tab that has the older slots from memory looks at once
+            if (marked && channel) channel.postMessage({ game: game, stored: [home + DONE] });
             if (done) go();
           };
           tx.onabort = broke;
@@ -639,7 +650,8 @@
             if (time === -2) item.at.others++;
             if (time < 0 && time !== -3) return;
             // it will be damaged at every start: it chooses no name and comes along as it is, so the game says so
-            if (time === -3) item.at.damaged.push(item.file);
+            item.damaged = time === -3;
+            if (item.damaged) item.at.damaged.push(item.file);
             item.at.files.push(item);
             item.at.newest = Math.max(item.at.newest, time);
           }, function (item) { missing.push(item); }, function () {
@@ -728,18 +740,31 @@
       } else if (running && running.tx.commit) try { running.tx.commit(); } catch (e) {}
       IDBFS.getDB(ROOT, function (error, db) {
         if (!error) try {
-          var tx = db.transaction([FILES], "readwrite"), here = scan(), files = tx.objectStore(FILES), sent = [];
+          var tx = db.transaction([FILES], "readwrite"), here = scan(), files = tx.objectStore(FILES), sent = [], made = {}, home = ROOT + "/" + game;
+          // nothing of this game is stored, as far as this tab heard, and older slots wait: its first saves go with
+          // their folders and the note
+          var first = undone && !((home + "/saves") in folders) && !Object.keys(news).length;
           Object.keys(here).forEach(function (path) {
             if (!here[path] || isUndone(path, here[path]) || here[path] === known[path] || here[path] === sending[path]) return;
             if (path in known) files.put(entry(path), path);
-            else if (isSave(path) && parents(path)[0] in folders) files.add(entry(path), path);
+            else if (isSave(path) && (parents(path)[0] in folders || (first && parents(path)[0] === home + "/saves"))) files.add(entry(path), path);
             else return;
             sent.push(path);
             sending[path] = here[path];
           });
+          if (first && sent.length) {
+            [home, home + "/saves"].forEach(function (path) {
+              var value = entry(path);
+              files.put(value, path);
+              made[path] = value.timestamp.getTime();
+            });
+            noteRemoved(here);
+            putNote(files, undoneNote());
+          }
           tx.onabort = function () { sent.forEach(function (path) { delete sending[path]; }); };
           tx.oncomplete = function () {
             sent.forEach(function (path) { known[path] = here[path]; });
+            Object.assign(folders, made);
             tx.onabort();
           };
           if (tx.commit) tx.commit();
