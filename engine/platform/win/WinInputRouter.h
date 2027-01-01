@@ -13,6 +13,7 @@
 #include <windows.h>
 
 #include "Input.h"
+#include "WinPen.h"
 
 #include <vector>
 
@@ -23,6 +24,8 @@ namespace jasperengine {
     // pointer of its own -- so a game's does nothing but pass them here.
     class WinInputRouter {
     public:
+        // typeOf: the POINTER_INPUT_TYPE of a WM_POINTER* id (tests have no touch screen)
+        explicit WinInputRouter(DWORD (*typeOf)(UINT32) = winPointerType) : pointerType(typeOf) {}
 
         // Returns true when the message was fully handled and the caller should
         // return `result`; false when it should carry on to DefWindowProc, which
@@ -71,6 +74,8 @@ namespace jasperengine {
         // Touch pointers between WM_POINTERDOWN and WM_POINTERUP, so a lost
         // capture cancels only fingers the engine knows about
         std::vector<int> activeTouches;
+
+        DWORD (*pointerType)(UINT32);
     };
 
 }

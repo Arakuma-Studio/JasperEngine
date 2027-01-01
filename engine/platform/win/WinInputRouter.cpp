@@ -4,9 +4,7 @@
 #include "WinInputRouter.h"
 
 #include "KeyCodesWin.h"
-#include "SystemWin.h"
 #include "WindowWin.h"
-#include "WinPen.h"
 
 #include "Engine.h"
 #include "Input.h"
@@ -52,14 +50,6 @@ bool isInClientArea(HWND window, LPARAM lParam) {
     GetClientRect(window, &client);
     const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
     return PtInRect(&client, point) != FALSE;
-}
-
-// Only touch is taken from the pointer messages. Without EnableMouseInPointer
-// the mouse never sends them, and a pen left to DefWindowProc is promoted to
-// WM_MOUSE* as before (its pressure is read on the way). On Windows 7 touch
-// arrives as mouse messages and no pointer message is sent.
-bool isTouchPointer(UINT32 pointerId) {
-    return winPointerType(pointerId) == WIN_POINTER_TYPE_TOUCH;
 }
 
 // One of the IME strings (GCS_COMPSTR, GCS_RESULTSTR). The sizes are in bytes.
@@ -303,7 +293,11 @@ bool WinInputRouter::handleMessage(HWND window, UINT message, WPARAM wParam,
             const UINT32 pointerId = GET_POINTERID_WPARAM(wParam);
             // -1 for a finger
             Input::setPenPressure(winPenPressure(pointerId));
-            if (!isTouchPointer(pointerId)) break;
+            // Only touch is taken from the pointer messages. Without EnableMouseInPointer
+            // the mouse never sends them, and a pen left to DefWindowProc is promoted to
+            // WM_MOUSE* as before (its pressure is read above). On Windows 7 touch
+            // arrives as mouse messages and no pointer message is sent.
+            if (pointerType(pointerId) != WIN_POINTER_TYPE_TOUCH) break;
 
             // Screen coordinates, unlike the mouse messages
             POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
