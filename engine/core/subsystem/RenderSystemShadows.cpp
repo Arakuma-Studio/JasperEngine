@@ -925,7 +925,7 @@ void RenderSystem::processLights(CameraShadows& view, int numLights, const Camer
     if (tier.softFilter == ShadowSoftFilter::PCSS && !shadowHardOnly)
         flags += 8.0f;
     float debugView = 0.0f;
-#ifdef JASPERENGINE_EDITOR
+#ifdef JE_VIEW_DRAW_MODES
     if (&view == &primaryView.shadows){
         const ShadowDebugView debug = scene->getShadowDebugView();
         if (debug != ShadowDebugView::ATLAS)
