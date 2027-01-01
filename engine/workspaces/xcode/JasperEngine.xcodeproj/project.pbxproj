@@ -3790,6 +3790,7 @@
 		56494445EA07FA1C6D4C09B1 /* LPC_analysis_filter.c in Sources */ = {isa = PBXBuildFile; fileRef = 5649444544BCF61D8C9FFFBE /* LPC_analysis_filter.c */; };
 		56494445275EC129C4829F53 /* LPC_fit.c in Sources */ = {isa = PBXBuildFile; fileRef = 56494445AE301E024A23E373 /* LPC_fit.c */; };
 		56494445903A5AABDDB73E63 /* LPC_inv_pred_gain.c in Sources */ = {isa = PBXBuildFile; fileRef = 564944459697FE42B704EEE8 /* LPC_inv_pred_gain.c */; };
+		4A534E477C055A5013629BDF /* EntityMarkSet.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E479DAF53C6BC63A6E2 /* EntityMarkSet.h */; };
 		564944459DE88D1F442DD756 /* NLSF2A.c in Sources */ = {isa = PBXBuildFile; fileRef = 5649444543B6A55A967F24E2 /* NLSF2A.c */; };
 		56494445A83171515848B911 /* NLSF_decode.c in Sources */ = {isa = PBXBuildFile; fileRef = 5649444598DF657FFAE68B9E /* NLSF_decode.c */; };
 		5649444522519C6F5BCA5F3F /* NLSF_stabilize.c in Sources */ = {isa = PBXBuildFile; fileRef = 564944459723BFBC1F976C2E /* NLSF_stabilize.c */; };
@@ -8615,6 +8616,7 @@
 		53313658FDBDFC5228B95E37 /* RmlRendererInternal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RmlRendererInternal.h; sourceTree = "<group>"; };
 		5331365829CF43FC0EEF6AA4 /* RmlRendererBatch.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = RmlRendererBatch.cpp; sourceTree = "<group>"; };
 		434F4D50C6FE9EBFFEC4D4E3 /* SceneBvh.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SceneBvh.h; sourceTree = "<group>"; };
+		4A534E479DAF53C6BC63A6E2 /* EntityMarkSet.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = EntityMarkSet.h; sourceTree = "<group>"; };
 		434F4D50ACC94ABC99CC4FDE /* SceneBvh.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SceneBvh.cpp; sourceTree = "<group>"; };
 		434F4D50FFC2C61BB26D96D4 /* PickTypes.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PickTypes.h; sourceTree = "<group>"; };
 		434F4D50BAE9B564FF04A742 /* PickGeometry.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PickGeometry.h; sourceTree = "<group>"; };
@@ -15368,6 +15370,7 @@
 				5A07EC5A07EC570A1B2C3D4E /* SystemScheduler.cpp */,
 				5A07EC5A07EC5A0A1B2C3D4E /* BitOps.h */,
 				5A07EC5A07EC5B0A1B2C3D4E /* ChangeTracking.h */,
+				4A534E479DAF53C6BC63A6E2 /* EntityMarkSet.h */,
 				5A07EC5A07EC5C0A1B2C3D4E /* CommandBuffer.h */,
 				5A07EC5A07EC5D0A1B2C3D4E /* EntityRef.h */,
 				5A07EC5A07EC5E0A1B2C3D4E /* PagedStorage.h */,
@@ -18775,6 +18778,7 @@
 				4A534E472F5E98109DED378D /* DialogueRunnerComponent.h in Headers */,
 				4A534E4779D13C2717205DF4 /* SimulationCullingComponent.h in Headers */,
 				4A534E479F663D9A1EF2ED9F /* ConsoleCommands.h in Headers */,
+				4A534E477C055A5013629BDF /* EntityMarkSet.h in Headers */,
 				4A534E47C420A75D17815FE7 /* GpuQuirks.h in Headers */,
 				4A534E479D34924BF696C797 /* Journal.h in Headers */,
 				4A534E470A9B61891BAF0CD3 /* UserReport.h in Headers */,
