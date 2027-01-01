@@ -1347,6 +1347,7 @@ void RenderSystem::load(){
         objectLightsCleared = false;
         directionalLightsOnlyKnown = false;
         nonDirectionalLightSeen = false;
+        severalLightsSeen = false;
         areaLightSeen = false;
         iesProfileSeen = false;
         patternLightSeen = false;
@@ -1881,6 +1882,9 @@ int RenderSystem::checkLightsAndShadow(){
             iesProfileSeen = true;
         }
     }
+    // (a sun replaced by a point light: a build has the variants of several lights for it, no more)
+    if (numLights > 1 || (directionalLightsOnly && nonDirectionalLightSeen))
+        severalLightsSeen = true;
     directionalLightsOnly = hasLights && !nonDirectionalLightSeen;
 
     // 2D lights are gated only by their own component count, NOT by
@@ -2557,6 +2561,15 @@ namespace {
         }
         return false;
     }
+
+    // ... or a variant whose loops take one light
+    bool drawsSingleLight(const MeshComponent& mesh){
+        for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
+            if (ShaderPool::isSingleLight(mesh.submeshes[s].shaderProperties))
+                return true;
+        }
+        return false;
+    }
 }
 
 void RenderSystem::updateObjectLights(){
@@ -2618,9 +2631,11 @@ void RenderSystem::updateObjectLights(){
         }
 
         const uint32_t layerBit = 1u << scene->getEntityLayer(entity);
-        // (a mesh that left the 'Dlo' variant picks again: its point and spot lights were in the SH)
+        // (a mesh that left the 'Dlo' variant, or the one of a single light, picks again: its other lights
+        // were in the SH)
         bool repick = picked.epoch != lightListEpoch || picked.layerBit != layerBit || picked.bounds != mesh.worldAABB ||
-                      picked.directionalOnly != drawsDirectionalOnly(mesh) || picked.probeUsage != mesh.lightProbeUsage;
+                      picked.directionalOnly != drawsDirectionalOnly(mesh) ||
+                      picked.singleLight != drawsSingleLight(mesh) || picked.probeUsage != mesh.lightProbeUsage;
 
         if (!repick && !changedLights.empty()){
             // a light that reached it changed, or a changed light reaches it now
@@ -2745,9 +2760,11 @@ void RenderSystem::selectMeshLights(Entity entity, MeshComponent& mesh, const Tr
     // builds meanwhile) takes that light in its SH: drawn, never shaded as a sun nor dropped
     const bool directionalOnly = drawsDirectionalOnly(mesh);
     picked.directionalOnly = directionalOnly;
+    // so do the lights past the first on a mesh still on the variant of a single light
+    picked.singleLight = drawsSingleLight(mesh);
     const LightBounds bounds(mesh.worldAABB, transform.worldPosition);
     const uint32_t layerBit = 1u << scene->getEntityLayer(entity);
-    const int cap = std::min(lightListCap, MAX_LIGHTS_PER_OBJECT);
+    const int cap = picked.singleLight ? 1 : std::min(lightListCap, MAX_LIGHTS_PER_OBJECT);
 
     // the previous pick earns a margin while the light list holds the same lights
     uint16_t previous[MAX_LIGHTS_PER_OBJECT];
@@ -4302,6 +4319,7 @@ MeshShaderEnvironment RenderSystem::getMeshShaderEnvironment() const{
     environment.lightsWithoutLight = lightsWithoutLight;
     environment.lightCapacity = getLightCapacity(QualityResolver::maxPixelLights(scene->getMaxLightsPerObject()));
     environment.directionalLightsOnly = directionalLightsOnly;
+    environment.singleLight = !severalLightsSeen;
     environment.areaLights = areaLightSeen;
     environment.iesProfiles = iesProfileSeen;
     // S105: patterns since load(), the bake's depth tiles
@@ -5501,6 +5519,9 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
     // directional lights only (not with Tiled lights, whose tiles list the scene's lights as they come)
     if (environment.directionalLightsOnly && inputs.directionalOnlyShader && !manifest && (p_punctual || p_vertexLights) && !p_tiledLights)
         variant.properties |= ShaderPool::getDirectionalOnlyProperty();
+    // a scene of one light: any shader's light loops turn once, in the variants without shadows
+    if (environment.singleLight && (p_punctual || p_vertexLights) && !p_receiveShadows && !p_tiledLights)
+        variant.properties |= ShaderPool::getSingleLightProperty();
     // S78's Light Steps: each 2D light's term quantized (the count is a uniform, off is the
     // variant without the bit)
     if (p_light2d && environment.light2DSteps)
@@ -22637,11 +22658,13 @@ void RenderSystem::update(double dt){
     if (!directionalLightsOnlyKnown){
         directionalLightsOnlyKnown = true;
         loadedDirectionalLightsOnly = directionalLightsOnly;
+        loadedSeveralLights = severalLightsSeen;
         loadedAreaLights = areaLightSeen;
         loadedIesProfiles = iesProfileSeen;
     }else{
-        if (directionalLightsOnly != loadedDirectionalLightsOnly){
+        if (directionalLightsOnly != loadedDirectionalLightsOnly || severalLightsSeen != loadedSeveralLights){
             loadedDirectionalLightsOnly = directionalLightsOnly;
+            loadedSeveralLights = severalLightsSeen;
             needReloadMeshVariants();
         }
         // and whether the scene has an Area Light or an IES Profile (USE_AREA_LIGHTS, USE_IES)

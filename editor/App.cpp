@@ -7190,7 +7190,9 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      the same at a higher cost.
     // v90: the shadowed Lit programs read the shadows before the material, under their existing keys; the
     //      editor's views are one number in MESH bits 56-59, and bit 63 is the Low shadow tier ('Lim').
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v90";
+    // v91: a lit program without shadows in a scene of one light has a variant of its own (MESH bit 63 without
+    //      'Shw', 'Lim'), whose light loops turn once; an older cache has the Low shadow tier's meaning alone.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v91";
 }
 
 void editor::App::pushTabNotificationStyle(){
