@@ -82,7 +82,7 @@ namespace {
             dir.write("game/shaders/Rock.frag", "void main() {}\n");
             project.setSkipProjectLock(true);
             ASSERT_TRUE(project.loadProject(dir.path() / "game", false));
-            service = std::make_unique<ShaderCostService>(std::make_unique<ListProvider>(tool), [](ShaderKey key, Project*) {
+            service = std::make_unique<ShaderCostService>(std::make_unique<ListProvider>(tool), [](ShaderKey key, Project*, const SpirvLoopReader&) {
                 ShaderData data;
                 for (ShaderStageType type : {ShaderStageType::VERTEX, ShaderStageType::FRAGMENT}) {
                     ShaderStage stage;
@@ -237,12 +237,14 @@ TEST(ShaderCostAgentPrompt, NamesTheShaderAndItsNumbers) {
     item.users = "Cliff and 3 more";
     item.cycles = 12.5;
     item.limitedBy = "texture samples";
-    item.share = 0.42;
+    item.shareSaid = "at most 42% of the frame's shading";
+    item.atMost = true;
+    item.bound = "The cycles are a maximum: a loop ends at a uniform and is counted at 64 turns.";
     FrameCost frame;
     frame.gpu = "Mali-G57";
     const std::string prompt = agentPrompt(item, frame, "Level");
-    for (const char* part : {"shaders/Rock", "analyze_shader", "licence", "in the scene Level", "12.50 cycles per pixel on Mali-G57", "42% of the frame's shading",
-                             "Cliff and 3 more", "Its file is shaders/Rock.frag"})
+    for (const char* part : {"shaders/Rock", "analyze_shader", "licence", "in the scene Level", "at most 12.50 cycles per pixel on Mali-G57", "at most 42% of the frame's shading",
+                             "counted at 64 turns.", "Cliff and 3 more", "Its file is shaders/Rock.frag"})
         EXPECT_NE(prompt.find(part), std::string::npos) << part << " in: " << prompt;
     EXPECT_EQ(prompt.find("of the screen"), std::string::npos) << "a number nobody has is left out";
 }
