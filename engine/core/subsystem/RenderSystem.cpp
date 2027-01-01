@@ -26253,6 +26253,8 @@ void RenderSystem::onComponentRemoved(Entity entity, ComponentId componentId) {
     } else if (componentId == scene->getComponentId<MeshComponent>()) {
         MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
         destroyMesh(entity, mesh);
+        // (kept over reloads, as what it is baked from stays; nothing binds it once the mesh is gone)
+        destroyTerrainMacroNormal(entity);
         dropBatchRecord(entity);
         immutableChanges.erase(entity);
         partialUploads.erase(entity);

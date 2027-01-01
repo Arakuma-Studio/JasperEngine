@@ -222,6 +222,13 @@ TEST(TextureImportSettings, ProjectSettingsWriteOnlyWhatDiffers){
     TextureProjectSettings decoded;
     decodeTextureProjectSettings(YAML::Load(YAML::Dump(node)), decoded);
     EXPECT_TRUE(decoded == settings);
+    // the web's Low-Memory Fallback: a project without the key keeps it on, one that turns it off says so
+    decodeTextureProjectSettings(YAML::Load("platforms: {web: {memoryBudgetMB: 256}}"), decoded);
+    EXPECT_TRUE(decoded.lowMemoryFallback[2]);
+    TextureProjectSettings fullColour;
+    fullColour.lowMemoryFallback[2] = false;
+    decodeTextureProjectSettings(encodeTextureProjectSettings(fullColour), decoded);
+    EXPECT_FALSE(decoded.lowMemoryFallback[2]);
     // values out of range clamp, nonsense is ignored
     decodeTextureProjectSettings(YAML::Load("platforms: {mobile: {textureQuality: 9}}\ndefaults: {web: {maxSize: 300, quality: ultra}}"), decoded);
     EXPECT_EQ(decoded.textureQuality[1], 3);
