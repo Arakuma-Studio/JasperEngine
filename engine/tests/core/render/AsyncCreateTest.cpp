@@ -7,6 +7,7 @@
 // every GL mode drawing the LitCube golden, and a stand-in while a variant is pending (GPU).
 
 #include "Engine.h"
+#include "device/Device.h"
 #include "device/GpuQuirks.h"
 #include "diag/detail/CrashState.h"
 #include "Scene.h"
@@ -573,6 +574,47 @@ void main(){
         sun.setShadows(false);
     }
 
+}
+
+// A list recorded at a desk names the general shadowed variant; a phone at the Low tier draws with that
+// tier's own, so that is the one its replay makes (and the general one again for a scene of Medium shadows)
+TEST_F(AsyncCreateGpu, WarmupMakesTheShadowVariantTheTierDrawsWith){
+    JASPER_REQUIRE_GPU();
+    const uint64_t general = shaderPropertyBit(3) | shaderPropertyBit(4) | shaderPropertyBit(6);   // Puc, Shw, Nor
+    const uint64_t low = general | ShaderPool::getShadowsLowProperty();
+    const std::string list = R"({"version":1,"shaders":[{"key":")" + ShaderPool::getShaderKeyText(ShaderPool::getShaderKey(ShaderType::MESH, general)) +
+                             R"(","custom":""}],"pipelines":[]})";
+    std::vector<uint64_t> asked;
+    ShaderPool::setShaderBuilder([&asked](ShaderKey key){
+        asked.push_back(ShaderPool::getPropertiesFromKey(key));
+        return ShaderBuildResult({}, ResourceLoadState::Failed);
+    });
+    Scene scene;
+    Engine::setScene(&scene);
+    const auto replay = [&](Platform platform, ShadowQuality quality){
+        DeviceSimulation simulation;
+        simulation.platform = platform;
+        Device::setSimulation(simulation);
+        scene.setShadowQuality(quality);
+        ShaderPool::remove(ShaderType::MESH, general);
+        ShaderPool::remove(ShaderType::MESH, low);
+        asked.clear();
+        std::string error;
+        EXPECT_TRUE(ShaderWarmup::loadFromString(list, &error)) << error;
+        ShaderWarmup::begin();
+        ShaderWarmup::update();
+        ShaderWarmup::end();
+        return asked.empty() ? 0 : asked.front();
+    };
+    EXPECT_EQ(replay(Platform::Android, ShadowQuality::AUTO), low);
+    EXPECT_EQ(replay(Platform::Android, ShadowQuality::MEDIUM), general);
+    EXPECT_EQ(replay(Platform::Windows, ShadowQuality::LOW), general);
+    Device::setSimulation({});
+    ShaderPool::setShaderBuilder(nullptr);
+    ShaderPool::remove(ShaderType::MESH, general);
+    ShaderPool::remove(ShaderType::MESH, low);
+    Engine::removeScene(&scene);
+    ShaderWarmup::clear();
 }
 
 TEST_F(AsyncCreateGpu, AShaderIsPendingUntilItsCreationIsPublished){

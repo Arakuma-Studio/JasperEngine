@@ -107,7 +107,7 @@ namespace jasperengine {
         // submesh's MESH 'Lfd' variant, whose bindings are its shader's; spec S54 R6), made on
         // first use and shared like the mirrored one; false while it is not ready
         // viewShader draws with the pipeline's variant on the submesh's view variant (the editor's
-        // Vertex Color Draw Mode, MESH 'Vcv': its bindings its shader's too), never with a fade;
+        // Vertex Color Draw Mode: its bindings its shader's too), never with a fade;
         // false while it is not ready
         bool beginDraw(PipelineType pipType, bool disableFaceCulling = false, bool mirrored = false, ShaderRender* lodFadeShader = nullptr,
                        ShaderRender* viewShader = nullptr);

@@ -938,7 +938,8 @@ namespace {
                     shaderKeys = project.shaders().finishBuildShaderKeys(shaderKeys, overrides.additions, overrides.exclusions);
                 } else {
                     ShaderVariantCollector::addDirectionalOnlyTwins(shaderKeys);
-                    for (ShaderKey key : overrides.exclusions) shaderKeys.erase(ShaderPool::normalizeKey(key));
+                    ShaderVariantCollector::addShadowTierTwins(shaderKeys);
+                    ShaderVariantCollector::removeExcluded(shaderKeys, overrides.exclusions);
                 }
                 contents.shaderKeys = std::move(shaderKeys);
             }

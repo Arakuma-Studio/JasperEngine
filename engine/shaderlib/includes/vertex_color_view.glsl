@@ -1,6 +1,6 @@
 // The editor's Vertex Color Draw Mode (docs/specs/V1-vertex-colors.md R102, D8): a mesh variant's
-// view of its raw vertex colour. ShaderVariantCompiler wraps both mains of a variant with the
-// 'Vcv' bit and includes this after them: the vertex stage's main runs, then hands its vertex
+// view of its raw vertex colour. ShaderVariantCompiler wraps both mains of a variant whose
+// view (bits 56-59) is one of its and includes this after them: the vertex stage's main runs, then hands its vertex
 // colour on (VERTEX_COLOR_VIEW_VS); the fragment stage draws that colour unlit
 // (VERTEX_COLOR_VIEW_FS). Not the instance colour: the colour the mesh stores. A variant reading
 // no vertex colour (none on the mesh, or a library shader without @require color) shows white.
