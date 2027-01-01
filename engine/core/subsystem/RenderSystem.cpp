@@ -3,6 +3,7 @@
 
 #include "RenderSystem.h"
 #include "render/DrawSource.h"
+#include "render/RenderScale.h"
 #include "TerrainRenderInfo.h"
 #include "subsystem/TerrainWorldRender.h"
 #include "FoliageSystem.h"
@@ -6060,7 +6061,7 @@ PostProcessingTiers RenderSystem::getPostProcessingTiers(const PostProcessingSet
 PostProcessingTiers RenderSystem::getPostProcessingTiers(const PostProcessingSettings& settings, const CubeLut* lut, bool deviceRenderScale){
     PostProcessingTiers tiers;
     // the device tier's and the thermal response's caps (QualityResolver)
-    tiers.renderScale = std::min(std::max(deviceRenderScale ? QualityResolver::renderScale(settings.renderScale) : settings.renderScale, 0.5f), 1.0f);
+    tiers.renderScale = std::min(std::max(deviceRenderScale ? QualityResolver::renderScale(settings.renderScale) : settings.renderScale, MIN_RENDER_SCALE), 1.0f);
     const int msaaSamples = QualityResolver::msaaSamples(settings.msaaSamples);
     tiers.msaaSamples = msaaSamples >= 4 ? 4 : (msaaSamples >= 2 ? 2 : 1);
 
@@ -7172,7 +7173,9 @@ std::string RenderSystem::getFloatSceneRefusal() const{
         return "this graphics device cannot draw and blend into a half-float target";
     if (viewPixelPerfect())
         return "the main camera draws through a Pixel Perfect Camera";
-    if (scene->isFixedResolutionEnabled() && scene->getFixedResolutionWidth() > 0 && scene->getFixedResolutionHeight() > 0)
+    unsigned int fixedWidth = 0, fixedHeight = 0;
+    TextureFilter fixedFilter = TextureFilter::NEAREST;
+    if (scene->resolveFixedResolution(fixedWidth, fixedHeight, fixedFilter))
         return "the scene has a Fixed Resolution";
     const CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getCamera());
     if (camera && camera->renderToTexture)
@@ -8274,7 +8277,7 @@ DynamicResolutionStatus RenderSystem::getDynamicResolutionStatus() const{
 }
 
 void RenderSystem::setDynamicResolutionOverride(float scale){
-    dynamicResolutionOverride = (scale > 0.0f && std::isfinite(scale)) ? std::min(std::max(scale, 0.5f), 1.0f) : 0.0f;
+    dynamicResolutionOverride = (scale > 0.0f && std::isfinite(scale)) ? std::min(std::max(scale, MIN_RENDER_SCALE), 1.0f) : 0.0f;
 }
 
 void RenderSystem::setDynamicResolutionFakeGpuMs(float milliseconds){
@@ -8305,7 +8308,7 @@ void RenderSystem::updateDynamicResolution(){
         dynamicResolutionIdle = "not the main scene";
     else if (!primaryView.postProcessing)
         dynamicResolutionIdle = "the view is not post-processed";
-    else if (scene->isFixedResolutionEnabled() && !disableFixedResolution)
+    else if (isFixedResolutionActive())
         dynamicResolutionIdle = "fixed resolution";
     else
         dynamicResolutionIdle = "";
@@ -8323,7 +8326,7 @@ void RenderSystem::updateDynamicResolution(){
     DynamicResolutionConfig config;
     config.targetMs = 1000.0f / (float)(settings.dynamicResolutionTargetFps > 0 ? settings.dynamicResolutionTargetFps : 60);
     config.maxScale = postTiers.renderScale;
-    config.minScale = std::min(std::max(settings.dynamicResolutionMinScale, 0.5f), config.maxScale);
+    config.minScale = std::min(std::max(settings.dynamicResolutionMinScale, MIN_RENDER_SCALE), config.maxScale);
     const Rect view = targetViewRect();
     const unsigned int viewWidth = (unsigned int)std::max(view.getWidth(), 0.0f);
     const unsigned int viewHeight = (unsigned int)std::max(view.getHeight(), 0.0f);
@@ -12491,7 +12494,34 @@ void RenderSystem::releaseSubmeshLodFade(Submesh& submesh){
     submesh.lodFadeRefused = false;
 }
 
+bool RenderSystem::showsShadingView() const{
 #ifdef JE_VIEW_DRAW_MODES
+    return showsShadowDebugView() || isBakedLightingDrawMode(rv().drawMode);
+#else
+    return false;
+#endif
+}
+
+bool RenderSystem::showsShadowDebugView() const{
+#ifdef JE_VIEW_DRAW_MODES
+    // what the pass uploads: the primary view's, never a reflection's or another view's
+    return ps().fs_shadow_data.header.w > 0.5f;
+#else
+    return false;
+#endif
+}
+
+#ifdef JE_VIEW_DRAW_MODES
+bool RenderSystem::hasShadingView(const Submesh& submesh, bool shadowView, bool bakedMode){
+    // Lit's code and its forks' alone (mesh.frag): a library shader draws shaded in these views
+    if (submesh.customShaderId != 0 && ShaderReference::isLibrary(ShaderPool::getCustomShaderName(submesh.customShaderId)))
+        return false;
+    const uint64_t shadowed = shaderPropertyBit(3) | shaderPropertyBit(4); // 'Puc' 'Shw'
+    const ShaderPool::BakedLighting baked = ShaderPool::getBakedLighting(submesh.shaderProperties);
+    return (shadowView && (submesh.shaderProperties & shadowed) == shadowed) ||
+           (bakedMode && (baked == ShaderPool::BakedLighting::MASKS || baked == ShaderPool::BakedLighting::MASKS_AND_BOUNCE));
+}
+
 ShaderRender* RenderSystem::prepareViewVariant(Entity entity, unsigned int submeshIndex, Submesh& submesh, uint64_t viewProperties, const char* modeName){
     viewVariantDraw = drawCount;
     if (!submesh.shader || !submesh.shader->isCreated())
@@ -13177,6 +13207,9 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
         const ViewDrawMode drawMode = rv().drawMode;
         const bool materialView = isMaterialChannelDrawMode(drawMode) && !isDrawModeExempt(entity);
         const bool vertexColorView = (drawMode == ViewDrawMode::VERTEX_COLOR && !isDrawModeExempt(entity)) || materialView;
+        // the shadow debug views, and the baked Draw Modes below on a baked receiver, draw with the
+        // variant that has their code
+        const bool shadowView = showsShadowDebugView();
         if (drawMode == ViewDrawMode::WIREFRAME && !isDrawModeExempt(entity)){
             return false;
         }
@@ -13193,8 +13226,7 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
             renderCostColor(renderCostShade(entity), costRgb);
         // S105 R69: the baked Draw Modes draw a baked receiver by its bake (includes/baked_lighting.glsl)
         // and every other mesh in a flat slate
-        const bool bakedMode = (drawMode == ViewDrawMode::BAKED_SHADOW_MASK || drawMode == ViewDrawMode::LIGHTMAP_TEXEL_DENSITY ||
-                                drawMode == ViewDrawMode::BAKED_BOUNCE) && !isDrawModeExempt(entity);
+        const bool bakedMode = isBakedLightingDrawMode(drawMode) && !isDrawModeExempt(entity);
         // (set per submesh: one drawn without the baked variant)
         bool bakedSlate = false;
         // (set per submesh: its material channel view variant is drawn, not the shaded one meanwhile)
@@ -13240,8 +13272,10 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
 #else
         auto drawModeMaterial = [](const Material& material, unsigned int) -> const Material&{ return material; };
         const bool vertexColorView = false;
+        const bool shadowView = false;
+        const bool bakedMode = false;
 #endif
-        if (vertexColorView){
+        if (vertexColorView || shadowView || bakedMode){
             prepareFade = false;
             fadeReady = false;
         }
@@ -13451,6 +13485,8 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
                 viewShader = prepareViewVariant(entity, (unsigned int)i, mesh.submeshes[i], ShaderPool::getMaterialChannelViewProperties(materialChannelOf(drawMode)), "material channel");
             else if (vertexColorView && !oitDraw)
                 viewShader = prepareViewVariant(entity, (unsigned int)i, mesh.submeshes[i], ShaderPool::getVertexColorViewProperties((int)rv().vertexColorChannel), "Vertex Color");
+            else if ((shadowView || bakedMode) && !oitDraw && hasShadingView(mesh.submeshes[i], shadowView, bakedMode))
+                viewShader = prepareViewVariant(entity, (unsigned int)i, mesh.submeshes[i], ShaderPool::getShadingViewProperties(), shadowView ? "shadow debug" : "baked lighting");
 #endif
 
             if (!(oitDraw ? render.beginAccumulationDraw(pipType, mirroredDraw) : render.beginDraw(pipType, passNoFaceCulling(), mirroredDraw, fadeShader, viewShader))){
@@ -19191,8 +19227,8 @@ void RenderSystem::renderWaterReflections(RenderView& view, CameraComponent& vie
     // the size the viewer's pass draws at: the fixed resolution, or the render scale with the
     // uber pass (dynamic resolution's in the frame's own view), as renderCameraPass sizes it
     if (isFixedResolutionActive() && !viewer.renderToTexture){
-        viewWidth = (float)scene->getFixedResolutionWidth();
-        viewHeight = (float)scene->getFixedResolutionHeight();
+        viewWidth = (float)fixedResolutionWidth();
+        viewHeight = (float)fixedResolutionHeight();
     }else if (postTiers.uber){
         const float renderScale = (&view == &primaryView) ? getAppliedRenderScale() : postTiers.renderScale;
         viewWidth *= renderScale;
@@ -21300,7 +21336,9 @@ bool RenderSystem::isFixedResolutionActive() const{
     // settings are kept and ignored meanwhile
     if (const PixelPerfectDrive* drive = viewPixelPerfect())
         return drive->renderTexture;
-    if (!scene->isFixedResolutionEnabled() || scene->getFixedResolutionWidth() == 0 || scene->getFixedResolutionHeight() == 0)
+    unsigned int width = 0, height = 0;
+    TextureFilter filter = TextureFilter::NEAREST;
+    if (!scene->resolveFixedResolution(width, height, filter))
         return false;
 #ifdef JASPERENGINE_EDITOR
     // a secondary view asks for it (a preview of the game), the editor's own views never do
@@ -25059,7 +25097,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         int runLod = -1;
         bool fastPath = isInstanceFastPathEnabled() && SystemRender::isDrawBatching() && !passNoFaceCulling() && !passHidesEditorHidden;
 #ifdef JE_VIEW_DRAW_MODES
-        fastPath = fastPath && rv().drawMode == ViewDrawMode::SHADED;
+        fastPath = fastPath && rv().drawMode == ViewDrawMode::SHADED && !showsShadowDebugView();
 #endif
         for (const OpaqueRenderData& opaque : opaqueRenders){
             passRepeatPredicted = false;

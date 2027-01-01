@@ -89,6 +89,11 @@ namespace jasperengine {
         // a graphics menu's choice or --device-tier, for the rest of the run (Play in the editor)
         static void setTier(DeviceTier tier);
         static void resetTier();
+        // a graphics menu's resolution for the rest of the run, for every scene without a Fixed Resolution
+        // of its own: width 0 follows the view's aspect, height 0 is the view's own resolution
+        static void setFixedResolution(int width, int height);
+        // back to the project's (Project Settings > Quality > Fixed Resolution)
+        static void resetFixedResolution();
         static bool isTierSet();
         // the project forces this platform group's tier (DeviceSettings::forcedTier) and a player applies it
         static bool isTierForced();

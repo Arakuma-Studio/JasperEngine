@@ -7177,7 +7177,10 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      heightFogSlice), under the existing keys of the passes that write and read them.
     // v88: every points variant draws instanced quads (includes/point_quad.glsl), a project's fork too: an older
     //      cache draws point primitives, 1 pixel wide on Direct3D 11.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v88";
+    // v89: the built-in Lit's programs without the code of the Scene view's shadow debug views and baked
+    //      Draw Modes (SHADING_VIEWS, a view variant of their own), under their existing keys; an older cache draws
+    //      the same at a higher cost.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v89";
 }
 
 void editor::App::pushTabNotificationStyle(){

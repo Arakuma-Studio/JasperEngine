@@ -7548,6 +7548,15 @@ _SOKOL_PRIVATE void* _sg_malloc(size_t size) {
 }
 
 _SOKOL_PRIVATE void* _sg_malloc_clear(size_t size) {
+    // JasperEngine: untouched pools (PATCHES.md): the system's own zero pages, not a memset of them
+    if (!_sg.desc.allocator.alloc_fn) {
+        SOKOL_ASSERT(size > 0);
+        void* zeroed = calloc(1, size);
+        if (0 == zeroed) {
+            _SG_PANIC(MALLOC_FAILED);
+        }
+        return zeroed;
+    }
     void* ptr = _sg_malloc(size);
     _sg_clear(ptr, size);
     return ptr;
