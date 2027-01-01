@@ -1323,7 +1323,13 @@ void editor::Exporter::keepWebSaveFolder() {
                      (config.mode == ExportMode::SourceCode && (config.selectedBackends.empty() || config.selectedBackends.count(ShaderBackend::GLES3)));
     if (!web) return;
     const bool compiled = config.mode != ExportMode::Player;
-    if (const std::string& stored = project->settings().getWebSaveFolder(); !stored.empty()) {
+    if (const std::string& stored = project->settings().getWebSaveFolder(); isWebOwnPlace(stored)) {
+        // (without the digits and the end: ProjectSettings::applyNewProjectWebSaveFolder)
+        if (stored.rfind(toIdentifier(project->getName()) + "-", 0) != 0)
+            Out::info("Web builds keep the players' saves and files under \"%s\" (webSaveFolder in project.yaml). If this project began as a copy of another game's "
+                      "folder, change the eight digits in it before you release it, or the two games share them.", stored.c_str());
+        return;
+    } else if (!stored.empty()) {
         const std::string prebuiltName = webFolderOfNames(*project, project->getName(), false), compiledName = webFolderOfNames(*project, project->getName(), true);
         if (stored != prebuiltName && stored != compiledName)
             Out::info("Web builds keep the players' saves under \"%s\" (webSaveFolder in project.yaml), though the project's names say \"%s\" now. If this project "
@@ -1447,7 +1453,7 @@ editor::Exporter::WebSaveNames editor::Exporter::webSaveNames(const Project& pro
     // a Build Profile with an Identifier or a Save Folder of its own has always had a compiled web game of its own,
     // and the full game's saves are not its. A prebuilt one is named by the project alone
     if (const std::string own = desktopDataIdentifier(settings, project.getName()); compiled && own != desktopDataIdentifier(project, project.getName())) {
-        out.id = own;
+        out.id = own + (isWebOwnPlace(project.settings().getWebSaveFolder()) ? WEB_OWN_PLACE_END : "");
         return out;
     }
     std::vector<std::string> older;

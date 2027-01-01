@@ -6,6 +6,7 @@
 // feedback classes and the ghost, UIDrag's programmatic drags, and drops inside a virtual view.
 
 #include "../TestScriptCommon.h"
+#include "harness/RecordingRenderInterface.h"
 
 #include "HtmlUIClock.h"
 #include "Input.h"
@@ -273,6 +274,141 @@ TEST_F(TestScriptEvents, DataTransferAutoScrollsNearAViewsEdge){
     update();
     context()->ProcessMouseButtonUp(0, 0);
     update();
+    HtmlUIClock::reset();
+}
+
+// A listener of a drag's events may end the drag, or begin the next one: what sent the event stops there
+TEST_F(TestScriptEvents, DataTransferEndsInsideItsOwnEvents){
+    using htmlui::DragDropSession;
+    auto begin = [&]{ return DragDropSession::begin(rml("src"), {}, "move"); };
+    const struct { const char* name; const char* event; const char* on; std::function<void()> use; } cases[] = {
+        {"over, dragenter", "dragenter", "nope", [&]{ begin(); DragDropSession::over(rml("nope")); }},
+        {"over, dragover", "dragover", "nope", [&]{ begin(); DragDropSession::over(rml("nope")); }},
+        {"over, dragleave", "dragleave", "nope", [&]{ begin(); DragDropSession::over(rml("nope")); DragDropSession::over(rml("bag")); }},
+        {"over, drag", "drag", "src", [&]{ begin(); DragDropSession::over(rml("nope")); }},
+        {"drop, drop", "drop", "trash", [&]{ begin(); DragDropSession::drop(rml("trash")); }},
+        {"drop, dragenter", "dragenter", "trash", [&]{ begin(); DragDropSession::drop(rml("trash")); }},
+        {"cancel, dragleave", "dragleave", "nope", [&]{ begin(); DragDropSession::over(rml("nope")); DragDropSession::cancel(); }},
+        {"cancel, dragend", "dragend", "src", [&]{ begin(); DragDropSession::cancel(); }},
+        {"pointer, dragenter", "dragenter", "nope", [&]{ startDrag(); move(centerOf("nope")); }},
+        {"pointer, dragover", "dragover", "nope", [&]{ startDrag(); move(centerOf("nope")); }},
+    };
+    document->getElementById("trash").addEventListener("dragover", [](UIEvent& event){ event.preventDefault(); });
+    for (const auto& test : cases){
+        for (const bool next : {false, true}){
+            SCOPED_TRACE(std::string(test.name) + (next ? ", begins the next" : ", cancels"));
+            UIElement on = document->getElementById(test.on);
+            int calls = 0, ends = 0;
+            bool ended = false;
+            const uint64_t listener = on.addEventListener(test.event, [&](UIEvent&){
+                // (begin sends the source a drag)
+                if (ended || (std::string(test.event) == "drag" && ++calls == 1))
+                    return;
+                ended = true;
+                if (next){
+                    EXPECT_TRUE(begin());
+                }else{
+                    DragDropSession::cancel();
+                }
+            });
+            const uint64_t end = document->getElementById("src").addEventListener("dragend", [&](UIEvent&){ ends++; });
+            test.use();
+            // (what a pointer's drag leaves goes with the next update)
+            update();
+            EXPECT_TRUE(ended);
+            EXPECT_EQ(ends, 1);
+            EXPECT_EQ(DragDropSession::programmaticActive(), next);
+            EXPECT_EQ(rml("src")->IsClassSet("htmlui-drag-source"), next);
+            for (const char* id : {"nope", "bag", "trash"}){
+                EXPECT_FALSE(rml(id)->IsClassSet("htmlui-drop-allowed")) << id;
+                EXPECT_FALSE(rml(id)->IsClassSet("htmlui-drop-denied")) << id;
+            }
+            on.removeEventListener(listener);
+            document->getElementById("src").removeEventListener(end);
+            DragDropSession::cancel();
+            context()->ProcessMouseButtonUp(0, 0);
+            update();
+            update();
+        }
+    }
+}
+
+// One programmatic drag at a time in all contexts, also when the listener of the one that ends begins another
+TEST_F(TestScriptEvents, DataTransferBeginEndsTheDragOfAnotherContext){
+    using htmlui::DragDropSession;
+    RecordingRenderInterface recording;
+    Rml::Context* other = Rml::CreateContext("drag-other", Rml::Vector2i(200, 200), &recording);
+    ASSERT_NE(other, nullptr);
+    Rml::ElementDocument* page = other->LoadDocumentFromMemory("<rml><body><div id='far' style='display: block; width: 50px; height: 50px;'/></body></rml>");
+    ASSERT_NE(page, nullptr);
+    page->Show();
+    other->Update();
+    int ends = 0;
+    const uint64_t listener = document->getElementById("src").addEventListener("dragend", [&](UIEvent&){
+        if (++ends == 1){
+            EXPECT_TRUE(DragDropSession::begin(rml("bag"), {}, "move"));
+        }
+    });
+    EXPECT_TRUE(DragDropSession::begin(rml("src"), {}, "move"));
+    EXPECT_TRUE(DragDropSession::begin(page->GetElementById("far"), {}, "move"));
+    EXPECT_EQ(ends, 1);
+    EXPECT_TRUE(DragDropSession::stateOf(other).active);
+    EXPECT_FALSE(DragDropSession::stateOf(context()).active) << "nothing ends it any more";
+    EXPECT_FALSE(rml("bag")->IsClassSet("htmlui-drag-source"));
+    EXPECT_FALSE(rml("src")->IsClassSet("htmlui-drag-source"));
+    DragDropSession::cancel();
+    EXPECT_FALSE(DragDropSession::stateOf(other).active);
+    document->getElementById("src").removeEventListener(listener);
+    DragDropSession::contextDestroyed(other);
+    Rml::RemoveContext("drag-other");
+    Rml::ReleaseTextures(&recording);
+    Rml::ReleaseRenderManagers();
+}
+
+// The update goes on with the element after the events of a drag, and so does a view that scrolls for a script
+TEST_F(TestScriptEvents, DataTransferAndViewsGoOnWithoutTheElementAListenerRemoved){
+    double now = 30.0;
+    auto frame = [&]{
+        HtmlUIClock::setFixedTime(now += 0.05);
+        update();
+    };
+    const UIRect box = document->getElementById("slots").getBoundingClientRect();
+    const Rml::Vector2f overEdge(box.x + 50.0f, box.y + box.height - 4.0f);
+    const struct { const char* name; const char* event; const char* at; const char* removed; std::function<void()> use; } cases[] = {
+        // (at the corner: on both axes)
+        {"auto-scroll", "scroll", "pane", "pane", [&]{
+            const UIRect pane = document->getElementById("pane").getBoundingClientRect();
+            startDrag();
+            move({pane.x + pane.width - 20.0f, pane.y + pane.height - 20.0f});
+            frame();
+            frame();
+        }},
+        {"dragleave", "dragleave", "bag", "slots", [&]{ startDrag(); move(centerOf("bag")); frame(); move(overEdge); frame(); }},
+        {"dragover", "dragover", "slots", "slots", [&]{ startDrag(); move(overEdge); frame(); }},
+        {"scrollToIndex", "scroll", "slots", "slots", [&]{ document->getElementById("slots").getItemsView().scrollToIndex(60, "start"); }},
+        {"activeIndex", "scroll", "slots", "slots", [&]{ document->getElementById("slots").getItemsView().setActiveIndex(60); }},
+    };
+    for (const auto& test : cases){
+        SCOPED_TRACE(test.name);
+        HtmlUIClock::setFixedTime(now);
+        ASSERT_TRUE(document->load("s17/drag.html"));
+        document->getElementById("nope").setInnerHTML("<div id='pane' style='width: 100px; height: 60px; overflow: auto;'>"
+                                                      "<div style='width: 500px; height: 500px;'></div></div>");
+        update();
+        update();
+        UIElement removed = document->getElementById(test.removed);
+        int calls = 0;
+        document->getElementById(test.at).addEventListener(test.event, [&](UIEvent&){
+            calls++;
+            removed.getParentElement().setInnerHTML("");
+        });
+        test.use();
+        EXPECT_EQ(calls, 1);
+        EXPECT_FALSE(removed.isValid());
+        frame();
+        context()->ProcessMouseButtonUp(0, 0);
+        frame();
+    }
     HtmlUIClock::reset();
 }
 

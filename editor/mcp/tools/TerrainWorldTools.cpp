@@ -551,7 +551,7 @@ void importHeightmapJob(const CallPtr& call, Project* project, SceneProject* sce
                 return;
             }
             if (!result.ok) {
-                job->fail("ops[0]: " + result.error + ". Nothing was changed.");
+                job->fail("ops[0]: " + result.error);
                 return;
             }
             Json data = base;
@@ -645,7 +645,7 @@ void editTerrainWorldTool(const CallPtr& call) {
             call->fail(error + " Nothing was changed.");
             return;
         }
-        if (!planTerrainConversion(sceneProject->scene, source, convert, plan, error)) {
+        if (!planTerrainConversion(project, sceneProject->scene, source, convert, plan, error)) {
             call->fail("create.from_terrain: " + error + ". Nothing was changed.");
             return;
         }

@@ -1121,6 +1121,12 @@ void JasperEngineWeb::setMouseMode(jasperengine::MouseMode mode){
 
     // The browser can't confine the pointer without pointer lock, so CONFINED
     // behaves as NORMAL (visible cursor).
+    static bool warned = false;
+    if (mode == jasperengine::MouseMode::CONFINED && !warned){
+        warned = true;
+        jasperengine::Log::warn("MouseMode.CONFINED: a browser cannot keep a visible pointer inside the game, so it moves freely. "
+                                "Use MouseMode.CAPTURED and draw a cursor of the game's own.");
+    }
     if (mode == jasperengine::MouseMode::HIDDEN){
         EM_ASM({Module.canvas.style.cursor = UTF8ToString($0);}, "none");
     }else{
@@ -1840,6 +1846,8 @@ EM_JS(void, jasper_settings_install, (const char* olderIds), {
         return ls;
     }
     function marker(id, name) { return id + "/" + SOH + "jasperengine:" + name; }
+    // a bare key counts for nothing: this game deleted all, or has a place of its own (user_data.js) and no older builds
+    function ownOnly(ls, id) { return id.slice(-5) === "._web" || ls.getItem(marker(id, "cleared")) !== null; }
     function keysOf(ls, id) {
         var keys = [];
         for (var i = 0; i < ls.length; i++) {
@@ -1914,7 +1922,7 @@ EM_JS(void, jasper_settings_install, (const char* olderIds), {
                 if (!ls) return null;
                 var own = ls.getItem(id + "/" + key);
                 if (own !== null) return own === TOMBSTONE ? null : own;
-                if (ls.getItem(marker(id, "cleared")) !== null) return null;
+                if (ownOnly(ls, id)) return null;
                 return ls.getItem(key);
             } catch (e) { return null; }
         },
@@ -1931,7 +1939,7 @@ EM_JS(void, jasper_settings_install, (const char* olderIds), {
                 var ls = open(id);
                 if (!ls) return 0;
                 var own = id + "/" + key;
-                if (ls.getItem(marker(id, "cleared")) === null && ls.getItem(key) !== null) ls.setItem(own, TOMBSTONE);
+                if (!ownOnly(ls, id) && ls.getItem(key) !== null) ls.setItem(own, TOMBSTONE);
                 else ls.removeItem(own);
                 return 1;
             } catch (e) { return 0; }

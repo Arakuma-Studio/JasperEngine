@@ -64,6 +64,7 @@ void DevicePreviewWindow::show() {
             ImGui::PushTextWrapPos(0.0f);
             if (count == 0) ImGui::Text("Nothing in this list is different on %s.", deviceTargetLabel(target).c_str());
             else ImGui::Text("%zu %s different on %s than on this computer.", count, count == 1 ? "thing is" : "things are", deviceTargetLabel(target).c_str());
+            if (const std::string note = gameWindow->getDeviceTierNote(); !note.empty()) textfit::wrappedDisabled(note.c_str());
             textfit::wrappedDisabled(deviceNotShownText());
             ImGui::PopTextWrapPos();
             drawRows(comparison->rows, target);

@@ -459,13 +459,20 @@ bool editor::TerrainMapUtils::readAssignedImage(Project* project, Texture& textu
         return false;
     }
     if (readable){
-        int width = 0, height = 0, channels = 0;
-        if (!stbi_info(FileUtils::pathToUtf8(project->resolveAssetPath(path)).c_str(), &width, &height, &channels) ||
+        int width = 0, height = 0;
+        if (!assignedImageSize(project, texture, width, height) ||
             (width == texture.getData().getWidth() && height == texture.getData().getHeight())){
             return false;
         }
     }
     return readSourceImage(project, path, data);
+}
+
+bool editor::TerrainMapUtils::assignedImageSize(Project* project, const Texture& texture, int& width, int& height){
+    const std::string path = texture.getPath(0);
+    int channels = 0;
+    return project && !path.empty() && !isEditableTexturePath(path) &&
+           stbi_info(FileUtils::pathToUtf8(project->resolveAssetPath(path)).c_str(), &width, &height, &channels);
 }
 
 bool editor::TerrainMapUtils::loadNow(Texture& texture){

@@ -868,7 +868,7 @@ Internal only (C++): `fill_noise` (R19), `apply_field` (R40), `set_heights` (imp
 Warnings in results: `outside_terrain` (partly), `clipped_low`, `clipped_high`, `no_change`,
 `filter_excluded_all`, `map_created`, `size_clamped`, `map_8bit_steps`, `brush_under_one_texel`,
 `holes_not_rendered`, `hole_no_collision` (a cut that opens no collision sample, T3 R27),
-`rotated_terrain`, `stride_used`, `tile_created` (T4's stores).
+`rotated_terrain`, `stride_used`, `tile_created` and `tiles_left_out` (T4's stores).
 
 Issues (severity): `no_height_map` (error, fix Create Terrain), `size_zero` (error), `max_height_zero`
 (error), `map_load_failed` (error, fix Retry), `map_write_failed` (error, fix Retry Write),

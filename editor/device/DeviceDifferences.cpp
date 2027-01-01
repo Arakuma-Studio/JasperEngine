@@ -532,6 +532,10 @@ bool editor::sceneFixedResolution(const Project& project, const Scene& scene, in
     return true;
 }
 
+const DeviceDetectionSettings& editor::projectDeviceDetection(const Project& project) {
+    return project.settings().getDeviceSettings().detection;
+}
+
 const char* editor::deviceNotShownText() {
     return "Not shown here: the device's speed, driver differences, and features its GPU lacks.";
 }

@@ -30,6 +30,30 @@ TEST(ShaderCostTier, OfAGpu) {
     EXPECT_EQ(gpuTier("Mali-G57", settings), DeviceTier::High);
 }
 
+// The project's own rules, as the phone applies them; the answer follows an edit
+TEST(ShaderCostTier, OfTheProjectsRules) {
+    const DeviceSettings plain;
+    ASSERT_EQ(gpuTier("Mali-G57", plain), DeviceTier::Low);
+    ASSERT_EQ(gpuTier("Mali-G9999", plain), DeviceTier::Medium);
+
+    DeviceSettings ruled;
+    ruled.detection.rules.resize(1);
+    ruled.detection.rules[0].gpu = "mali g57";
+    ruled.detection.rules[0].tier = DeviceTier::High;
+    EXPECT_EQ(gpuTier("Mali-G57", ruled), DeviceTier::High);
+    EXPECT_EQ(gpuTier("Mali-G52", ruled), DeviceTier::Low) << "no rule of its own";
+    ruled.detection.rules[0].tier = DeviceTier::Ultra;
+    EXPECT_EQ(gpuTier("Mali-G57", ruled), DeviceTier::Ultra) << "the rule edited";
+    ruled.detection.rules[0].platform = DeviceRulePlatform::Web;
+    EXPECT_EQ(gpuTier("Mali-G57", ruled), DeviceTier::Low) << "not an Android phone's rule";
+    EXPECT_EQ(gpuTier("Mali-G57", plain), DeviceTier::Low) << "the rule removed";
+
+    DeviceSettings unknown;
+    unknown.detection.thresholds.mobileUnknown = DeviceTier::Low;
+    EXPECT_EQ(gpuTier("Mali-G9999", unknown), DeviceTier::Low);
+    EXPECT_EQ(gpuTier("Mali-G9999", plain), DeviceTier::Medium);
+}
+
 TEST(ShaderCostTier, Text) {
     using Source = CostTier::Source;
     EXPECT_EQ(tierText({DeviceTier::Low, Source::Gpu, "Mali-G57"}), "as an Android Low device draws it (Mali-G57)");
@@ -37,6 +61,9 @@ TEST(ShaderCostTier, Text) {
     EXPECT_EQ(tierText({DeviceTier::Medium, Source::Simulated, "Mali-G57"}), "as an Android Medium device draws it (the tier Play runs at)");
 
     EXPECT_EQ(tierText({DeviceTier::High, Source::Device, "Immortalis-G925 MC12"}), "as an Android High device draws it (Immortalis-G925 MC12)");
+
+    EXPECT_EQ(tierText({DeviceTier::Low, Source::Gpu, "Mali-G57", 2}), "as an Android Low device draws it (Mali-G57; rule 2 of Device Detection asks for "
+              "memory or CPU cores, which are not known here: a real one may get another tier)");
 
     const DeviceSettings settings;
     const CostTier low{DeviceTier::Low, Source::Gpu, "Mali-G57"};
