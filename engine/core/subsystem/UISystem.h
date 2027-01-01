@@ -188,6 +188,8 @@ namespace jasperengine{
         std::vector<CanvasGroupEntry> canvasGroupScratch;
         std::vector<size_t> canvasGroupParents;
         std::vector<Entity> canvasGroupDirty;
+        // the elements in update()'s size order: its storage, kept from frame to frame
+        std::vector<Entity> layoutOrder;
         // elements whose effective interactable turned false: their widgets drop presses,
         // focus and gestures in the next update (never inside a draw or a raycast)
         std::vector<Entity> interactabilityLost;
@@ -418,6 +420,9 @@ namespace jasperengine{
 
         // game canvas pixels (pointer events) to this scene's UI units
         void toUISpace(float& x, float& y) const;
+        // the pointer went far enough from its press to drag: UI units for the mouse, for a finger
+        // the Drag Threshold's distance on the glass when there is one
+        bool pastDragDistance(const UIPointerState& state, const Vector2& point) const;
 
     public:
         // the atlas a text needs now: its raster scale (Canvas Scaler) and, with an outline or a

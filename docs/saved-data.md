@@ -218,9 +218,12 @@ throws its copy away names it again each time, and after a rename the players st
   new name yet find their old ones.
 - Slots are copied all together or not at all, once, by one tab. None are when the game has or had `saves/` of its own
   (`.jasperengine-saves` beside it says so): a player who deletes every save does not get old ones back, and a game
-  with saves under both names shows its own. When the copy fails, as in a full storage or when the browser does not
-  answer for one of the files, the game starts without them, and the next start tries again unless the player saved
-  meanwhile. A file the browser cannot read at three starts in a row is left out from then on. A slot file that is
+  with saves under both names shows its own.
+- **When the copy fails**, the next start tries again, whatever the player saved meanwhile. In a full storage the game
+  shows the older slots all the same, and reads them from under the old name until there is space: what the player saves
+  over or deletes stays so. When the browser does not answer for one of the files, the game starts without them; the slots
+  the player then saves are the game's own, the older ones of the same name stay under the old name, the console names
+  them, and the other slots still come. A file the browser cannot read at three starts in a row is left out from then on. A slot file that is
   damaged stops nothing: it is copied as it is with the others, the console names it, and the game reports it as any
   damaged slot. When every slot is damaged, none is copied. The browser's console says what was copied from which
   name, or why not.
@@ -320,7 +323,10 @@ closes the game's tabs first, else an open one stores its files again.
 
 - **Web**: a write lands in memory, then the store asks the browser to store it; `onComplete`
   fires once IndexedDB has it. A full site storage completes it with code `quota` (*free space in
-  the browser's site data or save less*); with IndexedDB unavailable (private mode, storage off)
+  the browser's site data or save less*). A store that failed is tried again by itself, first after a
+  second and at most a minute apart, and once more as the page is hidden, so a file is not lost for want of a
+  next write; the Console has one error for the whole time. A save whose `onComplete` had the error may be
+  stored by a later try, and the game is not told again. With IndexedDB unavailable (private mode, storage off)
   writes complete with `unavailable` (*saves last until the page closes*) and stay readable for
   the session. The first write asks the browser to keep the site's data
   (`navigator.storage.persist()`); browsers may still evict a site nobody visits (Safari after 7

@@ -108,10 +108,9 @@ A recording made from Play's start keeps checkpoints every 60 frames: a hash of 
 transforms and the game's `InputRecording.checkpoint` values, and the positions of up to 16 probe
 GameObjects. A replay compares them and reports the first frame that differs, which probes moved and
 how far, and which values changed. It does not promise the same run: wall-clock reads, loads and
-worker results that land on other frames, HTTP, audio-driven logic and physics on another platform or
-processor family (an x86-64 recording on a phone) all diverge
-([physics.md](mcp/guide/physics.md), "Other devices"). Checkpoints compare only on the platform that
-recorded them.
+worker results that land on other frames, HTTP, audio-driven logic and physics on another engine
+version all diverge ([physics.md](mcp/guide/physics.md), "Other devices"). Checkpoints compare only on
+the platform that recorded them.
 
 ## Markers
 

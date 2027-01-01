@@ -170,6 +170,9 @@ namespace jasperengine {
 
         std::vector<WaveTraceEntry> currentTrace;
         std::vector<WaveTraceEntry> lastTrace;
+        // a wave's systems and their times: the storage runPhase keeps, so a frame allocates nothing
+        std::vector<ScheduledSystem*> runningStorage;
+        std::vector<double> runDtStorage;
         double frameStartUs = 0.0;
         bool frameOpen = false;
 
