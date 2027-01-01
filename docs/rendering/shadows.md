@@ -189,7 +189,11 @@ Scene view > display settings > Rendering > **Shadow debug** (MCP `shadows_debug
 only, never saved): Cascades (tinted per cascade, the blend band hatched), Shadow Factor (the
 main light's lit fraction as grey), Texel Density (a checker of its shadow texels), Cache (green
 skipped, yellow restored, red redrawn this frame), Atlas (the atlases and static caches over the
-view's corner). The views replace the built-in Lit's shading; library shaders draw normally.
+view's corner). The views replace the built-in Lit's shading; library shaders draw normally. Their
+code, and that of the baked lighting Draw Modes, is in a variant (`SHADING_VIEWS`) the editor builds
+only while one is on, in the Scene view or in a recording's Game view: objects draw shaded until
+theirs is ready, transparent ones sorted. No export has it, and `Scene::setShadowDebugView` in an
+exported game does nothing, as before.
 
 ## Shader interface
 

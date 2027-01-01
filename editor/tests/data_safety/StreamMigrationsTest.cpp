@@ -131,8 +131,9 @@ TEST(StreamMigrations, SceneV1ToV2ShadowBiasInTexels){
     // values: none here), 4 -> 5 (S18's splines: identity), 5 -> 6 (S21's Animation Player
     // controllers: none here), 6 -> 7 (S27's curve form: no lines), 7 -> 8 (S44's sheet sprites:
     // identity), 8 -> 9 (S98's mesh assets: identity), 9 -> 10 (S92's) and 10 -> 11 (S94's Text
-    // alignment: no texts) and 11 -> 12 (the no-camera spec's 2D Main Camera: not a 2D scene)
-    ASSERT_EQ(result.applied.size(), 12u);
+    // alignment: no texts) and 11 -> 12 (the no-camera spec's 2D Main Camera: not a 2D scene),
+    // 12 -> 13 (the rotations by name) and 13 -> 14 (render scales under 0.5: none here)
+    ASSERT_EQ(result.applied.size(), 13u);
     EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
     EXPECT_EQ(root["scene"]["shadowQuality"].as<std::string>(), "auto");
     EXPECT_FLOAT_EQ(root["entities"][0]["components"]["light"]["shadowBias"].as<float>(), 1.0f);
@@ -187,8 +188,9 @@ TEST(StreamMigrations, SceneV2ToV3ParticleSystemsMoveToTheirTargets){
     const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
     EXPECT_EQ(result.versionRead, 2);
     // 2 -> 3, then S29's 3 -> 4, S18's identity 4 -> 5, S21's 5 -> 6, S27's curve form 6 -> 7, the
-    // identities 7 -> 8 (S44) and 8 -> 9 (S98), S92's 9 -> 10, S94's 10 -> 11 and the 2D Main Camera's 11 -> 12
-    ASSERT_EQ(result.applied.size(), 11u);
+    // identities 7 -> 8 (S44) and 8 -> 9 (S98), S92's 9 -> 10, S94's 10 -> 11, the 2D Main Camera's 11 -> 12,
+    // the rotations' 12 -> 13 and the render scales' 13 -> 14
+    ASSERT_EQ(result.applied.size(), 12u);
     EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
 
     const YAML::Node fire = root["entities"][0]["components"];
@@ -291,7 +293,7 @@ TEST(StreamMigrations, SceneV5ToV6AnimationPlayerControllersMoveToAnimators){
         " components: {animationplayer: {controller: anim/other.controller, controllerGuid: 0000111122223333444455556666aaaa}}}]}}]}");
     const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
     EXPECT_EQ(result.versionRead, 5);
-    ASSERT_EQ(result.applied.size(), 8u) << "5 -> 6, S27's curve form 6 -> 7 (no lines), S44's sheet sprites 7 -> 8, S98's mesh assets 8 -> 9, S92's 9 -> 10, S94's 10 -> 11, the 2D Main Camera's 11 -> 12, then the rotations by name 12 -> 13";
+    ASSERT_EQ(result.applied.size(), 9u) << "5 -> 6, S27's curve form 6 -> 7 (no lines), S44's sheet sprites 7 -> 8, S98's mesh assets 8 -> 9, S92's 9 -> 10, S94's 10 -> 11, the 2D Main Camera's 11 -> 12, the rotations by name 12 -> 13, then the render scales 13 -> 14";
     EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
 
     const YAML::Node granjero = root["entities"][0]["components"];
@@ -469,9 +471,9 @@ TEST(StreamMigrations, ProjectV1KeepsPerspectiveSort){
     YAML::Node root = YAML::LoadFile(jasperengine::editor::test::fixture("migrations/project-v1-sort.yaml").string());
     const MigrationResult result = StreamMigrations::migrate(DocumentKind::Project, root);
     EXPECT_EQ(result.versionRead, 1);
-    EXPECT_EQ(result.versionCurrent, 3);
+    EXPECT_EQ(result.versionCurrent, StreamMigrations::currentVersion(DocumentKind::Project));
     EXPECT_TRUE(result.migrated());
-    EXPECT_EQ(root["formatVersion"].as<int>(), 3);
+    EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Project));
     ASSERT_TRUE(root["transparencySortMode"]);
     TransparencySortMode mode = TransparencySortMode::DEFAULT;
     EXPECT_TRUE(SortingLayers::transparencySortModeFromToken(root["transparencySortMode"].as<std::string>(), mode));
@@ -508,7 +510,7 @@ TEST(StreamMigrations, ProjectV2KeepsItsOwnDeviceCells){
     const std::string device = YAML::Dump(root["device"]);
     const MigrationResult result = StreamMigrations::migrate(DocumentKind::Project, root);
     EXPECT_EQ(result.versionRead, 2);
-    EXPECT_EQ(root["formatVersion"].as<int>(), 3);
+    EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Project));
     EXPECT_EQ(YAML::Dump(root["device"]), device) << "nothing to convert";
     ASSERT_EQ(result.log.lines.size(), 1u);
     EXPECT_NE(result.log.lines[0].find("Device Tiers"), std::string::npos) << result.log.lines[0];
@@ -523,8 +525,75 @@ TEST(StreamMigrations, ProjectV2KeepsItsOwnDeviceCells){
     EXPECT_TRUE(settings.tier(DevicePlatformGroup::Desktop, DeviceTier::Low).empty());
     EXPECT_FALSE(settings.thermalResponse[(size_t)DevicePlatformGroup::Mobile]);
 
-    YAML::Node current = YAML::Load("{formatVersion: 3, name: B}");
+    YAML::Node current = YAML::Load("{formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + ", name: B}");
     EXPECT_FALSE(StreamMigrations::migrate(DocumentKind::Project, current).migrated());
+}
+
+// Until scene 14 a render scale under 0.5 was read as 0.5: such a scene keeps that picture, and one
+// written since keeps its number
+TEST(StreamMigrations, SceneV13KeepsTheRenderScaleItDrewAt){
+    YAML::Node root = YAML::LoadFile(jasperengine::editor::test::fixture("migrations/scene-v13-render-scale.scene").string());
+    const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
+    EXPECT_EQ(result.versionRead, 13);
+    ASSERT_EQ(result.log.lines.size(), 3u);
+    EXPECT_NE(result.log.lines[0].find("Render Scale: 0.5"), std::string::npos) << result.log.lines[0];
+    EXPECT_NE(result.log.lines[1].find("Min Scale: 0.5"), std::string::npos) << result.log.lines[1];
+    EXPECT_NE(result.log.lines[2].find("Fixed Resolution: Off"), std::string::npos) << result.log.lines[2];
+    // a width of 0 was off: it is no height now, which the Inspector shows as Off
+    EXPECT_TRUE(root["scene"]["fixedResolutionEnabled"].as<bool>());
+    EXPECT_EQ(root["scene"]["fixedResolutionHeight"].as<int>(), 0);
+    const PostProcessingSettings settings = Stream::decodePostProcessing(root["scene"]["postProcessing"]);
+    EXPECT_FLOAT_EQ(settings.renderScale, 0.5f);
+    EXPECT_FLOAT_EQ(settings.dynamicResolutionMinScale, 0.5f);
+
+    // from 0.5 up nothing changes, and what is no number is left for the decoder to report
+    const std::string kept = "{renderScale: 0.5, dynamicResolutionMinScale: 0.62}";
+    YAML::Node at = YAML::Load("{formatVersion: 13, scene: {postProcessing: " + kept + "}, entities: []}");
+    EXPECT_TRUE(StreamMigrations::migrate(DocumentKind::Scene, at).log.lines.empty());
+    EXPECT_EQ(YAML::Dump(at["scene"]["postProcessing"]), kept);
+    YAML::Node text = YAML::Load("{formatVersion: 13, scene: {postProcessing: {renderScale: small}}, entities: []}");
+    EXPECT_TRUE(StreamMigrations::migrate(DocumentKind::Scene, text).log.lines.empty());
+    EXPECT_EQ(text["scene"]["postProcessing"]["renderScale"].as<std::string>(), "small");
+    // a Fixed Resolution with a width, and one that is not on, stay as they are
+    for (const std::string fixed : {"{fixedResolutionEnabled: true, fixedResolutionWidth: 640, fixedResolutionHeight: 360}",
+                                    "{fixedResolutionEnabled: false, fixedResolutionWidth: 0, fixedResolutionHeight: 360}"}){
+        YAML::Node scene = YAML::Load("{formatVersion: 13, scene: " + fixed + ", entities: []}");
+        EXPECT_TRUE(StreamMigrations::migrate(DocumentKind::Scene, scene).log.lines.empty()) << fixed;
+        EXPECT_EQ(YAML::Dump(scene["scene"]), fixed);
+    }
+    YAML::Node none = YAML::Load("{formatVersion: 13, entities: []}");
+    StreamMigrations::migrate(DocumentKind::Scene, none);
+    EXPECT_FALSE(none["scene"]) << "no settings map is added";
+
+    YAML::Node current = YAML::Load("{formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Scene)) +
+                                    ", scene: {postProcessing: {renderScale: 0.3}}, entities: []}");
+    EXPECT_FALSE(StreamMigrations::migrate(DocumentKind::Scene, current).migrated());
+    EXPECT_FLOAT_EQ(Stream::decodePostProcessing(current["scene"]["postProcessing"]).renderScale, 0.3f);
+}
+
+// Until project 4 a Device Tiers render_scale under 0.5 was an error that cost the project its whole
+// device block: it is raised to 0.5, the block is read, and the load says both
+TEST(StreamMigrations, ProjectV3RaisesATiersRenderScale){
+    YAML::Node root = YAML::LoadFile(jasperengine::editor::test::fixture("migrations/project-v3-render-scale.yaml").string());
+    const MigrationResult result = StreamMigrations::migrate(DocumentKind::Project, root);
+    EXPECT_EQ(result.versionRead, 3);
+    ASSERT_EQ(result.log.lines.size(), 1u) << "Medium's 0.75 is kept, Desktop has none";
+    for (const char* part : {"mobile low", "raised to 0.5", "count from now on"})
+        EXPECT_NE(result.log.lines[0].find(part), std::string::npos) << part << " in " << result.log.lines[0];
+
+    DeviceSettings settings;
+    std::string error;
+    ASSERT_TRUE(DeviceSettings::fromJson(mcp::McpValues::yamlToJson(root["device"]).dump(), settings, error)) << error;
+    const DeviceTierOverrides& low = settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low);
+    EXPECT_EQ(low.get(DeviceOverride::RenderScale), std::optional<float>(0.5f));
+    EXPECT_TRUE(low.get(DeviceOverride::SSAO).has_value());
+    EXPECT_EQ(settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Medium).get(DeviceOverride::RenderScale), std::optional<float>(0.75f));
+    EXPECT_FALSE(settings.tier(DevicePlatformGroup::Desktop, DeviceTier::Low).empty());
+
+    YAML::Node current = YAML::Load("{formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) +
+                                    ", device: {tiers: {mobile: {low: {render_scale: 0.3}}}}}");
+    EXPECT_FALSE(StreamMigrations::migrate(DocumentKind::Project, current).migrated());
+    EXPECT_FLOAT_EQ(current["device"]["tiers"]["mobile"]["low"]["render_scale"].as<float>(), 0.3f);
 }
 
 TEST(StreamMigrations, SceneV9ToV10KeepsTheCameraRenderMode){
@@ -532,7 +601,7 @@ TEST(StreamMigrations, SceneV9ToV10KeepsTheCameraRenderMode){
     // its screen documents in the camera pass, so it keeps Screen Space - Camera
     YAML::Node root = YAML::Load("{formatVersion: 9, scene: {backgroundColor: [0, 0, 0, 1]}, entities: []}");
     const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
-    ASSERT_EQ(result.applied.size(), 4u) << "S92's 9 -> 10, S94's 10 -> 11 (no texts or animators), 11 -> 12 (no 2D scene), then 12 -> 13";
+    ASSERT_EQ(result.applied.size(), 5u) << "S92's 9 -> 10, S94's 10 -> 11 (no texts or animators), 11 -> 12 (no 2D scene), 12 -> 13, then 13 -> 14";
     EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
     EXPECT_EQ(root["scene"]["htmlUiRenderMode"].as<std::string>(), "camera");
     ASSERT_EQ(result.log.lines.size(), 1u);
@@ -812,7 +881,7 @@ TEST(StreamMigrations, SceneV12To13NamesRotationTracks){
     EXPECT_EQ(streamMigrationsNamed(tracks["outTangents"][0]), kStreamMigrationsOtherTangent);
     EXPECT_EQ(streamMigrationsNamed(tracks["outTangents"][1]), kStreamMigrationsZero);
     EXPECT_EQ(YAML::Dump(tracks["inTangents"][1]), "{x: -1.25, y: 0.5, z: 3, w: 2.5}");
-    EXPECT_EQ(result.applied.size(), 1u) << "the 12 -> 13 step only: the repair of 13 runs for a file read at 13";
+    EXPECT_EQ(result.applied.size(), 2u) << "the 12 -> 13 and 13 -> 14 steps only: the repair of 13 runs for a file read at 13";
 
     YAML::Node instance = YAML::Load("{formatVersion: 12, entities: [{type: Entity, entity: 20, components: {transform: "
                                      "{rotation: [1, 0, 0, 0]}}, prefabInstance: {version: 3, overrides: [{registryEntity: 1002, "
@@ -852,10 +921,10 @@ TEST(StreamMigrations, SceneV13RepairsRotationTracks){
     const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
     ASSERT_TRUE(result.migrated());
     EXPECT_EQ(result.versionRead, 13);
-    ASSERT_EQ(result.applied.size(), 1u);
+    ASSERT_EQ(result.applied.size(), 2u) << "the repair, and 13 -> 14 (no render scale here)";
     ASSERT_EQ(result.log.lines.size(), 1u);
     EXPECT_NE(result.log.lines[0].find("Rotate Tracks: 6 key values"), std::string::npos) << result.log.lines[0];
-    EXPECT_EQ(root["formatVersion"].as<int>(), 13);
+    EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
     const YAML::Node components = root["entities"][0]["components"];
     EXPECT_EQ(streamMigrationsNamed(components["rotatetracks"]["values"][1]), kStreamMigrationsDoubleYaw);
     EXPECT_EQ(streamMigrationsNamed(components["rotatetracks"]["inTangents"][0]), kStreamMigrationsZero);

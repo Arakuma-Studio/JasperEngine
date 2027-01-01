@@ -14,6 +14,9 @@
 // on the next frame without a variant being built. Mipmaps draws a 4 x 4 texture close up blue and
 // a 1024 x 1024 one tiled far away red. A library shader, which has no hook, draws slate and is
 // listed as a stand-in.
+//
+// The Scene view's shadow debug views (docs/rendering/shadows.md) draw the same way, with a variant
+// of their own: a plate over the plane, its shadow at the image's centre and lit ground beside it.
 
 #include "Engine.h"
 #include "Scene.h"
@@ -23,8 +26,10 @@
 #include "object/Primitive.h"
 #include "object/Terrain.h"
 #include "component/TerrainComponent.h"
+#include "pool/ShaderPool.h"
 #include "pool/TextureDataPool.h"
 #include "render/ViewDrawMode.h"
+#include "shader/ShaderWarmup.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/Material.h"
 #include "texture/TextureData.h"
@@ -144,6 +149,7 @@ namespace material_channel_view_gpu_test {
         }
 
         void TearDown() override{
+            scene.setShadowDebugView(ShadowDebugView::NONE);
             scene.getSystem<RenderSystem>()->setDrawMode(ViewDrawMode::SHADED);
             scene.getSystem<RenderSystem>()->setValidateAlbedoRange(30.0f / 255.0f, 240.0f / 255.0f);
             Engine::removeScene(&scene);
@@ -272,6 +278,69 @@ TEST_F(MaterialChannelViewGpu, EachModeDrawsItsChannel){
     GpuEnvironment::drawFrames(6);
     EXPECT_FALSE(render().isViewVariantPending());
     EXPECT_TRUE(mcvNear(centre(), shaded.r, shaded.g, shaded.b, 1));
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #1892: the shadow debug views come from a view variant, so the variant a game draws has none of their
+// code: each view shows its colours, switching reloads nothing, and leaving them draws the scene as before
+TEST_F(MaterialChannelViewGpu, ShadowDebugViewsDrawWithAVariantOfTheirOwn){
+    JASPER_REQUIRE_GPU();
+    // as Play records what it draws for a build's shader list
+    ShaderWarmup::clear();
+    ShaderWarmup::startRecording();
+    struct StopRecording { ~StopRecording(){ ShaderWarmup::stopRecording(); ShaderWarmup::clear(); } } stopRecording;
+    sun.setShadows(true);
+    Primitive ground(&scene);
+    ground.createPlane(40.0f, 40.0f);
+    Primitive plate(&scene);
+    plate.createBox(1.2f, 0.2f, 1.2f);
+    plate.setPosition(1.0f, 2.0f, 1.2f);
+    ASSERT_TRUE(settle()) << "the scene never finished loading";
+    const McvPixel shadowed = centre();
+    const McvPixel lit = pixelAt(0.2f, 0.5f);
+    ASSERT_GT(lit.g, shadowed.g + 40) << "the plate's shadow is not at the centre: " << mcvText(shadowed) << " beside " << mcvText(lit);
+    const Submesh& submesh = ground.getComponent<MeshComponent>().submeshes[0];
+    const ShaderRender* const shader = submesh.shader.get();
+    const uint64_t properties = submesh.shaderProperties;
+
+    // (settled again: the view's variant is built and on the screen)
+    auto show = [&](ShadowDebugView view){
+        scene.setShadowDebugView(view);
+        return settle();
+    };
+    ASSERT_TRUE(show(ShadowDebugView::SHADOW_FACTOR));
+    EXPECT_TRUE(mcvNear(centre(), 0, 0, 0, 2)) << "Shadow Factor in the shadow: " << mcvText(centre());
+    EXPECT_TRUE(mcvNear(pixelAt(0.2f, 0.5f), 255, 255, 255, 2)) << "Shadow Factor in the light: " << mcvText(pixelAt(0.2f, 0.5f));
+
+    // one cascade: the first tint, (1, 0.25, 0.25), at 0.35 in the shadow. The views are colours before the
+    // output encoding, as they always were (v^(1/2.2))
+    ASSERT_TRUE(show(ShadowDebugView::CASCADES));
+    EXPECT_TRUE(mcvNear(centre(), 158, 84, 84, 3)) << "Cascades in the shadow: " << mcvText(centre());
+    EXPECT_TRUE(mcvNear(pixelAt(0.2f, 0.5f), 255, 136, 136, 3)) << "Cascades in the light: " << mcvText(pixelAt(0.2f, 0.5f));
+
+    // a checker of the two shades of the tint, whatever the light
+    ASSERT_TRUE(show(ShadowDebugView::TEXEL_DENSITY));
+    const McvPixel texel = centre();
+    EXPECT_TRUE(mcvNear(texel, 158, 84, 84, 3) || mcvNear(texel, 243, 129, 129, 3)) << "Texel Density: " << mcvText(texel);
+
+    // green, yellow or red by what the atlas did this frame
+    ASSERT_TRUE(show(ShadowDebugView::CACHE));
+    const McvPixel cache = pixelAt(0.2f, 0.5f);
+    EXPECT_TRUE(mcvNear(cache, 123, 237, 136, 3) || mcvNear(cache, 249, 237, 108, 3) || mcvNear(cache, 249, 123, 108, 3)) << "Cache: " << mcvText(cache);
+    EXPECT_TRUE(render().getViewVariantsDrawnShaded().empty());
+
+    // (stopped with a view on: its variant is still made)
+    ShaderWarmup::stopRecording();
+    const std::vector<ShaderKey> recorded = ShaderWarmup::getShaderKeys();
+    EXPECT_TRUE(std::any_of(recorded.begin(), recorded.end(), [&](const ShaderKey& key){ return key.properties == properties; })) << "nothing was recorded";
+    for (const ShaderKey& key : recorded)
+        EXPECT_FALSE(ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && ShaderPool::isShadingView(key.properties)) << "a build would ship the view's variant";
+
+    EXPECT_EQ(submesh.shader.get(), shader) << "a view reloaded the variant the game draws";
+    EXPECT_EQ(submesh.shaderProperties, properties);
+    ASSERT_TRUE(show(ShadowDebugView::NONE));
+    EXPECT_TRUE(mcvNear(centre(), shadowed.r, shadowed.g, shadowed.b, 0)) << mcvText(centre()) << " was " << mcvText(shadowed);
+    EXPECT_TRUE(mcvNear(pixelAt(0.2f, 0.5f), lit.r, lit.g, lit.b, 0));
     EXPECT_NO_ENGINE_ERRORS();
 }
 

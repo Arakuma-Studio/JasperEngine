@@ -265,6 +265,14 @@ layers stay raw there, TF:577-579). Each costs nothing when off.
   - A device that lacks the format uses S14's CPU-decode fallback on every slice, ending at RGBA8.
   - Slices are keyed by the existing slice key (RS:5486-5511) in `je-cooked/<family>/index.json`, and shared maps
     deduplicate. Sources of a cooked layer no longer ship unless another reference reads them (S14 `readsSource`).
+  - The layers are read while the export has every scene and prefab loaded, so a closed scene's terrain is cooked too.
+    Asset Stripping, Exclude From Build and a bundle's file list do not see the slices: they are no files of the project.
+  - A source stays out of the build only when every slice that replaces it is in the cooks that ship
+    (`replacedTerrainSources`). One that a script names or builds a path to, or Always Include matches, ships as well.
+  - Terrains that share a slice cook at the size of the largest of them: a slice has one size, and the player takes an
+    array of equal slices only.
+  - A terrain whose layer count is not a multiple of 3, or with a layer without a color map, ships its sources; a note of
+    the build names it.
   - The editor stays on the raw path, except the Game view when it simulates a family (S14's provider).
   - Runtime array shrink for Low skips the top levels of the cooked or raw chain, and changing tier rebuilds the array on
     a Background job with the old one drawing meanwhile.
@@ -645,7 +653,7 @@ a mutation, disable the named line and show the failure, and record the run.
 | AC18 | R14 | `TerrainMacroNormal.MatchesCentralDifferences`, `TerrainMaterialsGpu.MacroNormal` | CPU; G, V | Baked normal within 1/127 of the height's central difference; golden; no change of shading between two LOD distances where vertex normals change | Bake with a wrong delta |
 | AC19 | R15 | `TerrainLayers.ChannelMapping`, `TerrainMaterialsGpu.TwelveLayers` | CPU; G, V | Mapping table; 12 flat layers each draw their colour; an opaque map with 12 layers draws layers 10-12 at 0 | Non-inverted alpha: every terrain goes wrong |
 | AC20 | R16 | `TerrainDetailBuilder.CookedSlicesConcatenate`, `TerrainMaterialsGpu.CompressedArray` | CPU; G (BC7), V (BC7) | Levels equal expected sizes; PSNR of the array against raw ≥ 38 dB on colour; all slices one format | Mix formats: refused with an error |
-| AC21 | R16, R38 | `test_terrain_materials.py::test_export_ships_cooked_slices` | Linux export, G | Index has the slices, sources are absent, the player draws within AC20's PSNR, `detail_array.bytes` matches R38 ±5 % | Setting off: sources ship |
+| AC21 | R16, R38 | `TerrainSliceCookTest`, `test_terrain_materials.py::test_every_export_cooks_terrain_layers`, `::test_players_draw_cooked_layers` | Linux export, G | Index has the slices, sources are absent, the player draws within AC20's PSNR, `detail_array.bytes` matches R38 ±5 % | Setting off: sources ship |
 | AC22 | R16 | `ANDROID_PROJECT=terrain-materials tools/build.sh android` | build only | Builds with ASTC slices, no emulator here (see §9) | Not run here; emulator command in §8 |
 | AC23 | R31, R20, R1 | `GATE=terrain-materials tools/build.sh web-gate` with `tools/test-projects/terrain-materials`, `tools/web/gates/terrain-materials.json` | WebGL2, headless Chrome | Low tier, hole, compressed slices: centre pixel is the sky seen through a hole, a second is painted ground; no console error | Fill the hole: centre pixel fails |
 | AC24 | R17 | `TerrainShadowsGpu.OffscreenRidgeCastsShadow` | G, V | Ridge behind the camera, sun behind the ridge: the visible ground is in shadow at the expected pixel. **Run first on unchanged code: it must fail there, which confirms §3.** | That run |

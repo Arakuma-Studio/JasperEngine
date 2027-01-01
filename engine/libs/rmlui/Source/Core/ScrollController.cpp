@@ -83,16 +83,14 @@ void ScrollController::ActivateSmoothscroll(Element* in_target, Vector2f delta_d
 	if (!in_target)
 		return;
 
-	target = in_target;
-
 	// Do instant scroll if preferred.
 	if (smoothscroll_prefer_instant && scroll_behavior != ScrollBehavior::Smooth)
 	{
-		PerformScrollOnTarget(delta_distance);
-		target = nullptr;
+		PerformScroll(in_target, delta_distance);
 		return;
 	}
 
+	target = in_target;
 	mode = Mode::Smoothscroll;
 	UpdateTime();
 	IncrementSmoothscrollTarget(delta_distance);
@@ -144,12 +142,7 @@ void ScrollController::InstantScrollOnTarget(Element* in_target, Vector2f delta_
 		return;
 
 	// instant scroll element without changing the current target
-
-	Element* safe_target = target;
-
-	target = in_target;
-	PerformScrollOnTarget(delta_distance);
-	target = safe_target;
+	PerformScroll(in_target, delta_distance);
 }
 
 bool ScrollController::Update(Vector2i mouse_position, float dp_ratio)
@@ -184,7 +177,7 @@ void ScrollController::UpdateAutoscroll(float dt, Vector2i mouse_position, float
 	if (scroll_velocity != Vector2f(0.f))
 		autoscroll_moved = true;
 
-	PerformScrollOnTarget(scroll_length_integral);
+	PerformScroll(target, scroll_length_integral);
 }
 
 void ScrollController::UpdateSmoothscroll(float dt, float dp_ratio)
@@ -221,7 +214,7 @@ void ScrollController::UpdateSmoothscroll(float dt, float dp_ratio)
 #endif
 
 	smoothscroll_scrolled_distance += scroll_distance_integral;
-	PerformScrollOnTarget(scroll_distance_integral);
+	PerformScroll(target, scroll_distance_integral);
 
 	if (HasSmoothscrollReachedTarget())
 		Reset();
@@ -245,7 +238,7 @@ void ScrollController::UpdateInertia(float dt)
 
 	// Apply and dampen inertia.
 	Vector2f scroll_delta = inertia_scroll_velocity * dt;
-	PerformScrollOnTarget(scroll_delta);
+	PerformScroll(target, scroll_delta);
 
 	float dampening = 1.0f - INERTIA_FRICTION_FACTOR * dt;
 	inertia_scroll_velocity *= dampening;
@@ -335,11 +328,13 @@ void ScrollController::UpdatePhysics(float dt)
 		moving = moving || velocity != 0.f || (elastic && overscroll[axis] != 0.f);
 	}
 
-	target->SetScrollLeft(inertia_position.x);
-	target->SetScrollTop(inertia_position.y);
-	target->SetScrollOverscroll(overscroll);
+	// Last: a listener of the scroll event may destroy the target, or scroll it on.
+	Element* const scrolled = target;
+	const Vector2f position = inertia_position;
+	scrolled->SetScrollOverscroll(overscroll);
 	if (!moving)
 		Reset();
+	scrolled->SetScrollOffset(position);
 }
 
 bool ScrollController::HasSmoothscrollReachedTarget() const
@@ -348,16 +343,18 @@ bool ScrollController::HasSmoothscrollReachedTarget() const
 	return (smoothscroll_target_distance - smoothscroll_scrolled_distance).SquaredMagnitude() < epsilon;
 }
 
-void ScrollController::PerformScrollOnTarget(Vector2f delta_distance)
+void ScrollController::PerformScroll(Element* element, Vector2f delta_distance)
 {
-	RMLUI_ASSERT(target);
+	RMLUI_ASSERT(element);
 	auto overflow_is_scrollable = [](Style::Overflow overflow) { return overflow == Style::Overflow::Auto || overflow == Style::Overflow::Scroll; };
-	auto& computed_values = target->GetComputedValues();
+	auto& computed_values = element->GetComputedValues();
 
-	if (delta_distance.x != 0.f && overflow_is_scrollable(computed_values.overflow_x()))
-		target->SetScrollLeft(target->GetScrollLeft() + delta_distance.x);
-	if (delta_distance.y != 0.f && overflow_is_scrollable(computed_values.overflow_y()))
-		target->SetScrollTop(target->GetScrollTop() + delta_distance.y);
+	Vector2f offset = {element->GetScrollLeft(), element->GetScrollTop()};
+	if (overflow_is_scrollable(computed_values.overflow_x()))
+		offset.x += delta_distance.x;
+	if (overflow_is_scrollable(computed_values.overflow_y()))
+		offset.y += delta_distance.y;
+	element->SetScrollOffset(offset);
 }
 
 void ScrollController::IncrementSmoothscrollTarget(Vector2f delta_distance)

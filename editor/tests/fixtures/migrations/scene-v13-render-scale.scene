@@ -1,0 +1,15 @@
+formatVersion: 13
+id: 9576
+name: Render scale v13
+scene:
+  backgroundColor: [0, 0, 0, 1]
+  fixedResolutionEnabled: true
+  fixedResolutionWidth: 0
+  fixedResolutionHeight: 360
+  postProcessing:
+    renderScale: 0.3
+    dynamicResolutionEnabled: true
+    dynamicResolutionMinScale: 0.25
+sceneType: scene_3d
+mainCamera: 0
+entities: []
