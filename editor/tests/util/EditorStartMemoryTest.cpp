@@ -14,6 +14,8 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 
 #if defined(__linux__) && defined(__GLIBC__)
@@ -38,21 +40,40 @@ namespace {
         return static_cast<int64_t>(info.uordblks + info.hblkhd);
     }
 
+    [[noreturn]] void endChild(){
+        std::fflush(nullptr);
+        std::_Exit(::testing::Test::HasFailure() ? 1 : 0);
+    }
+
+    void useTheLuaApi(){
+        const int64_t before = allocatedBytes();
+        EXPECT_GT(LuaApiData::jsonText().size(), 100000u);
+        EXPECT_TRUE(LuaApiData::findClass("GameObject").is_object());
+        EXPECT_LT(allocatedBytes() - before, 2 << 20);
+        endChild();
+    }
+
+    void registerTheAgentDocuments(){
+        const int64_t before = allocatedBytes();
+        mcp::McpRegistry registry;
+        mcp::registerDocsTools(registry);
+        // the resources' names and titles, and the Lua API reference joined once
+        EXPECT_LT(allocatedBytes() - before, 4 << 20);
+        endChild();
+    }
+
 }
 
+// What is kept is kept from its first use on, and another test may have been that: these two run in a
+// process of their own (a threadsafe death test re-runs only this test)
 TEST(EditorStartMemory, TheLuaApiIsNotKeptParsed){
-    const int64_t before = allocatedBytes();
-    EXPECT_GT(LuaApiData::jsonText().size(), 100000u);
-    EXPECT_TRUE(LuaApiData::findClass("GameObject").is_object());
-    EXPECT_LT(allocatedBytes() - before, 2 << 20);
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(useTheLuaApi(), ::testing::ExitedWithCode(0), "");
 }
 
 TEST(EditorStartMemory, TheAgentDocumentsAreNotCopied){
-    const int64_t before = allocatedBytes();
-    mcp::McpRegistry registry;
-    mcp::registerDocsTools(registry);
-    // the resources' names and titles, and the Lua API reference joined once
-    EXPECT_LT(allocatedBytes() - before, 4 << 20);
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(registerTheAgentDocuments(), ::testing::ExitedWithCode(0), "");
 }
 #endif
 
