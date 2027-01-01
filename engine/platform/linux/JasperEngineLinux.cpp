@@ -55,6 +55,9 @@ bool glxContextError = false;
 
 GamepadLinux gamepads;
 constexpr int FREE_FINGER = -1;
+// the server's touch of each finger number the game has: the server counts its touches up for ever,
+// the game gets the lowest free number
+std::vector<int> fingers;
 LinuxInputRouter inputRouter;
 // Engine.targetFrameRate without vsync (Engine::getFramePacing().limiterFps)
 FrameLimiter frameLimiter;
@@ -282,8 +285,6 @@ void endFrame() {
 #endif
 
 void handleTouch(X11Pen::TouchPhase phase, int id, float x, float y) {
-    // the server counts its touches up for ever: the game gets the lowest free finger number
-    static std::vector<int> fingers;
     auto slot = std::find(fingers.begin(), fingers.end(), id);
     if (phase == X11Pen::TouchPhase::Begin && slot == fingers.end()) {
         slot = std::find(fingers.begin(), fingers.end(), FREE_FINGER);
@@ -340,6 +341,8 @@ void processEvents() {
                 // the window loses focus so it can never be trapped.
                 WindowLinux::releasePointerGrab();
                 inputRouter.setFocus(false);
+                // the engine cancels the fingers: what they still do on the glass is not the game's
+                fingers.clear();
                 // held keys and buttons come up, so none stays pressed (a grab's too: its
                 // key ups go to the window manager)
                 Engine::systemFocusChanged(false);

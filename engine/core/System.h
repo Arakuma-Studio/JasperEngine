@@ -253,7 +253,6 @@ namespace jasperengine {
 
         // Touch is the main input, as on phones and tablets; a laptop with a touch
         // screen and a mouse is not a touch device
-        // touch is what the device is used with first (phones, tablets): the input scheme starts from it
         virtual bool isTouchDevice();
         // Input.touchSupported: there is a touch screen, a touch laptop's or a monitor's too
         virtual bool hasTouchScreen();
