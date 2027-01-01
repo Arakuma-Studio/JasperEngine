@@ -316,12 +316,7 @@ namespace {
         if (values["foliageLayers"] && values["foliageLayers"].IsSequence()) {
             for (size_t l = 0; l < values["foliageLayers"].size(); l++) values["foliageLayers"][l].remove("densityMap");
         }
-        auto clip = std::make_shared<ComponentClip>();
-        clip->project = EntityClipboard::projectKey(project);
-        clip->sceneId = sceneId;
-        clip->type = ComponentType::TerrainComponent;
-        clip->entity = source;
-        clip->value = values;
+        auto clip = EntityClipboard::valuesClip(project, sceneId, source, ComponentType::TerrainComponent, values);
         if (!history->addCommandNoMerge(new PropertyCmd<Vector3>(project, sceneId, entity, ComponentType::Transform, "position", position)) ||
             !history->addCommandNoMerge(new ComponentValuesCmd(project, sceneId, {entity}, ComponentType::TerrainComponent, clip)) ||
             (hasMaterial &&

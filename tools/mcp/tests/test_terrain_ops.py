@@ -152,6 +152,10 @@ async def test_an_edit_of_a_duplicate_names_its_own_maps(ed: Editor):
     built = await ed.call("build_spline", scene=sid, entity=road, terrain={"terrain": named}, apply_terrain=True)
     await check(built, {"height"}, "build_spline")
     ed.check(f"_{named}_height" in built["own_maps"][0]["file"], f"the named terrain's: {built['own_maps']}")
+    baked = await hashes(ed, sid, named)
+    await ed.call("build_spline", scene=sid, entity=road, preset="path", apply_terrain=True)
+    ed.check((await hashes(ed, sid, named))["height"] != baked["height"], "a preset keeps the spline's terrain")
+    ed.check_eq(await hashes(ed, sid, land), original, "and bakes into no other")
     for wrong in (road, 999999):
         message = await ed.check_error("build_spline", scene=sid, entity=road, terrain={"terrain": wrong}, apply_terrain=True)
         ed.check("terrain.terrain" in message, f"the key is named: {message}")
