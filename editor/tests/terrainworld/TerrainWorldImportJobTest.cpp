@@ -588,11 +588,14 @@ protected:
         return result;
     }
 
+    static bool inFolder(const fs::path& root, const fs::path& path) {
+        return FileUtils::pathToGenericUtf8(path).rfind(FileUtils::pathToGenericUtf8(root) + "/", 0) == 0;
+    }
+
     // Each `step` of a write into the World's folder fails once `good` of them went well
     void failWrites(const char* step, int good, std::errc code) {
         io::setAtomicFileFaultInjector([step = std::string(step), good, code, root = folder, done = std::make_shared<int>(0)](std::string_view at, const fs::path& path) {
-            const bool world = FileUtils::pathToGenericUtf8(path).rfind(FileUtils::pathToGenericUtf8(root) + "/", 0) == 0;
-            if (!world || at != step || (*done)++ < good) return std::error_code();
+            if (!inFolder(root, path) || at != step || (*done)++ < good) return std::error_code();
             return std::make_error_code(code);
         });
     }
@@ -641,14 +644,60 @@ TEST_F(TerrainWorldImportFailsTest, TilesThatCannotBePutBackAreKept) {
     EXPECT_EQ(importFolderFiles(folder), before);
 }
 
+// The disk fills up after two tiles and the third cannot take its name either. The two go back though nothing
+// can be written any more: the kept files take their names.
 TEST_F(TerrainWorldImportFailsTest, AFullDiskPutsTheTilesBack) {
     const auto before = importFolderFiles(folder);
-    failWrites("write", 2, std::errc::no_space_on_device);
+    const auto full = std::make_shared<int>(0), refused = std::make_shared<int>(0);
+    io::setAtomicFileFaultInjector([full, refused, root = folder, written = 0, names = std::vector<fs::path>()](std::string_view step, const fs::path& path) mutable {
+        if (!inFolder(root, path)) return std::error_code();
+        if (step == "write" && ++written > 2) {
+            ++*full;
+            return std::make_error_code(std::errc::no_space_on_device);
+        }
+        if (step == "rename") {
+            if (std::find(names.begin(), names.end(), path) == names.end()) names.push_back(path);
+            if (names.size() >= 3 && path == names[2]) {
+                ++*refused;
+                return std::make_error_code(std::errc::permission_denied);
+            }
+        }
+        return std::error_code();
+    });
     const TerrainWorldImportResult result = import();
+    io::setAtomicFileFaultInjector({});
+    EXPECT_GE(*full, 2) << "no write failed while the tiles went back";
+    EXPECT_GE(*refused, 1) << "the third tile was replaced";
     EXPECT_FALSE(result.ok);
     EXPECT_EQ(importFolderFiles(folder), before) << result.error;
     EXPECT_NE(result.error.find("Nothing was changed."), std::string::npos) << result.error;
     EXPECT_TRUE(nothingStaged());
+}
+
+// A disk that fills up while the tiles are replaced does not stop an import whose tiles are all on it already,
+// nor its undo
+TEST_F(TerrainWorldImportFailsTest, AFullDiskDoesNotStopTheSwap) {
+    const auto before = importFolderFiles(folder);
+    ASSERT_TRUE(import().ok);
+    const auto imported = importFolderFiles(folder);
+    ASSERT_TRUE(history()->undo());
+    ASSERT_EQ(importFolderFiles(folder), before);
+
+    const auto full = std::make_shared<int>(0);
+    io::setAtomicFileFaultInjector([full, root = folder](std::string_view step, const fs::path& path) {
+        if (step != "write" || !inFolder(root, path)) return std::error_code();
+        ++*full;
+        return std::make_error_code(std::errc::no_space_on_device);
+    });
+    const TerrainWorldImportResult result = import();
+    EXPECT_TRUE(result.ok) << result.error;
+    EXPECT_GE(*full, 7) << "the tiles were written";
+    EXPECT_EQ(importFolderFiles(folder), imported);
+    const int after = *full;
+    EXPECT_TRUE(history()->undo());
+    EXPECT_EQ(history()->lastUndoProblem(), "");
+    EXPECT_GT(*full, after) << "the old tiles were written";
+    EXPECT_EQ(importFolderFiles(folder), before);
 }
 
 TEST_F(TerrainWorldImportFailsTest, AFailedUndoKeepsTheOldTiles) {
