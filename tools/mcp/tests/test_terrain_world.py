@@ -485,10 +485,17 @@ async def test_first_paint_makes_the_worlds_maps(ed: Editor):
     (ed.project / "assets").mkdir(parents=True, exist_ok=True)
     (ed.project / "assets" / "blade.obj").write_text(PINE)
     await ed.call("edit_terrain_details", scene=sid, entity=world, add=[{"mesh": "assets/blade.obj"}, {"mesh": "assets/blade.obj"}])
+    await ed.call("save_scene", scene=sid, path="scenes/Canvas.scene")
 
     async def saved() -> str:
         await ed.call("save_scene", scene=sid)
         return files(folder)["tiles/0_0.jtile"]
+
+    def images() -> set:
+        return {p.name for p in ed.project.rglob("terrain_edit_*")}
+
+    # (the plain Terrains of other tests have theirs)
+    images_before = images()
 
     def stroke(mode: str, **brush) -> dict:
         return {"mode": mode, "points": [[20, 20]], "size": 10, "strength": 1, "seconds_per_point": 1, **brush}
@@ -509,7 +516,7 @@ async def test_first_paint_makes_the_worlds_maps(ed: Editor):
     await ed.call("play", action="start", scene=sid)
     await ed.call("play", action="stop")
     ed.check_eq(await saved(), painted, "the tile is the same after Play")
-    ed.check_eq([p.name for p in ed.project.rglob("terrain_edit_*")], [], "no image file a World does not read")
+    ed.check_eq(images(), images_before, "no image file a World does not read")
 
 
 async def test_convert_refuses_rotated_terrain(ed: Editor):
