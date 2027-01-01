@@ -82,7 +82,8 @@ TEST(StageInterface, TheVertexStageWritesWhatTheFragmentStageReads){
     // terrains with and without textures (Uv1), holes, normals, light and a world
     const std::vector<std::string> variants = {
         "mesh_UltTer", "mesh_UltUv1Ter", "mesh_UltTerThl", "mesh_UltUv1TerThl", "mesh_UltTerThlTwd", "mesh_UltUv1TerThlTwd",
-        "mesh_PucNorTer", "mesh_Uv1PucNorTer", "mesh_PucNorTerThl", "mesh_Uv1PucNorTerThl", "depth_TerThl", "gbuffer_NorTerThl"};
+        "mesh_PucNorTer", "mesh_Uv1PucNorTer", "mesh_PucNorTerThl", "mesh_Uv1PucNorTerThl", "depth_TerThl", "gbuffer_NorTerThl",
+        "points_TexVc4", "points_TexVc4Txr"};
     for (const std::string& variant : variants){
         SCOPED_TRACE(variant);
         ShaderKey key;

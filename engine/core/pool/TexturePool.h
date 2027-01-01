@@ -13,6 +13,8 @@
 
 namespace jasperengine{
 
+    struct TextureProcessing;
+
     typedef std::map< std::string, std::shared_ptr<TextureRender> > textures_t;
 
     class JASPERENGINE_API TexturePool{
@@ -28,6 +30,9 @@ namespace jasperengine{
         // the entry as it is, stale too: what a Texture with nothing newer keeps drawing
         static std::shared_ptr<TextureRender> getKept(const std::string& id);
         static std::shared_ptr<TextureRender> get(const std::string& id, TextureType type, const std::shared_ptr<std::array<TextureData,6>> &data, TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV);
+        // How get() makes the GPU texture of plain pixels: with mips if the sampler reads them, and no larger
+        // than the device takes. A write into part of that texture resizes its texels the same way
+        static TextureProcessing pixelProcessing(const TextureData& pixels, int numFaces, TextureFilter minFilter, TextureWrap wrapU, TextureWrap wrapV);
         static void add(const std::string& id, std::shared_ptr<TextureRender> render);
         // whether the pool's entry of the id is this render (created, stale or not)
         static bool holds(const std::string& id, const std::shared_ptr<TextureRender>& render);

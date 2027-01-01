@@ -750,8 +750,9 @@ def wide_aseprite(width: int, height: int) -> bytes:
 
 async def test_textures_larger_than_phones_take_are_a_warning(ed: Editor):
     """W-TEXTURE-SIZE names what phones and browsers get past 4096: a cooked texture, and an import's
-    page, which ships as an image. A texture whose Max Size keeps it below is not named"""
-    files = {"textures/wide.png": noise_png(5000, 8, 11), "textures/capped.png": noise_png(5000, 8, 12),
+    page, which ships as an image. A terrain's height map is named as such. A texture whose Max Size keeps it
+    below is not named"""
+    files = {"terrain/land.png": noise_png(5000, 8, 13), "textures/wide.png": noise_png(5000, 8, 11), "textures/capped.png": noise_png(5000, 8, 12),
              "art/panorama.aseprite": wide_aseprite(5000, 4)}
     for rel, data in files.items():
         (ed.project / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -761,6 +762,9 @@ async def test_textures_larger_than_phones_take_are_a_warning(ed: Editor):
     await ed.call("set_texture_import_settings", paths=["textures/wide.png"], settings={"max_size": 8192})
     await ed.call("set_sprite_import_settings", paths=["art/panorama.aseprite"], output=True,
                   settings={"texture": {"max_size": 8192, "compression": "none"}})
+    await ed.call("set_texture_import_settings", paths=["terrain/land.png"], settings={"max_size": 8192})
+    await ed.call("create_entity", scene="Main", name="Land", type="terrain")
+    await ed.call("set_terrain_maps", scene="Main", entity="Land", heightmap="terrain/land.png")
     for name in ("wide", "capped"):
         await ed.call("create_material", path=f"materials/{name}.material", values={"baseColorTexture": f"textures/{name}.png"})
         await ed.call("create_entity", scene="Main", name=name, type="cube")
@@ -772,6 +776,8 @@ async def test_textures_larger_than_phones_take_are_a_warning(ed: Editor):
     said = [w["message"] for w in job["result"]["warnings"] if w.get("code") == "W-TEXTURE-SIZE"]
     ed.check_eq(len(said), 1, f"one warning: {job['result']['warnings']}")
     ed.check_in("textures/wide.png (5000 x 8)", said[0])
+    ed.check_in("There a Terrain is drawn from a smaller copy of its Height Map and still collides with the whole one: ", said[0])
+    ed.check_in("terrain/land.png (5000 x 8, in ", said[0])
     ed.check_in("art/panorama.aseprite#image#0 (500", said[0])
     ed.check("capped" not in said[0], said[0])
 

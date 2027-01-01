@@ -60,8 +60,6 @@ namespace jasperengine{
         static ShaderBuilderFn shaderBuilderFn;
         static ShaderBuildsPendingFn shaderBuildsPendingFn;
 
-        static std::string getShaderName(const std::string& shaderStr);
-
         static void addMissingShader(const std::string& shaderStr);
 
         // Loads the variant from what the build ships: the embedded headers, then the
@@ -189,6 +187,11 @@ namespace jasperengine{
         static bool splitUiEffectShaderStr(const std::string& basenameAndProperties, std::string& customShader, uint64_t& properties);
 
         static std::string getShaderStr(ShaderType shaderType, uint64_t properties, uint16_t customId = 0);
+        // What a build's file of that variant is called, before "_<language>": its getShaderStr(), but
+        // for the points shaders, a project's forks included. Those draw quads, which a player from
+        // before them would draw as point primitives (a lost device on Direct3D 11), so a content
+        // bundle must not hold one under the name that player asks for.
+        static std::string getShaderFileStr(const std::string& shaderStr);
         static std::string getShaderTypeName(ShaderType shaderType, bool lowerCase = false);
         static bool parseShaderTypeToken(const std::string& typeToken, ShaderType& shaderType);
         static int getShaderPropertyCount(ShaderType shaderType);
