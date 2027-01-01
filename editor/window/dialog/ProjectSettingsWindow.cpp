@@ -6096,6 +6096,8 @@ void ProjectSettingsWindow::drawWebSettings() {
         endSettingsRow("The browser smooths the edges of a scene without post-processing, which Play and the other platforms do not. "
                        "Off: the scene's MSAA setting decides everywhere. On, what web builds of older projects did, costs memory and "
                        "GPU time, also in scenes that do not show it.");
+    }
+
     if (settingsui::beginRow("web.memory_budget_mb")) {
         if (projectBeginSettingsRow("Memory Budget (MB)", m_webMemoryBudgetMB != 0)) {
             m_webMemoryBudgetMB = 0;
