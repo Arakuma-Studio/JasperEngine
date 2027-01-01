@@ -55,7 +55,7 @@ namespace {
             Scene* drawn = &scene;
             EXPECT_TRUE(GpuEnvironment::runFrames([drawn]{ return drawn->getSystem<RenderSystem>()->isAllLoaded(); }))
                 << "the scene never finished loading";
-            GpuEnvironment::drawRecorderTurn();
+            GpuEnvironment::drawRecorderTurn(move);
             uint64_t least = UINT64_MAX;
             for (int i = 0; i < 40; i++){
                 move(i);
