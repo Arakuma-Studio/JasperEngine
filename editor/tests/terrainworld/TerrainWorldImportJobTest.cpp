@@ -310,6 +310,13 @@ protected:
         return window->scriptedStroke(scene->id, world, brush, points, error);
     }
 
+    // The store with Auto Add Tiles on, as the editor's frames set it from the component: no frame runs here
+    TiledMapStore& growingStore() {
+        TiledMapStore& store = runtime()->store();
+        store.options().autoAddTiles = true;
+        return store;
+    }
+
     // The ops by the direct route of edit_terrain
     bool applyOpsToWorld(const std::vector<Op>& ops, std::string& error) {
         const TerrainOpResult preview = previewTerrainOps(project.get(), scene, world, ops, OpOptions());
@@ -549,13 +556,13 @@ TEST_F(TerrainWorldBrushTest, AWorldIsNotMissingAHeightMap) {
 
 TEST_F(TerrainWorldBrushTest, AStrokeTheWorldRefusesSaysSo) {
     const MapId height{MapKind::Height, 0};
-    TiledMapStore& store = runtime()->store();
+    TiledMapStore& store = growingStore();
     const std::vector<uint8_t> before = texel(height);
     const auto files = importFolderFiles(folder);
     const size_t steps = history()->position();
     std::string error;
     EXPECT_FALSE(stroke(TerrainBrushMode::Raise, 0, error, {Vector3(20.0f, 0.0f, 20.0f), Vector3(20000.0f, 0.0f, 20.0f)}));
-    EXPECT_NE(error.find("limit"), std::string::npos) << error;
+    EXPECT_NE(error.find(std::to_string(store.options().maxBoxTiles) + " tiles a side"), std::string::npos) << error;
     // each end of it fits, both do not: only the write sees it
     store.options().maxBoxTiles = 3;
     error.clear();
@@ -592,7 +599,7 @@ TEST_F(TerrainWorldBrushTest, AStrokeTheWorldRefusesSaysSo) {
 // World, each fits and both do not, so the write refuses the stroke and the rest of the drag finds none
 TEST_F(TerrainWorldBrushTest, ADragTheWriteRefusesIsTakenBackOnce) {
     const MapId height{MapKind::Height, 0};
-    TiledMapStore& store = runtime()->store();
+    TiledMapStore& store = growingStore();
     store.options().maxBoxTiles = 3;
     window->openForEntity(world, scene->id);
     window->armBrush(TerrainBrushMode::Raise);
@@ -633,7 +640,7 @@ TEST_F(TerrainWorldBrushTest, ADragTheWriteRefusesIsTakenBackOnce) {
 
 // Two ops the World takes one by one, and not together: the list is refused whole
 TEST_F(TerrainWorldBrushTest, OpsThatOnlyFitOneByOneAreRefusedWhole) {
-    TiledMapStore& store = runtime()->store();
+    TiledMapStore& store = growingStore();
     store.options().maxBoxTiles = 3;
     const auto files = importFolderFiles(folder);
     std::vector<Op> ops;

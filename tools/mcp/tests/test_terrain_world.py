@@ -529,7 +529,7 @@ async def test_an_edit_the_world_refuses_says_so(ed: Editor):
     images_before = plain_images(ed)
     message = await ed.check_error("sculpt_terrain", scene=sid, entity=world, strokes=[
         {"mode": "raise", "points": [[20, 20], [20000, 20]], "size": 6, "strength": 1}])
-    ed.check("limit" in message and "Nothing was painted" in message, f"the stroke names what stopped it: {message}")
+    ed.check("tiles a side" in message and "Nothing was painted" in message, f"the stroke names what stopped it: {message}")
     await ed.call("save_scene", scene=sid)
     ed.check_eq(files(folder), before, "no part of the stroke stays")
 
