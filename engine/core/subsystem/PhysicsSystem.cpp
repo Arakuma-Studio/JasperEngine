@@ -141,6 +141,17 @@ namespace {
         return moved;
     }
 
+    // false while the matrices of a Transform are the last transform pass's: nothing moved it or an
+    // ancestor since, and composing them again gives the same. A mesh composed again counts as
+    // moved for the shadow cache and the baked light: a body at rest redrew its shadows every step.
+    bool isWorldPoseStale(Scene* scene, const Transform& transform){
+        const Transform* current = &transform;
+        while (current && !current->needUpdate){
+            current = current->parent != NULL_ENTITY ? scene->findComponent<Transform>(current->parent) : nullptr;
+        }
+        return current != nullptr;
+    }
+
     // still the pose physics and the Transform last agreed on: not moved by a script, an
     // animation or the editor since
     template<typename T>
@@ -5378,7 +5389,10 @@ void PhysicsSystem::refreshAncestors(Entity entity){
     std::shared_ptr<RenderSystem> render = scene->getSystem<RenderSystem>();
     for (size_t i = staleFrom; i-- > 0;){
         const Entity ancestorEntity = ancestorScratch[i];
-        render->updateTransform(scene->getComponent<Transform>(ancestorEntity), ancestorEntity);
+        Transform& ancestor = scene->getComponent<Transform>(ancestorEntity);
+        if (isWorldPoseStale(scene, ancestor)){
+            render->updateTransform(ancestor, ancestorEntity);
+        }
         writtenThisPass.insert(ancestorEntity);
     }
 }
@@ -5389,7 +5403,9 @@ void PhysicsSystem::markWritten(Entity entity){
         return;
     }
     // its world matrix now, so the bodies below it are placed from it
-    scene->getSystem<RenderSystem>()->updateTransform(*transform, entity);
+    if (isWorldPoseStale(scene, *transform)){
+        scene->getSystem<RenderSystem>()->updateTransform(*transform, entity);
+    }
     writtenThisPass.insert(entity);
 }
 
