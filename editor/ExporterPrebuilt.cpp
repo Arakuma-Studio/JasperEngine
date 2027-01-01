@@ -781,6 +781,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     if (!cookModels()) return false;
     if (cancelled()) return false;
     if (!copyAssets()) return false;
+    warnTexturesOverDeviceLimit();
     if (!writeVisualEffects()) return false;
     if (!writeTitleArtRuntime()) return false;
     if (!writeAudioImports()) return false;

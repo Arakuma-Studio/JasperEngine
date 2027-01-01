@@ -14,6 +14,7 @@ checks what landed:
 - what a build leaves out is in its warnings, each with a code: a scene that could not be read when the project
   opened too. One damaged since fails the build, unless allow_missing_assets leaves it out;
 - the web page step (export-settings/apply.cmake) writes index.html and always links a favicon;
+- textures larger than many phones and browsers take are named in W-TEXTURE-SIZE;
 - a source export in a folder named with spaces, @ and glob characters configures with every source.
 
 Build Report (docs/specs/build-size-tools.md): what an export left out and why, why each file ships
@@ -734,6 +735,45 @@ async def test_cli_build_json_budget(ed: Editor):
     ed.check(report.get("build_report_id", "").endswith("-prebuilt"), f"{report.get('build_report_id')}")
     ed.check(report["size_budgets"] and report["size_budgets"][0]["over_bytes"] > 0, f"{report.get('size_budgets')}")
     await ed.call("set_project_settings", values={"player.size_budgets": [], "player.size_budget_action": "warn"})
+
+
+def wide_aseprite(width: int, height: int) -> bytes:
+    """An .aseprite of one opaque RGBA frame: header, one layer chunk, one raw cel chunk"""
+    def chunk(kind: int, data: bytes) -> bytes:
+        return struct.pack("<IH", len(data) + 6, kind) + data
+    chunks = (chunk(0x2004, struct.pack("<HHHHHHB3xH", 3, 0, 0, 0, 0, 0, 255, 4) + b"Back")
+              + chunk(0x2005, struct.pack("<HhhBHh5xHH", 0, 0, 0, 255, 0, 0, width, height) + bytes((200, 40, 40, 255)) * (width * height)))
+    frame = struct.pack("<IHHH2xI", len(chunks) + 16, 0xF1FA, 2, 100, 2) + chunks
+    header = struct.pack("<IHHHHHIH8xB3xHBBhhHH84x", 128 + len(frame), 0xA5E0, 1, width, height, 32, 1, 100, 0, 0, 1, 1, 0, 0, 16, 16)
+    return header + frame
+
+
+async def test_textures_larger_than_phones_take_are_a_warning(ed: Editor):
+    """W-TEXTURE-SIZE names what phones and browsers get past 4096: a cooked texture, and an import's
+    page, which ships as an image. A texture whose Max Size keeps it below is not named"""
+    files = {"textures/wide.png": noise_png(5000, 8, 11), "textures/capped.png": noise_png(5000, 8, 12),
+             "art/panorama.aseprite": wide_aseprite(5000, 4)}
+    for rel, data in files.items():
+        (ed.project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (ed.project / rel).write_bytes(data)
+    await ed.call("tool_groups", enable=["assets_pipeline", "sprites"])
+    await ed.call("sync_files", paths=list(files))
+    await ed.call("set_texture_import_settings", paths=["textures/wide.png"], settings={"max_size": 8192})
+    await ed.call("set_sprite_import_settings", paths=["art/panorama.aseprite"], output=True,
+                  settings={"texture": {"max_size": 8192, "compression": "none"}})
+    for name in ("wide", "capped"):
+        await ed.call("create_material", path=f"materials/{name}.material", values={"baseColorTexture": f"textures/{name}.png"})
+        await ed.call("create_entity", scene="Main", name=name, type="cube")
+        await ed.call("link_material", scene="Main", entity=name, material=f"materials/{name}.material")
+    await ed.call("set_sprite_frames", scene="Main", create={"name": "Panorama", "position": [0, 0, 0]}, sheet="art/panorama.aseprite")
+    await ed.call("save_project")
+    job = await source_export(ed, ed.scratch.root / "export-large-textures")
+    ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
+    said = [w["message"] for w in job["result"]["warnings"] if w.get("code") == "W-TEXTURE-SIZE"]
+    ed.check_eq(len(said), 1, f"one warning: {job['result']['warnings']}")
+    ed.check_in("textures/wide.png (5000 x 8)", said[0])
+    ed.check_in("art/panorama.aseprite#image#0 (500", said[0])
+    ed.check("capped" not in said[0], said[0])
 
 
 async def test_a_map_the_editor_just_wrote_is_not_missing():
