@@ -9,6 +9,7 @@
 #include "Project.h"
 #include "TempDir.h"
 #include "pool/ShaderPool.h"
+#include "device/DeviceSettings.h"
 #include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
@@ -126,7 +127,8 @@ TEST_F(ShaderCostRowsTest, OneMeasurementHoweverManyFrames) {
     std::optional<ShaderCostRow> row = settled();
     ASSERT_TRUE(row);
     EXPECT_EQ(row->text, "Mali-G57: 3.00 cycles, limited by texture samples");
-    for (const char* part : {"2026.7.0", "Not a frame time", "Mali-G52: 3.00", "Immortalis-G925: 3.00", "Work registers: unknown"})
+    for (const char* part : {"2026.7.0", "Not a frame time", "Mali-G52: 3.00", "Immortalis-G925: 3.00", "Work registers: unknown",
+                             "as an Android Low device draws it (Mali-G57)", "Mali-G615 is a Medium device and Immortalis-G925 a High one"})
         EXPECT_NE(row->details.find(part), std::string::npos) << part << " in: " << row->details;
     const int runs = tool.runs;
     for (int frame = 0; frame < 100; frame++) EXPECT_TRUE(rows->row(&project, key, 0));
@@ -151,6 +153,16 @@ TEST_F(ShaderCostRowsTest, MeasuresAgainWhenSomethingChanged) {
     ASSERT_TRUE(row);
     EXPECT_EQ(row->text, "Mali-G615: 5.00 cycles, limited by texture samples");
     EXPECT_EQ(row->details.find("Mali-G57"), std::string::npos) << row->details;
+    EXPECT_NE(row->details.find("as an Android Medium device draws it (Mali-G615)"), std::string::npos) << row->details;
+
+    // the same GPU with a Forced Tier
+    DeviceSettings settings = project.settings().getDeviceSettings();
+    settings.forcedTier[static_cast<size_t>(DevicePlatformGroup::Mobile)] = DeviceTier::High;
+    project.settings().setDeviceSettings(settings);
+    rows->row(&project, key, 1);
+    row = settled(1);
+    ASSERT_TRUE(row);
+    EXPECT_NE(row->details.find("as an Android High device draws it (the project's Forced Tier)"), std::string::npos) << row->details;
 }
 
 // R21: absent, with no text, and nothing runs
@@ -167,22 +179,24 @@ TEST_F(ShaderCostRowsTest, AbsentWhileMaliocIsMissing) {
 }
 
 TEST(ShaderCostRow, FailuresAreNotAZero) {
+    const CostTier tier{DeviceTier::Low, CostTier::Source::Gpu, "Mali-G57"};
+    const DeviceSettings settings;
     ShaderCostReport report;
     report.error = {CostErrorKind::ToolMissing, "not installed"};
-    EXPECT_FALSE(costRow(report));
+    EXPECT_FALSE(costRow(report, tier, settings));
     report.error = {CostErrorKind::UnsupportedGpu, "no such GPU"};
-    ASSERT_TRUE(costRow(report));
-    EXPECT_EQ(costRow(report)->text, "Shader cost: not measured");
-    EXPECT_EQ(costRow(report)->details, "no such GPU");
+    ASSERT_TRUE(costRow(report, tier, settings));
+    EXPECT_EQ(costRow(report, tier, settings)->text, "Shader cost: not measured");
+    EXPECT_EQ(costRow(report, tier, settings)->details, "no such GPU");
     report.error = {};
     report.mainGpu = "Mali-G57";
     report.gpus = {"Mali-G57"};
     ShaderCostEntry entry;
     entry.error = {CostErrorKind::InvalidShader, "line 3: syntax error"};
     report.shaders.push_back(entry);
-    ASSERT_TRUE(costRow(report));
-    EXPECT_EQ(costRow(report)->text, "Mali-G57: not measured");
-    EXPECT_EQ(costRow(report)->details, "line 3: syntax error");
+    ASSERT_TRUE(costRow(report, tier, settings));
+    EXPECT_EQ(costRow(report, tier, settings)->text, "Mali-G57: not measured");
+    EXPECT_EQ(costRow(report, tier, settings)->details, "line 3: syntax error");
 }
 
 }

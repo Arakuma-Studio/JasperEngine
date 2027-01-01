@@ -47,4 +47,8 @@ namespace jasperengine::editor::shadercost {
     // "34% of the frame's shading, 120% of the screen", "not on screen", "unknown: <why>"
     std::string frameShareText(const FrameCost& cost, const FrameCostRow& row, const DrawnShader& drawn);
 
+    // How the tier's frame differs from the counted one: its render scale, the passes it does not draw. A sentence each,
+    // "" when nothing does
+    std::string tierFrameText(const ShaderTargets& targets);
+
 }
