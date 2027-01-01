@@ -23,6 +23,7 @@ namespace {
         bool pageMatchesItself = false;
         std::string revealKey;
         bool revealPending = false;   // not drawn yet
+        int revealUntil = 0;          // the last frame that scrolls to it
         double flashUntil = 0.0;
         std::optional<float> revealedAt;
         std::string currentKey;       // the row being drawn
@@ -68,9 +69,11 @@ namespace {
         s.currentRevealed = s.revealKey == key;
         if (s.currentRevealed && s.revealPending) {
             s.revealPending = false;
-            ImGui::SetScrollHereY(0.3f);
+            s.revealUntil = ImGui::GetFrameCount() + 2;
             s.flashUntil = ImGui::GetTime() + 1.5;
         }
+        // not once: the rows over it have other heights while a window that just opened lays its page out
+        if (s.currentRevealed && ImGui::GetFrameCount() <= s.revealUntil) ImGui::SetScrollHereY(0.3f);
     }
 
 }
