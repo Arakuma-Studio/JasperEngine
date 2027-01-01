@@ -617,6 +617,11 @@ bool HtmlUIContext::processMouseButtonUp(int button, int modifiers){
     return overContent;
 }
 
+void HtmlUIContext::setTouchSlop(float pixels){
+    if (context)
+        context->SetTouchSlop(pixels);
+}
+
 bool HtmlUIContext::processMouseLeave(){
     if (!context)
         return false;

@@ -295,6 +295,9 @@ bool UIDocumentSystem::eventOnPointerDown(int pointer, int button, float x, floa
         const int rmlMods = RmlKeyMap::toRmlModifiers(mods);
 
         if (touch){
+            float slop = Engine::getTouchDragDistance(), unused = 0.0f;
+            toContext(slop, unused);
+            getContext()->setTouchSlop(slop);
             // each finger its own pointer: over content (or its press) it is the documents'
             consumed = screen->processTouchStart(pointer, Rml::Vector2f(cx, cy), rmlMods);
             if (consumed) state.capturedTouches.insert(pointer);
