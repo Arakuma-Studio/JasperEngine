@@ -1740,10 +1740,8 @@ bool editor::Project::Impl::reloadModelFile(const fs::path& fbxPath, bool synchr
     MeshSystem::invalidateModelFile(filename);
     // its sub-clips (AnimationClipPool "<model>#*"), their documents and the players using them
     AnimationClipDocument::filesChanged({fbxPath.lexically_normal()}, &facade());
-    const bool wasAsync = Engine::isAsyncLoading();
-    if (synchronous) {
-        Engine::setAsyncLoading(false);
-    }
+    std::optional<Engine::LoadInCallScope> inCall;
+    if (synchronous) inCall.emplace();
     std::shared_ptr<ModelImportNodes> importNodes = std::make_shared<ModelImportNodes>();
     if (!FbxImporter::readNodes(glbPath, *importNodes)) {
         importNodes.reset();
@@ -1766,7 +1764,7 @@ bool editor::Project::Impl::reloadModelFile(const fs::path& fbxPath, bool synchr
             CommandHandle::get(sceneProject->id)->insertCommand(load);
         }
     }
-    Engine::setAsyncLoading(wasAsync);
+    inCall.reset();
     // a reimport that moved the nodes (Collapse Single Root, spec S94 F51) says once what that
     // means for the project: what stands elsewhere now and which paths no longer resolve
     FbxImporter::Result::Relayout relayout;
