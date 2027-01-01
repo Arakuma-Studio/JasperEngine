@@ -351,10 +351,6 @@ DetailSliceBuilder::~DetailSliceBuilder() = default;
 int DetailSliceBuilder::width() const { return state->width; }
 int DetailSliceBuilder::height() const { return state->height; }
 
-bool DetailSliceBuilder::missingFile() const {
-    return std::any_of(state->files.files.begin(), state->files.files.end(), [](auto& file) { return !file.second.getData(); });
-}
-
 void DetailSliceBuilder::setSize(int width, int height) {
     state->width = width;
     state->height = height;

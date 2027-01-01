@@ -87,8 +87,6 @@ namespace jasperengine::terraincore {
         // The size the array takes, the largest of its files: 0 when none could be read
         int width() const;
         int height() const;
-        // A file that could not be read: its slice would be a neutral value and not the map
-        bool missingFile() const;
         // Every slice from now on at this size: the files are resized once
         void setSize(int width, int height);
         void buildTop(int slice, std::vector<uint8_t>& rgba) const;
