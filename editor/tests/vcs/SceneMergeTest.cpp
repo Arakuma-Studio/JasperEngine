@@ -124,6 +124,22 @@ TEST(SceneMerge, BothSidesAddTheSameIdTheirsIsRenumbered) {
     EXPECT_EQ(camera->Scalar(), std::to_string(renumbered));
 }
 
+// A scene of one light lists shader keys past the signed 64-bit range (#1895): a merge writes them as they were
+TEST(SceneMerge, ShaderKeysOfOneLightKeepEveryDigit) {
+    const auto with = [](const std::string& keys, const std::string& entities) {
+        std::string text = scene(entities);
+        return text.insert(text.find("entities:"), "shaderKeys:\n  - type: mesh\n    properties: 33554504\n" + keys);
+    };
+    const std::string one = "  - type: mesh\n    properties: 9223372036888330312\n  - type: mesh\n    properties: 9223372036888330314\n";
+    const std::string base = with("", entity(10, "A") + entity(11, "B"));
+    const std::string ours = with(one, entity(10, "A", "[1, 0, 0]") + entity(11, "B"));
+    const std::string theirs = with("", entity(10, "A") + entity(11, "B", "[0, 2, 0]"));
+    for (const MergeResult& result : {merge(base, ours, theirs), merge(base, theirs, ours)}) {
+        EXPECT_TRUE(result.conflicts.empty());
+        EXPECT_NE(result.text.find(one), std::string::npos) << result.text;
+    }
+}
+
 TEST(SceneMerge, NextEntityTakesTheMax) {
     auto prefab = [](uint64_t next, const std::string& members) {
         return "type: Prefab\nversion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Prefab)) +
