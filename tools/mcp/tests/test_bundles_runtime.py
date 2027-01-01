@@ -223,8 +223,9 @@ async def test_bundles_in_a_real_player(ed: Editor):
         await cli("bundle", "create-key", "--project", str(project))
 
         # an Application Identifier names a compiled game's per-user data folder; a prebuilt player's data:// stays its
-        # working directory (R32)
-        await real.call("set_project_settings", values={"player.identifier": "com.jasper.bundlesreal"})
+        # working directory (R32) while Save Location is not chosen (test_protected_content_in_a_real_player: it is)
+        await real.call("set_project_settings", values={"player.identifier": "com.jasper.bundlesreal",
+                                                        "player.saved_data.save_location": "not_chosen"})
         # the player build: base only, stamp PLAYER_STAMP
         out = real.scratch.root / "game"
         r = await real.call("build_project", output_dir=str(out), mode="player", platform="linux")
@@ -637,7 +638,7 @@ async def test_protected_content_in_a_real_player(ed: Editor):
         found = re.search(r"Bundles: 1 embedded, 0 files in (.+?); active", log)
         real.check(found is not None, f"the bundles folder: {log[-3000:]}")
         folder = Path(found.group(1))
-        folder = folder if folder.is_absolute() else out / folder
+        real.check(folder.is_absolute() and out not in folder.parents, f"a new project's game keeps data:// in the user folder: {folder}")
         # AC21: a script error keeps path:line; a binary chunk from a script does not load
         log = await play("error")
         seen(f"{menu_rel.split('/')[-1]}:4: deliberate failure", log)

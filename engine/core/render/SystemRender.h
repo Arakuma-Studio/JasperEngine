@@ -37,8 +37,9 @@ namespace jasperengine{
         bool renderR16F = false, blendR16F = false, filterR16F = false;
         // RGBA16F and R16F colour attachments can be multisampled (the OIT targets under MSAA)
         bool msaaRGBA16F = false, msaaR16F = false;
-        // the largest side of a 2D texture (0: unknown)
+        // the largest side of a 2D texture and of a cube map's face (0: unknown)
         int maxTextureSize2D = 0;
+        int maxTextureSizeCube = 0;
         // 16-bit height maps have no format that is both exact and filtered (GLES3 and WebGL2 without
         // OES_texture_float_linear): a terrain's vertex shader interpolates their texels itself
         bool unfilteredHeights = false;
@@ -137,6 +138,11 @@ namespace jasperengine{
         // Outline then draws its camera offscreen (S94 F-PB2). Tests set it to try that path
         static void setSwapchainStencil(bool stencil);
         static bool hasSwapchainStencil();
+        // the bits of the swapchain's depth buffer, said by the platforms that can get fewer than the 24
+        // they ask for (Android's EGL config, a WebGL canvas), with a warning. With fewer, a 3D camera draws
+        // offscreen into a 24-bit one (RenderSystem::updateSwapchainRedirect). Tests set it to try that path
+        static void setSwapchainDepthBits(int bits);
+        static bool hasDeepSwapchain();
         // sg_query_pixelformat(f).sample && .filter of the format's one sokol format, cached at
         // device creation, or what setTextureFormatSupportOverride says (spec S14 R15)
         static bool isTextureFormatSupported(GpuTextureFormat format);
@@ -173,6 +179,8 @@ namespace jasperengine{
         // nothing on the other backends, whose releases wait for the GPU themselves
         static void waitGpuIdle();
         static void shutdown();
+        // before the last shutdown of a process: it does not wait for a shader that compiles (D3D11)
+        static void setProcessEnding();
 
         // logs "Frame stats (frame N): ..." with the GPU work of the last committed frame and
         // the live GPU resources, in the render thread's order (JASPERENGINE_FRAME_STATS=1;

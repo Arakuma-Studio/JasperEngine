@@ -21,6 +21,7 @@
 #include "profiler/Profile.h"
 #include "render/GpuWorkerContext.h"
 #include "render/ShaderBinaryCache.h"
+#include "render/ShaderStageCompiler.h"
 #include "thread/ThreadUtil.h"
 
 #include <algorithm>
@@ -150,7 +151,7 @@ namespace {
         bool destroyRequested = false;
         Clock::time_point start;
         double createMs = 0.0;
-        // the compiled-shader cache is on for this program (a GL vertex and fragment pair)
+        // the compiled-shader cache is on for this program (a vertex and fragment pair)
         bool cacheOn = false;
         ShaderCacheKey cacheKey;
         bool fromCache = false;
@@ -272,6 +273,10 @@ namespace {
         // a creation on the worker starts at least this long after its request (setup)
         double compileStartDelayMs = 0.0;
         std::thread worker;
+        // D3D11: more of them, as its compiler is a function of the CPU alone (startExtraWorkers)
+        std::vector<std::thread> extraWorkers;
+        ShaderStageCompiler stages;
+        bool processEnding = false;
         std::mutex mutex;                   // queue, finished and the worker's job fields
         std::condition_variable wake;
         std::deque<Task> queue;
@@ -525,6 +530,55 @@ namespace {
         return result;
     }
 
+    // D3D11: the stages' bytecode, from the cache or compiled here (or by the worker that already does),
+    // then the shader's objects made from it. Bytes the device refuses are compiled again, once
+    sg_resource_state createFromStages(State& s, ShaderJob& job){
+        for (bool again : {false, true}){
+            sg_shader_desc desc = job.desc.desc;
+            ShaderStageCompiler::Result results[3];
+            sg_shader_function* const functions[3] = {&desc.vertex_func, &desc.fragment_func, &desc.compute_func};
+            bool cached = false;
+            bool compiled = false;
+            for (int i = 0; i < 3; i++){
+                sg_shader_function& function = *functions[i];
+                // (an export made on Windows ships the bytecode)
+                if (!function.source || function.bytecode.ptr)
+                    continue;
+                results[i] = s.stages.get({function.source, function.entry ? function.entry : "main", function.d3d11_target ? function.d3d11_target : "",
+                                           desc.label ? desc.label : ""}, again);
+                if (!results[i].code)
+                    return SG_RESOURCESTATE_FAILED;
+                (results[i].cached ? cached : compiled) = true;
+                function.bytecode.ptr = results[i].code->data();
+                function.bytecode.size = results[i].code->size();
+            }
+            const sg_resource_state state = sgj_shader_create(job.slot, &desc);
+            job.fromCache = cached && !compiled;
+            if (state == SG_RESOURCESTATE_VALID || !cached || !sgj_d3d11_reset_shader(job.slot))
+                return state;
+            job.cacheRejected = true;
+        }
+        return SG_RESOURCESTATE_FAILED;
+    }
+
+    std::vector<uint8_t> compileStage(const ShaderStageCompiler::Stage& stage){
+        sg_shader_function function = {};
+        function.source = stage.source.data();
+        function.entry = stage.entry.data();
+        function.d3d11_target = stage.target.data();
+        std::vector<uint8_t> bytes;
+        sgj_d3d11_code code = {};
+        const bool compiled = sgj_d3d11_compile(&function, &code);
+        state().stages.returned();
+        sgj_d3d11_code_log(&code);
+        if (compiled){
+            const uint8_t* data = static_cast<const uint8_t*>(code.data);
+            bytes.assign(data, data + code.size);
+        }
+        sgj_d3d11_code_free(&code);
+        return bytes;
+    }
+
     void runTask(State& s, const Task& task){
         JE_PROFILE_SCOPE("GPU create worker");
         if (s.delayMs > 0)
@@ -534,7 +588,8 @@ namespace {
             ShaderJob* job = static_cast<ShaderJob*>(task.job);
             waitCompileStart(s, job->start);
             const Clock::time_point start = Clock::now();
-            job->result = job->cacheOn ? createCachedProgram(s, *job, true) : sgj_shader_create(job->slot, &job->desc.desc);
+            job->result = s.caps.stage_bytecode ? createFromStages(s, *job) :
+                          job->cacheOn ? createCachedProgram(s, *job, true) : sgj_shader_create(job->slot, &job->desc.desc);
             if (s.caps.gl)
                 sgj_gl_finish();
             job->createMs = msSince(start);
@@ -561,17 +616,7 @@ namespace {
         }
     }
 
-    void workerMain(State* s, std::promise<bool>* contextReady){
-        JE_PROFILE_THREAD("GPU Create Worker");
-        bool hasContext = false;
-        if (s->workerContext){
-            hasContext = s->workerContext->makeCurrent();
-            contextReady->set_value(hasContext);
-            if (!hasContext)
-                return;
-        }else{
-            contextReady->set_value(true);
-        }
+    void workerLoop(State* s){
         for (;;){
             Task task;
             {
@@ -586,9 +631,38 @@ namespace {
             std::lock_guard<std::mutex> lock(s->mutex);
             s->finished.push_back(task);
         }
+    }
+
+    void workerMain(State* s, std::promise<bool>* contextReady){
+        JE_PROFILE_THREAD("GPU Create Worker");
+        bool hasContext = false;
+        if (s->workerContext){
+            hasContext = s->workerContext->makeCurrent();
+            contextReady->set_value(hasContext);
+            if (!hasContext)
+                return;
+        }else{
+            contextReady->set_value(true);
+        }
+        workerLoop(s);
         if (hasContext){
             sgj_gl_warm_release();
             s->workerContext->release();
+        }
+    }
+
+    // D3D11's compiler takes most of a second to several for a large shader, on the CPU alone: with the
+    // worker, half the computer's threads compile, four at most, below the game's own threads so
+    // that its frames go on. JASPER_GPU_COMPILE_THREADS=<n> overrides (measurements)
+    void startExtraWorkers(State& s){
+        const char* forced = std::getenv("JASPER_GPU_COMPILE_THREADS");
+        const int threads = forced ? std::atoi(forced) : std::min((int)std::thread::hardware_concurrency() / 2, 4);
+        try{
+            for (int i = 1; i < std::min(threads, 64); i++){
+                s.extraWorkers.push_back(thread::spawnNamed("GPU Create Worker", [&s](){ workerLoop(&s); }, thread::Priority::BelowNormal));
+            }
+        }catch (const std::system_error&){
+            // the ones that started, and the worker, do it all
         }
     }
 
@@ -918,8 +992,8 @@ namespace {
         s.vkCacheSaved = Clock::now();
     }
 
-    // The compiled-shader cache of GL program binaries, on when the setting, the mode and the
-    // driver allow it (the reason says why not); a Vulkan device's pipeline cache is setupVkCache
+    // The compiled-shader cache of GL program binaries or D3D11 stages, on when the setting, the mode
+    // and the driver allow it (the reason says why not); a Vulkan device's pipeline cache is setupVkCache
     void setupProgramCache(State& s, GpuCreationMode mode){
         s.programCacheOn = false;
         s.programCacheReason.clear();
@@ -932,28 +1006,36 @@ namespace {
                 s.programCacheReason = "the Vulkan pipeline cache could not be made";
             return;
         }
-        if (!s.caps.gl){
+        if (!s.caps.gl && !s.caps.stage_bytecode){
             s.programCacheReason = "not implemented on this backend yet";
             return;
         }
-        if (mode != GpuCreationMode::GlWorker && mode != GpuCreationMode::GlParallel && mode != GpuCreationMode::GlDeferred){
+        if (mode == GpuCreationMode::Sync){
             s.programCacheReason = "asynchronous shader creation is off";
             return;
         }
-        if (GpuQuirks::active(GpuQuirk::GlNoProgramBinary)){
-            s.programCacheReason = "GPU quirk gl_no_program_binary";
-            return;
+        std::string device;
+        if (s.caps.gl){
+            if (GpuQuirks::active(GpuQuirk::GlNoProgramBinary)){
+                s.programCacheReason = "GPU quirk gl_no_program_binary";
+                return;
+            }
+            const int formats = sgj_gl_program_binary_formats();
+            if (formats <= 0){
+                s.programCacheReason = "the driver keeps no program binaries";
+                return;
+            }
+            // the device key: the driver and its version (a driver update gets a new directory), the
+            // formats it offers, and the layout of what is kept
+            device = sgj_driver_version();
+            device += "|" + SokolSystem::getDeviceName() + "|" + std::to_string(formats) + "|gl-program-binary-1";
+        }else{
+            // Direct3D's bytecode is no driver's: the compiler and its flags decide it, whatever the GPU
+            char compiler[96] = {};
+            sgj_d3d11_compiler_name(compiler, sizeof(compiler));
+            device = std::string(compiler) + "|d3d11-stage-bytecode-1";
         }
-        const int formats = sgj_gl_program_binary_formats();
-        if (formats <= 0){
-            s.programCacheReason = "the driver keeps no program binaries";
-            return;
-        }
-        // the device key: the driver and its version (a driver update gets a new directory), the
-        // formats it offers, and the layout of what is kept
-        std::string device = sgj_driver_version();
-        device += "|" + SokolSystem::getDeviceName() + "|" + std::to_string(formats) + "|gl-program-binary-1";
-        s.programCache.open(System::instance().getCachePath(), "gl", device);
+        s.programCache.open(System::instance().getCachePath(), s.caps.gl ? "gl" : "d3d11", device);
         try{
             s.cacheIo.start();
         }catch (const std::system_error&){
@@ -1063,12 +1145,20 @@ void SokolAsyncCreate::setup(){
     if (s.caps.pipeline_on_thread && s.settings.cacheCompiledShaders)
         setupVkCache(s);
     setupProgramCache(s, mode);
+    if (s.caps.stage_bytecode){
+        ShaderBinaryCache* cache = s.programCacheOn ? &s.programCache : nullptr;
+        s.stages.start(compileStage, cache, [&s, cache](const ShaderCacheKey& key, const ShaderStageCompiler::Bytecode& code){
+            s.cacheIo.push([cache, key, code](){ cache->write(key, 0, code->data(), code->size()); });
+        });
+    }
     // Vulkan and D3D11 create on a worker of their own (GL's started with its context above)
     if (mode == GpuCreationMode::Thread){
         std::promise<bool> started;
         s.stopping = false;
         s.worker = std::thread(workerMain, &s, &started);
         started.get_future().wait();
+        if (s.caps.stage_bytecode)
+            startExtraWorkers(s);
     }
     s.mode = mode;
     s.stats.mode = mode;
@@ -1089,12 +1179,17 @@ void SokolAsyncCreate::setup(){
         Log::verbose("[gpu] a software GL: no worker context, the driver's compile threads or a deferred link status instead");
 }
 
+void SokolAsyncCreate::setProcessEnding(){
+    state().processEnding = true;
+}
+
 void SokolAsyncCreate::shutdown(){
     State& s = state();
     if (!s.setUp)
         return;
 
-    // what has not started is cancelled; what runs ends (a creation cannot be interrupted)
+    // what has not started is cancelled; what runs ends (a creation cannot be interrupted), but the
+    // stages a process on its way out leaves in the compiler
     {
         std::lock_guard<std::mutex> lock(s.mutex);
         for (const Task& task : s.queue){
@@ -1110,8 +1205,18 @@ void SokolAsyncCreate::shutdown(){
     }
     s.wake.notify_all();
     s.firstDrawsDone.notify_all();
-    if (s.worker.joinable())
-        s.worker.join();
+    const std::vector<std::thread::id> left = s.processEnding ? s.stages.abandon() : std::vector<std::thread::id>();
+    const auto finish = [&left](std::thread& worker){
+        if (std::find(left.begin(), left.end(), worker.get_id()) != left.end())
+            worker.detach();
+        else if (worker.joinable())
+            worker.join();
+    };
+    finish(s.worker);
+    for (std::thread& worker : s.extraWorkers)
+        finish(worker);
+    s.extraWorkers.clear();
+    s.stages.forget();
     s.workerContext.reset();
     s.finished.clear();
     // what was warmed stays warm while the GL context lives (a setting toggled sets the creation
@@ -1653,6 +1758,8 @@ namespace {
             published++;
         }
         flushDeferredShaderDestroys(s);
+        if (published > 0 && s.shaders.empty() && s.caps.stage_bytecode)
+            s.stages.forget();
         s.frameSpentMs += msSince(start);
     }
 

@@ -32,6 +32,8 @@
 #include "support/EditorTestSupport.h"
 #include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
+#include "project/ProjectCook.h"
+#include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectShaders.h"
 
@@ -88,6 +90,39 @@ namespace {
                 if (scene.name == "Closed") return &scene;
             }
             return nullptr;
+        }
+
+        // the closed scene with a terrain of its own Quality; more layers than the cap keeps: High's
+        // key is the one with the layer limit
+        void writeClosedTerrain(TerrainQualitySetting quality) {
+            Scene source;
+            YAML::Node scene = YAML::Load(sceneText(12, "Closed"));
+            scene["sceneType"] = "scene_3d";
+            scene["entities"].push_back(terrainNode(source, quality));
+            projectShaderListWriteText(dir.path() / "Closed.scene", YAML::Dump(scene) + "\n");
+        }
+
+        static YAML::Node terrainNode(Scene& source, TerrainQualitySetting quality) {
+            Terrain terrain(&source);
+            TerrainComponent& component = source.getComponent<TerrainComponent>(terrain.getEntity());
+            component.heightMap.setPath("height.png");
+            component.limitLayersPerPixel = true;
+            component.surfaceLayers.resize(5);
+            component.quality = quality;
+            return Stream::encodeEntity(terrain.getEntity(), &source);
+        }
+
+        // which tiers' terrain programs the closed scene's keys hold
+        std::set<std::string> closedTerrainTiers() {
+            std::set<std::string> found;
+            for (ShaderKey key : closedScene()->shaderKeys) {
+                if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || ShaderPool::getCustomIdFromKey(key) == 0) continue;
+                const std::string name = ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key));
+                if (name.find("TERRAIN_QUALITY_LOW") != std::string::npos) found.insert("low");
+                if (name.find("TERRAIN_QUALITY_MEDIUM") != std::string::npos) found.insert("medium");
+                if (name.find("TERRAIN_LAYER_LIMIT") != std::string::npos) found.insert("high");
+            }
+            return found;
         }
     };
 
@@ -203,31 +238,7 @@ TEST_F(ProjectShaderListPumped, ASceneAtATimeHashesEachFileOnce) {
 // A terrain's variants are one per tier the build ships (T3 R34): a closed scene's are read again
 // when the project's Terrain Quality or Ship All Tiers changes, not kept from the last read
 TEST_F(ProjectShaderList, AClosedTerrainFollowsTheShippedTiers) {
-    {
-        Scene source;
-        Terrain terrain(&source);
-        TerrainComponent& component = source.getComponent<TerrainComponent>(terrain.getEntity());
-        component.heightMap.setPath("height.png");
-        // more layers than the cap keeps: High's key is the one with the layer limit
-        component.limitLayersPerPixel = true;
-        component.surfaceLayers.resize(5);
-        YAML::Node scene = YAML::Load(sceneText(12, "Closed"));
-        scene["sceneType"] = "scene_3d";
-        scene["entities"].push_back(Stream::encodeEntity(terrain.getEntity(), &source));
-        projectShaderListWriteText(dir.path() / "Closed.scene", YAML::Dump(scene) + "\n");
-    }
-    // which tiers' terrain programs the closed scene's keys hold
-    const auto tiers = [this]() {
-        std::set<std::string> found;
-        for (ShaderKey key : closedScene()->shaderKeys) {
-            if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || ShaderPool::getCustomIdFromKey(key) == 0) continue;
-            const std::string name = ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key));
-            if (name.find("TERRAIN_QUALITY_LOW") != std::string::npos) found.insert("low");
-            if (name.find("TERRAIN_QUALITY_MEDIUM") != std::string::npos) found.insert("medium");
-            if (name.find("TERRAIN_LAYER_LIMIT") != std::string::npos) found.insert("high");
-        }
-        return found;
-    };
+    writeClosedTerrain(TerrainQualitySetting::AUTO);
     terraincore::TerrainQuality original[terraincore::TerrainQualitySettings::PLATFORM_COUNT];
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         original[platform] = project.settings().getTerrainQualityTier(platform);
@@ -235,24 +246,64 @@ TEST_F(ProjectShaderList, AClosedTerrainFollowsTheShippedTiers) {
     }
 
     ASSERT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
-    EXPECT_EQ(tiers(), (std::set<std::string>{"high"})) << "every platform at High";
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high"})) << "every platform at High";
 
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         project.settings().setTerrainQualityTier(platform, terraincore::TerrainQuality::LOW);
     }
     EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u) << "the tiers changed";
-    EXPECT_EQ(tiers(), (std::set<std::string>{"low"})) << "every platform at Low";
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"low"})) << "every platform at Low";
     EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u);
 
     project.settings().setShipAllTerrainTiers(true);
     EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u) << "Ship All Tiers";
-    EXPECT_EQ(tiers(), (std::set<std::string>{"high", "medium", "low"}));
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high", "medium", "low"}));
 
     project.settings().setShipAllTerrainTiers(false);
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         project.settings().setTerrainQualityTier(platform, original[platform]);
     }
     EXPECT_EQ(closedScene()->scene, nullptr);
+}
+
+// A Terrain's own Quality ships its tier whether its scene is open or closed, and so does that of a
+// prefab a script can spawn: a tier left out is drawn at another one
+TEST_F(ProjectShaderList, AClosedTerrainsOwnQualityShipsItsTier) {
+    using terraincore::TerrainQuality;
+    for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
+        project.settings().setTerrainQualityTier(platform, TerrainQuality::HIGH);
+    }
+    const uint32_t high = terraincore::terrainQualityBit(TerrainQuality::HIGH);
+    const uint32_t medium = terraincore::terrainQualityBit(TerrainQuality::MEDIUM);
+    const uint32_t low = terraincore::terrainQualityBit(TerrainQuality::LOW);
+
+    writeClosedTerrain(TerrainQualitySetting::LOW);
+    ASSERT_TRUE(project.shaders().refreshClosedSceneShaderKeys().unreadableScenes.empty());
+    EXPECT_EQ(project.cook().getShippedTerrainTiers(), high | low);
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high", "low"}));
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u) << "read once";
+
+    writeClosedTerrain(TerrainQualitySetting::AUTO);
+    project.shaders().refreshClosedSceneShaderKeys();
+    EXPECT_EQ(project.cook().getShippedTerrainTiers(), high) << "its file asks for no tier now";
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high"}));
+
+    {
+        Scene source;
+        YAML::Node prefab = YAML::Load("type: Prefab\nversion: 11\nguid: 5f0a6c1e2d3b4a59876e5d4c3b2a1913\nnextEntity: 2002\nroot: 2001\nmembers: []\n");
+        YAML::Node member = terrainNode(source, TerrainQualitySetting::MEDIUM);
+        member["entity"] = 2001;
+        prefab["members"].push_back(member);
+        fs::create_directories(dir.path() / "prefabs");
+        projectShaderListWriteText(dir.path() / "prefabs" / "Land.prefab", YAML::Dump(prefab) + "\n");
+    }
+    project.prefabs().setStandalonePrefabs({"prefabs/Land.prefab"});
+    EXPECT_EQ(project.shaders().prefabTerrainTiers(), medium);
+    project.shaders().refreshClosedSceneShaderKeys();
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high", "medium"}));
+    project.cook().beginTerrainExport({}, project.shaders().prefabTerrainTiers());
+    EXPECT_EQ(project.cook().getGeneratedTerrainTiers(), high | medium) << "what game.json ships";
+    project.cook().endTerrainExport();
 }
 
 // Shader Cost draws an earlier version of a fork in the open scenes for some frames, under the fork's own name. A list

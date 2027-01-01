@@ -623,7 +623,6 @@ static void drawSizeBudgetRows(Project* project) {
                                       removed >= 0 ? "Remove Size Budget" : "Edit Size Budgets");
 }
 
-// Quality > Shader Cost > Target GPUs (S108 R16): every edit is one step of the project history and stores the whole list
 // the GPU of the last phone a game ran on, from devices.yaml: looked at once a second while the row shows
 static const platform::DeviceRecords::LastGpu& lastPhoneGpu(Project* project) {
     static platform::DeviceRecords::LastGpu gpu;
@@ -642,6 +641,7 @@ static const platform::DeviceRecords::LastGpu& lastPhoneGpu(Project* project) {
     return gpu;
 }
 
+// Quality > Shader Cost > Target GPUs (S108 R16): every edit is one step of the project history and stores the whole list
 static void drawShaderCostGpus(Project* project) {
     namespace sc = shadercost;
     static ImGuiTextFilter filter;
@@ -2033,6 +2033,14 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 endSettingsRow("Exported games load resources on worker threads. The editor always does.");
             }
 
+            if (settingsui::beginRow("player.shader_loading_bar")) {
+                if (projectBeginSettingsRow("Shader Loading Bar", loading.shaderBar != defaults.shaderBar)) {
+                    loading.shaderBar = defaults.shaderBar;
+                }
+                ImGui::Checkbox("##ShaderLoadingBar", &loading.shaderBar);
+                endSettingsRow("Windows games: a plain progress bar when a scene load has compiled shaders for 2 seconds (the first start). Never over a loading scene.");
+            }
+
             ImGui::EndTable();
         }
 
@@ -2212,8 +2220,16 @@ void ProjectSettingsWindow::drawPlayerSettings() {
         if (settingsFoldout("Saved Data") && beginSettingsTable("##PlayerSavedDataTable")) {
             const SaveGameSettings defaults;
             for (const reflect::FieldDesc& field : reflect::saveGameSettingsStruct().fields) {
-                const std::string key = std::string("player.saved_data.") + (std::string(field.name) == "backups" ? "backups_kept" : "max_slot_size_mib");
-                if (!settingsui::beginRow(key.c_str())) continue;
+                if (!settingsui::beginRow(saveGameSettingKey(field.name).c_str())) continue;
+                if (field.enumDesc) {
+                    std::vector<const char*> labels;
+                    for (const reflect::EnumItem& item : field.enumDesc->items) labels.push_back(item.label);
+                    int index = reflect::readEnum(field, field.ref(&m_saveGame));
+                    drawComboSetting(field.label, "##SaveLocation", labels.data(), static_cast<int>(labels.size()), index,
+                                     reflect::readEnum(field, field.ref(const_cast<SaveGameSettings*>(&defaults))), field.tooltip);
+                    reflect::writeEnum(field, field.ref(&m_saveGame), std::clamp(index, 0, static_cast<int>(labels.size()) - 1));
+                    continue;
+                }
                 int& value = *static_cast<int*>(field.ref(&m_saveGame));
                 const int base = *static_cast<const int*>(field.ref(const_cast<SaveGameSettings*>(&defaults)));
                 if (projectBeginSettingsRow(field.label, value != base)) value = base;
@@ -2227,7 +2243,7 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 ImGui::SetNextItemWidth(-helpMarkerWidth());
                 ImGui::InputTextWithHint("##SaveFolder", Exporter::desktopDataIdentifier(*m_project, m_project->getName()).c_str(),
                                          m_saveFolderBuffer, sizeof(m_saveFolderBuffer));
-                endSettingsRow("Name of the folder in each player's user data where compiled desktop builds save. The first desktop build stores it, and it stays when the "
+                endSettingsRow("Name of the folder in each player's user data where compiled desktop builds save, and prebuilt ones with Save Location: User Folder. The first desktop build stores it, and it stays when the "
                                "identifier or the name changes. A change after a release leaves the players' saves in the old folder.");
                 if (m_saveFolderBuffer[0] && !isSaveFolderId(m_saveFolderBuffer)) {
                     textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "Use letters, digits, . - and _ only.");

@@ -4177,6 +4177,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticProperty("loadingSceneId", &SceneManager::getLoadingSceneId)
         .addStaticProperty("loadingDelay", &SceneManager::getLoadingDelay, &SceneManager::setLoadingDelay)
         .addStaticProperty("loadingTimeout", &SceneManager::getLoadingTimeout, &SceneManager::setLoadingTimeout)
+        .addStaticProperty("shaderLoadingBar", &SceneManager::isShaderLoadingBarEnabled, &SceneManager::setShaderLoadingBarEnabled)
         .addStaticProperty("loading", &SceneManager::isLoading)
         .addStaticProperty("loadingProgress", &SceneManager::getLoadingProgress)
         .addStaticFunction("holdLoading", &SceneManager::holdLoading)
@@ -5102,7 +5103,8 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         // the last frame's render statistics (spec S55 R7), read-only: draws, triangles and
         // instances of every pass and by kind of pass, the GPU Instancing batches, what the
         // visible lists kept and culled, uniform and upload bytes
-        .addFunction("getRenderStats", +[](const Scene*, lua_State* L) -> luabridge::LuaRef {
+        // and the scene's MSAA samples, asked for and drawn with (1: none)
+        .addFunction("getRenderStats", +[](const Scene* self, lua_State* L) -> luabridge::LuaRef {
             const RenderStats stats = SystemRender::getRenderStats(SystemRender::FRAME_STATS_FRAME);
             luabridge::LuaRef table = luabridge::newTable(L);
             table["drawCalls"] = stats.drawCalls;
@@ -5120,6 +5122,10 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             table["culled"] = stats.culled;
             table["uniformBytes"] = stats.uniformBytes;
             table["bufferUploadBytes"] = stats.bufferUploadBytes;
+            std::shared_ptr<RenderSystem> render = const_cast<Scene*>(self)->findSystem<RenderSystem>();
+            const RenderSystem::MsaaStats msaa = render ? render->getMsaaStats() : RenderSystem::MsaaStats();
+            table["msaaRequested"] = msaa.requested;
+            table["msaaSamples"] = msaa.used;
             return table;
         })
         .addProperty("crossFade", &Scene::isMeshLodCrossFade, &Scene::setMeshLodCrossFade)

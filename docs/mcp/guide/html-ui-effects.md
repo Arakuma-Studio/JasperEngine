@@ -1316,7 +1316,7 @@ A trail of fluid paint behind the pointer, ageing from the fresh to the old colo
 
 Kind: paint; cost: stateful; backdrop: no; pointer: trail; source: shaders.com CursorTrail + SmokeFlow (adapted: CursorTrail's look over SmokeFlow's fluid).
 
-Stateful (a simulation per element, phase 6): state `ptr` rgba32f 1x1 x2, `vel` rgba16f 256x256 x2, `pd` rgba16f 256x256 x2, `dye` rgba16f 256x256 x2 (3.0 MB); 10 passes a step at 60 Hz.
+Stateful (a simulation per element, phase 6): state `ptr` rgba32f 1x1 x2, `vel` rgba16f 256x256 x2, `pd` rgba16f 256x256 x2, `dye` rgba16f 256x256 x2 (3.0 MB); 10 passes a step at 60 Hz; `cursor-trail` is drawn in its place on devices without float render targets.
 
 Also found as: `fluid-trail`, `ink-trail`.
 
@@ -1376,7 +1376,7 @@ A seamless fluid fog that drifts and churns in two colours; the pointer pushes i
 
 Kind: paint; cost: stateful; backdrop: no; pointer: trail; source: shaders.com Fog.
 
-Stateful (a simulation per element, phase 6): state `vel` rgba16f 256x256 x2, `pd` rgba16f 256x256 x2, `dye` rgba16f 256x256 x2 (3.0 MB); 9 passes a step at 60 Hz; a warm-up of 50 steps; `seed` restarts it.
+Stateful (a simulation per element, phase 6): state `vel` rgba16f 256x256 x2, `pd` rgba16f 256x256 x2, `dye` rgba16f 256x256 x2 (3.0 MB); 9 passes a step at 60 Hz; a warm-up of 50 steps; `seed` restarts it; `smoke` is drawn in its place on devices without float render targets.
 
 Also found as: `mist`, `fluid-fog`.
 
@@ -1681,7 +1681,7 @@ Smoke the pointer leaves behind as it moves, lingering and swirling as a fluid.
 
 Kind: paint; cost: stateful; backdrop: no; pointer: trail; source: shaders.com SmokeFlow.
 
-Stateful (a simulation per element, phase 6): state `ptr` rgba32f 1x1 x2, `vel` rgba16f 256x256 x2, `pd` rgba16f 256x256 x2, `dye` rgba16f 256x256 x2 (3.0 MB); 10 passes a step at 60 Hz.
+Stateful (a simulation per element, phase 6): state `ptr` rgba32f 1x1 x2, `vel` rgba16f 256x256 x2, `pd` rgba16f 256x256 x2, `dye` rgba16f 256x256 x2 (3.0 MB); 10 passes a step at 60 Hz; `cursor-trail` is drawn in its place on devices without float render targets.
 
 Also found as: `cursor-smoke`, `smoke-trail`.
 

@@ -3,6 +3,7 @@
 
 #include "GpuEnvironment.h"
 #include "render/SystemRender.h"
+#include "sokol/SokolPassRecorder.h"
 #include "Engine.h"
 #include "Scene.h"
 #include "subsystem/RenderSystem.h"
@@ -185,6 +186,11 @@ void GpuEnvironment::drawFrames(int count){
     for (int i = 0; i < count; i++){
         Engine::systemDraw();
     }
+}
+
+void GpuEnvironment::drawRecorderTurn(){
+    // the ring's and the one being recorded
+    drawFrames((int)SokolPassRecorder::COMMIT_RING + 1);
 }
 
 Framebuffer& GpuEnvironment::target(){

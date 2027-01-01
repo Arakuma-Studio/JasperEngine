@@ -108,10 +108,10 @@ The panels change no project data; their layout is kept in the editor settings.
 ## Shader cost on phones
 
 What a shader costs on a phone's GPU, without a phone: the Inspector shows, under a material's
-shader, UI, line, point, sky and post-processing shader rows, the variant that object draws with on
-Android, for example **Mali-G57: 1.50 cycles, limited by special functions**. The tooltip has the
-other GPUs, the work registers, the bytes spilled to memory and the share of 16-bit arithmetic. The
-line fills in when the measurement ends and again after you save a fork.
+shader, UI, line, point, sky and post-processing shader rows, the variant an Android phone with your
+main GPU draws that object with, for example **Mali-G57: 1.50 cycles, limited by special functions**.
+The tooltip has the other GPUs, the work registers, the bytes spilled to memory and the share of 16-bit
+arithmetic. The line fills in when the measurement ends and again after you save a fork.
 
 - **Set it up once.** The numbers come from Arm's Mali Offline Compiler, a free program each user
   installs. **Preferences > External Tools > Mali Offline Compiler > Set Up...** shows the steps, and
@@ -121,9 +121,16 @@ line fills in when the measurement ends and again after you save a fork.
   **Add From Device** adds the GPU of the last phone a build ran on. A game started with Build And Run or
   `run_build` names its phone's GPU, and `run_build` returns it as `gpu {name, core, tier}`; `core` is what
   the compiler calls it, `null` for a GPU that is not a Mali or that it does not measure.
+- **The main GPU decides the device tier**, and the tier what is drawn: a Low device lights by object
+  lists, and with the Recommended cuts of **Project Settings > Quality > Device Tiers** it also draws 3D at
+  half resolution and has no SSAO or volumetric fog. The tooltip says it: "as an Android Low device draws
+  it (Mali-G57)". The tier is found by its GPU alone, where a game also looks at the
+  phone's memory if it does not know the GPU; a **Forced Tier** for mobile wins over it, and so does the
+  tier Play simulates. The other GPUs are measured on the same shaders: the tooltip names those of
+  another tier, whose phones may draw others.
 - **Read the number** as an estimate of the shader alone: the cycles one pixel takes in the busiest
-  part of the GPU. It is not a frame time. Overdraw, memory traffic and the size on screen are not in
-  it, so a cheap shader that covers the screen several times can cost more than an expensive small one.
+  part of the GPU. It is not a frame time, and memory traffic is not in it. A cheap shader that covers
+  the screen several times can cost more than an expensive small one: the window below counts that.
 - **"The longest path is unknown"** means a loop has no constant upper bound: the number is then all of
   the code, and compares only with another number of that kind.
 
@@ -137,8 +144,44 @@ line fills in when the measurement ends and again after you save a fork.
 | more than 32 work registers | the GPU runs fewer threads: fewer values in use at once |
 | little 16-bit arithmetic | `mediump` on colours, kept only if the cycles fall (a desktop GPU does not show the precision a phone loses) |
 
-The same measurement for a script or an agent, by shader, GameObject or whole scene (its shaders, most
-expensive first):
+**Window > Analysis > Shader Cost** lists every shader of the scene, the ones that weigh most first. It
+draws the Game camera's frame once more for itself and counts the pixels each shader shades: what is
+hidden behind something else counts nothing, two overlapping transparent sprites count twice, and a
+full-screen pass counts the whole screen.
+
+| Column | What it says |
+|---|---|
+| Shader, Used By | the shader and what draws with it; double-click a row to select its first GameObject |
+| Screen | the pixels it shades over the screen's; more than 100% is overdraw |
+| Cycles, Limited By, 16-bit, Spill | the cost of one pixel, on the chosen GPU |
+| Share of Frame | screen times cycles, as a part of all the shading counted |
+
+**Scope** is the scene, the whole project (every open scene and the project's own shaders, by cycles
+alone) or one shader by name; **GPU** is remembered for you, not for the project. A row's menu forks
+the shader for every GameObject of the row, opens its files, compares it with an earlier version, or
+copies a prompt for an AI agent. The list measures again when you save a fork; after moving things
+in the scene, press **Refresh**.
+
+**Compare With...**, in the same menu, tells whether a change to one of the project's own shaders was
+worth it. It compares the files as they are now with a version measured before (one is kept each time
+its cost is measured), with the shader it was copied from, or with the last commit: the pictures of the
+view that differs most and their difference x8, the cycles before and after on each GPU, and a verdict.
+**Restore** puts the earlier version back as one undo step.
+
+**unknown** is not zero: HTML UI and a few other draws cannot be counted yet, and the line above the
+table says how many are left out of the total. Shadow and depth passes and vertex work are not in it.
+The cycles are the worst case. A shader with a loop that a setting limits (volumetric fog, clouds, the lights
+of Lit) is measured with the loop's highest count, so it can cost far less than its share says.
+The shaders are the ones the main GPU's device tier draws, and the pixels are those of the editor's own
+frame, which has the Game view's whole resolution. Where the tier draws 3D at a lower render scale the line says it:
+the UI and full-resolution passes then weigh more on the phone than their share says. It also names the
+passes the tier does not draw, which are not in the list; a pass only the phone draws is unknown.
+Voxel chunks and the live layers of Visual Effects are measured as this computer makes them.
+A stopped scene has only its own GameObjects: what scripts create and a child scene that is not open, such as
+a HUD, is in the list while Play runs.
+
+The same measurement for a script or an agent, by shader, GameObject or whole scene (its shaders, the
+largest share of the frame first):
 
 ```sh
 jasperengine-editor call --project <dir> analyze_shader --shader shaders/water
@@ -177,6 +220,9 @@ jasperengine-editor call --project <dir> analyze_shader --shader shaders/water -
 - The game plays the recording five times: before, after, after, before, and once with the shader hidden. Only
   the shader's compiled files differ between the runs. Without `input_script` it plays by itself for 10 seconds.
   At most the first 600 frames are timed, and a recording needs 95 or more.
+- **The cycles are of that phone too**: of the variants it draws, at the device tier its last game logged, with its
+  GPU as the main one when it is a Mali the compiler measures and no `gpus` are given. When the phone turns out to
+  be another one, the answer says so and is a **review**: compare again.
 - **GPU time**: the median of the passes the shader draws in, for each version, and the **noise**: how far the
   runs of one version are from each other. A difference inside the noise, or a phone whose driver gives no GPU
   times, is reported as **no measurable difference**, never as a gain. A phone raises and lowers its GPU's clock

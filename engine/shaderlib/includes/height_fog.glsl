@@ -185,9 +185,11 @@ vec4 heightFogSlice(float index, float slices, vec2 viewUV){
         return vec4(0.0, 0.0, 0.0, 1.0);
     float row = floor((index - 1.0) / FOG_SLICE_COLUMNS);
     vec4 texel = heightFogSliceTile(vec2(index - 1.0 - row * FOG_SLICE_COLUMNS, row), slices, viewUV);
-    // RGBA8 slices hold S / (1 + S) (includes/atmosphere.glsl, atmospherePack)
-    if (heightFog.horizonRing[2].w < 0.0)
+    // RGBA8 slices hold sqrt(S / (1 + S)) (includes/atmosphere.glsl, atmospherePack)
+    if (heightFog.horizonRing[2].w < 0.0){
+        texel.rgb *= texel.rgb;
         texel.rgb /= max(vec3(1.0) - texel.rgb, vec3(1.0 / 255.0));
+    }
     return texel;
 }
 

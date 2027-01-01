@@ -318,7 +318,10 @@ const RenderFeatures& SystemRender::getFeatures(){
 }
 
 namespace {
+    constexpr int SCENE_DEPTH_BITS = 24;    // DepthStencilFormat::DEPTH_STENCIL has them everywhere
+
     std::atomic<bool> swapchainStencil{true};
+    std::atomic<int> swapchainDepthBits{SCENE_DEPTH_BITS};
 }
 
 void SystemRender::setSwapchainStencil(bool stencil){
@@ -327,6 +330,16 @@ void SystemRender::setSwapchainStencil(bool stencil){
 
 bool SystemRender::hasSwapchainStencil(){
     return swapchainStencil.load();
+}
+
+void SystemRender::setSwapchainDepthBits(int bits){
+    if (swapchainDepthBits.exchange(bits) != bits && bits < SCENE_DEPTH_BITS)
+        Log::warn("The window has a %d-bit depth buffer: 3D cameras draw offscreen with %d bits, so far surfaces do not flicker",
+                  bits, SCENE_DEPTH_BITS);
+}
+
+bool SystemRender::hasDeepSwapchain(){
+    return swapchainDepthBits.load() >= SCENE_DEPTH_BITS;
 }
 
 namespace {
@@ -389,6 +402,10 @@ void SystemRender::waitGpuIdle(){
 
 void SystemRender::shutdown(){
     SokolSystem::shutdown();
+}
+
+void SystemRender::setProcessEnding(){
+    SokolAsyncCreate::setProcessEnding();
 }
 
 namespace{

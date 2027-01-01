@@ -10,12 +10,15 @@
 
 #include "asset/EditedAssetFiles.h"
 #include "command/UndoTimeline.h"
+#include "command/type/SetAssetMetaCmd.h"
 #include "command/type/TerrainMapDeltaCmd.h"
+#include "command/type/TerrainTextureEditCmd.h"
 #include "io/AtomicFile.h"
 #include "reload/HotReloadService.h"
 #include "support/SystemTestAccess.h"
 #include "texture/CookedTextures.h"
 #include "texture/TextureCookQueue.h"
+#include "texture/TextureImportSettings.h"
 #include "util/AssetDatabase.h"
 #include "util/PngWriter.h"
 #include "util/TerrainMapFileWriter.h"
@@ -60,10 +63,11 @@ namespace {
         std::string onDisk;
 
         // A step that changed the map in memory
-        void commitEdit(float delta = 3.0f) {
+        void commitEdit(float delta = 3.0f) { commitOp(raiseOp(delta)); }
+        void commitOp(const terraincore::Op& op) {
             EditorTerrainStore store(project.get(), scene->id, scene->scene, terrainEntity, terrain());
             terraincore::OverlayMapStore overlay(store);
-            ASSERT_TRUE(runOn(overlay, raiseOp(delta)).ok);
+            ASSERT_TRUE(runOn(overlay, op).ok);
             auto* step = new TerrainMapDeltaCmd(project.get(), scene->id, terrainEntity, terrainEntity, overlay, false);
             overlay.discard();
             ASSERT_TRUE(history()->addCommandNoMerge(step));
@@ -186,10 +190,10 @@ protected:
     std::set<fs::path> waits() { return {mapFile.lexically_normal()}; }
     bool knownOrHeld() { return TerrainMapFileWriter::get().knowsFile(mapFile.string()) || TerrainMapFileWriter::get().holds(mapFile.string()); }
     // the map as a new session has it: loaded from its file, nothing written yet
-    void loadAgain() {
-        Texture& texture = terrain().heightMap;
+    void loadAgain(terraincore::MapId map = HEIGHT_MAP) {
+        Texture& texture = *terrainMapTexture(terrain(), map);
         const std::string path = texture.getPath(0);
-        TerrainMapPersistence::get().forget(fileOf(HEIGHT_MAP).string());
+        TerrainMapPersistence::get().forget(fileOf(map).string());
         const std::string id = texture.getId();
         texture.destroy();
         TextureDataPool::remove(id);
@@ -200,6 +204,22 @@ protected:
         Engine::setAsyncLoading(wasAsync);
         ASSERT_TRUE(loaded);
         madeIds.push_back(texture.getId());
+    }
+    // The cook queue gives the textures their import settings, as in the editor
+    struct AttachedCookQueue {
+        explicit AttachedCookQueue(Project& project) {
+            project.getAssetIndex().waitUntilReady();
+            TextureCookQueue::get().attach(&project);
+        }
+        ~AttachedCookQueue() { TextureCookQueue::get().attach(nullptr); }
+    };
+    // Import settings that make less of an image of side 65: smaller, one 8-bit format
+    void shrinkOnImport(const std::string& assetPath) {
+        TextureImportSettings settings;
+        settings.type = TextureImportType::Default;
+        settings.maxSize = 32;
+        SetAssetMetaCmd meta(project.get(), project->resolveAssetPath(assetPath), TextureImportSettings::metaKey, settings.serialize());
+        ASSERT_TRUE(meta.execute());
     }
     // the pixels a scene opened now shows of a map
     std::vector<unsigned char> shownAgain(const std::string& path) {
@@ -430,6 +450,143 @@ TEST_F(TerrainMapFileChangedTest, AConversionAsksToo) {
         if (changed) EXPECT_TRUE(fileText(mapFile) == theirs);
         else EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP));
     }
+}
+
+// Its import settings shrink the map and make it 8-bit for a build: the first stroke after the scene was
+// opened wrote that over the file
+TEST_F(TerrainMapFileChangedTest, AMapIsWrittenBackAtItsFilesSizeAndDepth) {
+    AttachedCookQueue queue(*project);
+    const int side = 65;
+    const TerrainMapRef height(TerrainMapTarget::HeightMap), blend(TerrainMapTarget::BlendMap, 0);
+    for (const TerrainMapRef& ref : {height, blend}) {
+        const bool isHeight = ref == height;
+        SCOPED_TRACE(isHeight ? "height" : "blend");
+        const terraincore::MapId map = isHeight ? HEIGHT_MAP : BLEND_MAP;
+        // (no neighbours alike, and a low byte that 8 bits do not keep)
+        giveFileMap(ref, side, isHeight ? ColorFormat::RED16 : ColorFormat::RGBA, isHeight ? 1 : 4,
+                    [&](size_t i) { return isHeight && i % 2 ? 0x40 + i % 7 : i * 37 + i / 251; });
+        settleFiles();
+        const fs::path file = fileOf(map);
+        const std::vector<unsigned char> original = decoded(file);
+        ASSERT_NO_FATAL_FAILURE(shrinkOnImport(terrainMapTexture(terrain(), map)->getPath(0)));
+        ASSERT_NO_FATAL_FAILURE(loadAgain(map));
+
+        // what a stroke of the mouse and an MCP tool's op both do first
+        EXPECT_FALSE(TerrainMapUtils::needsEditableCopy(*terrainMapTexture(terrain(), map), scene->id, terrainEntity, ref));
+        ASSERT_TRUE(TerrainMapUtils::ensureEditableMap(project.get(), scene, terrainEntity, ref, 64, false));
+        terraincore::Op op = raiseOp(3.0f);
+        if (!isHeight) {
+            op.type = terraincore::OpType::PaintLayer;
+            op.layer = 1;
+        }
+        op.shape.radius = 10.0f;
+        commitOp(op);
+        settleFiles();
+        const std::vector<unsigned char> painted = decoded(file);
+        ASSERT_EQ(painted.size(), original.size()) << "the file's size or depth changed";
+        EXPECT_NE(painted, original);
+        const size_t texel = original.size() / (static_cast<size_t>(side) * side);
+        size_t others = 0;
+        for (int y = 0; y < side; y++) {
+            for (int x = 0; x < side; x++) {
+                // 128 m over 64 cells: the brush reaches 5 texels, and a texel more
+                if (std::abs(x - side / 2) <= 6 && std::abs(y - side / 2) <= 6) continue;
+                const size_t at = (static_cast<size_t>(y) * side + x) * texel;
+                others += !std::equal(original.begin() + at, original.begin() + at + texel, painted.begin() + at);
+            }
+        }
+        EXPECT_EQ(others, 0u) << "texels the brush never reached";
+
+        ASSERT_TRUE(history()->undo());
+        settleFiles();
+        EXPECT_TRUE(decoded(file) == original) << "undo gives the samples back bit for bit";
+        EXPECT_TRUE(EditedAssetFiles::get().waiting().empty());
+    }
+}
+
+// Whatever made the pixels in memory less than the file: they do not take its place
+TEST_F(TerrainMapFileChangedTest, AnEditNeverMakesTheFileLess) {
+    TerrainMapFileWriter& writer = TerrainMapFileWriter::get();
+    const std::string before = fileText(mapFile);
+    const auto edit = [&](int side, int bytesPerChannel) {
+        writer.enqueue(mapFile, side, side, 1, bytesPerChannel, std::vector<unsigned char>(static_cast<size_t>(side) * side * bytesPerChannel, 0x22));
+        return writer.flushAll();
+    };
+    ASSERT_TRUE(writer.isKnownFile(mapFile.string(), {reinterpret_cast<const uint8_t*>(before.data()), before.size()}));
+    EXPECT_FALSE(edit(32, 2)) << "a smaller map";
+    EXPECT_TRUE(fileText(mapFile) == before);
+    EXPECT_FALSE(edit(128, 2)) << "a larger one";
+    EXPECT_FALSE(edit(64, 1)) << "fewer bits";
+    EXPECT_TRUE(fileText(mapFile) == before);
+    EXPECT_TRUE(writer.holds(mapFile.string())) << "the edit is kept";
+    EXPECT_EQ(writer.failedPaths(), std::vector<std::string>{mapFile.string()});
+    EXPECT_TRUE(EditedAssetFiles::get().waiting().empty()) << "no other program changed it";
+    EXPECT_TRUE(edit(64, 2));
+    EXPECT_NE(fileText(mapFile), before);
+
+    // a step that sets the map does, and its undo gives the other one back
+    const TerrainMapRef height(TerrainMapTarget::HeightMap);
+    TerrainMapSnapshot large = TerrainMapUtils::captureSnapshot(project.get(), terrain().heightMap, true);
+    TerrainMapSnapshot small = large;
+    small.width = small.height = 32;
+    small.pixels.assign(32 * 32 * 2, 0x35);
+    ASSERT_TRUE(history()->addCommandNoMerge(new TerrainTextureEditCmd(project.get(), scene->id, terrainEntity, height, large, small)));
+    settleFiles();
+    EXPECT_EQ(decodedFile(), small.pixels);
+    ASSERT_TRUE(history()->undo());
+    settleFiles();
+    EXPECT_EQ(decodedFile(), large.pixels);
+}
+
+// Maps an earlier version wrote as 8-bit RGBA: what went is gone, and they are painted on as 16-bit ones
+TEST_F(TerrainMapFileChangedTest, AMapThatLostItsDepthIsStillEdited) {
+    std::vector<unsigned char> rgba(64 * 64 * 4);
+    for (size_t i = 0; i < rgba.size(); i++) rgba[i] = i % 4 == 3 ? 255 : static_cast<unsigned char>(i / 4 * 11);
+    ASSERT_TRUE(writePng(mapFile, 64, 64, 4, rgba.data(), 64 * 4));
+    ASSERT_NO_FATAL_FAILURE(loadAgain());
+    const TerrainMapRef height(TerrainMapTarget::HeightMap);
+    const TerrainMapSnapshot before = TerrainMapUtils::captureSnapshot(project.get(), terrain().heightMap, true);
+    ASSERT_TRUE(TerrainMapUtils::ensureEditableMap(project.get(), scene, terrainEntity, height, 64, false));
+    commitEdit();
+    settleFiles();
+    const std::vector<unsigned char> painted = decodedFile();
+    ASSERT_EQ(painted.size(), 64u * 64u * 2u);
+    EXPECT_EQ(painted, bytesOf(HEIGHT_MAP));
+    EXPECT_EQ(painted[2], rgba[4]) << "each level at its 16-bit equal";
+    EXPECT_EQ(painted[3], rgba[4]);
+    ASSERT_TRUE(history()->undo());
+    TerrainMapUtils::applySnapshotToTexture(project.get(), terrain().heightMap, before);
+    settleFiles();
+    EXPECT_EQ(decodedFile(), rgba);
+}
+
+// An image of the project bound as the height map is copied at its own size, and never written
+TEST_F(TerrainMapFileChangedTest, AnImageIsCopiedAtItsOwnSizeAndDepth) {
+    AttachedCookQueue queue(*project);
+    const int side = 65;
+    std::vector<unsigned char> heights(static_cast<size_t>(side) * side * 2);
+    for (size_t i = 0; i < heights.size(); i++) heights[i] = static_cast<unsigned char>(i * 37 + i / 251);
+    const fs::path image = project->resolveAssetPath("textures/heights.png");
+    fs::create_directories(image.parent_path());
+    ASSERT_TRUE(writeGray16Png(image, side, side, heights.data(), heights.size()));
+    const std::string imageText = fileText(image);
+    ASSERT_NO_FATAL_FAILURE(shrinkOnImport("textures/heights.png"));
+    terrain().heightMap = Texture("textures/heights.png");
+    madeIds.push_back(terrain().heightMap.getId());
+    ASSERT_NO_FATAL_FAILURE(loadAgain());
+    const TerrainMapSnapshot before = TerrainMapUtils::captureSnapshot(project.get(), terrain().heightMap, true);
+    EXPECT_EQ(before.width, side);
+
+    ASSERT_TRUE(TerrainMapUtils::ensureEditableMap(project.get(), scene, terrainEntity, TerrainMapRef(TerrainMapTarget::HeightMap), 64, false));
+    settleFiles();
+    EXPECT_NE(fileOf(HEIGHT_MAP), image);
+    EXPECT_TRUE(decodedFile() == heights);
+
+    TerrainMapUtils::applySnapshotToTexture(project.get(), terrain().heightMap, before);
+    settleFiles();
+    EXPECT_EQ(terrain().heightMap.getPath(0), "textures/heights.png");
+    EXPECT_TRUE(fileText(image) == imageText);
+    EXPECT_TRUE(EditedAssetFiles::get().waiting().empty());
 }
 
 // Nothing was read or written of a file that is there

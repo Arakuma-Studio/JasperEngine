@@ -154,11 +154,30 @@ async def test_by_entity_and_scene(ed: Editor):
     await ed.check_error("analyze_shader", {"scene": scene, "entity": crate, "submesh": 4}, contains="submeshes 0..0")
     await ed.check_error("analyze_shader", {"scene": scene, "shader": "mesh:Ult"}, contains="shader, or entity, or scene")
 
+    # side by side, and one more behind a wall: its shader is drawn, and none of its pixels are left
+    for name, text in (("shaders/Hidden.vert", VERT), ("shaders/Hidden.frag", FRAG)):
+        await ed.call("write_file", path=name, content=text, timeout=300)
+    for entity, x in ((crate, -1.5), (box, 0.0), (rock, 1.5)):
+        await ed.call("set_properties", scene=scene, entity=entity, values={"transform": {"position": [x, 0, 0]}})
+    wall = (await ed.call("create_entity", scene=scene, type="cube", name="Wall", position=[0, 0, -3], scale=[30, 30, 1], select=False))["entity_id"]
+    await ed.call("create_entity", scene=scene, type="cube", name="Hidden", position=[0, 0, -8], select=False,
+                  values={"mesh": {"customShader": "shaders/Hidden"}})
+    await ed.call("create_entity", scene=scene, type="camera", name="Eye", position=[0, 0, 6], select=False, values={"camera": {"target": [0, 0, 0]}})
+    await ed.call("set_main_camera", scene=scene, entity="Eye")
+
     whole = await ed.call("analyze_shader", scene=scene)
-    cycles = [shader["cycles"] for shader in whole["shaders"]]
-    ed.check_eq(cycles, sorted(cycles, reverse=True), "most expensive first")
+    ed.check("frame_error" not in whole and whole["frame"]["cycles_per_screen_pixel"] > 0, f"the frame was counted: {whole.get('frame')} {whole.get('frame_error')}")
+    shares = [shader["frame_share_percent"] for shader in whole["shaders"]]
+    ed.check_eq(shares, sorted(shares, reverse=True), "the most work in the frame first")
+    ed.check(abs(sum(shares) - 100.0) <= 0.1 * len(shares), f"the shares are of the whole frame: {shares}")
+    pixels = whole["frame"]["pixels"]
+    work = sum(shader["cycles"] * shader["screen_percent"] / 100.0 * pixels for shader in whole["shaders"])
+    ed.check(abs(work / pixels / whole["frame"]["cycles_per_screen_pixel"] - 1.0) < 0.02, f"cycles by pixels: {work / pixels} {whole['frame']}")
+    screen = {shader["shader"]: shader["screen_percent"] for shader in whole["shaders"]}
+    ed.check(0 < screen["shaders/Flat"] < 30, f"one cube's part of the screen: {screen}")
+    ed.check_eq(screen["shaders/Hidden"], 0, "what the wall hides shades nothing")
     users = {shader["variant"]: [user["id"] for user in shader.get("used_by", [])] for shader in whole["shaders"]}
-    ed.check(sorted([crate, box]) in [sorted(ids) for ids in users.values()], f"one row for both Lit cubes: {users}")
+    ed.check(sorted([crate, box, wall]) in [sorted(ids) for ids in users.values()], f"one row for the three Lit cubes: {users}")
     ed.check_eq(sum(shader["shader"] == "shaders/Flat" for shader in whole["shaders"]), 1, "the fork is in it")
     first = await ed.call("analyze_shader", scene=scene, limit=1)
     ed.check_eq((len(first["shaders"]), first["total"], first["shaders"][0]["variant"]), (1, whole["total"], whole["shaders"][0]["variant"]), "limit")
@@ -168,6 +187,56 @@ async def test_by_entity_and_scene(ed: Editor):
     fork.write_text(FRAG.replace("vec4(1.0, 0.5, 0.25, 1.0)", "vec4(sin(gl_FragCoord.x), cos(gl_FragCoord.y), sin(gl_FragCoord.y * 3.0), 1.0)"))
     edited = (await ed.call("analyze_shader", scene=scene, entity=rock))["shaders"][0]
     ed.check(edited["cycles"] > flat["cycles"], f"the file as it is now: {edited['cycles']} after {flat['cycles']}")
+
+
+async def test_the_variants_are_the_phones(ed: Editor):
+    """A stopped scene has the variants Play draws on a device of the first GPU's tier, not this computer's."""
+    scene = (await ed.call("create_scene", name="Tiers", type="3D"))["scene"]["id"]
+    made = {}
+    for kind, name, position, values in (
+            ("cube", "Block", [0, 0, 0], {}), ("sphere", "Ball", [2, 0, 0], {}), ("plane", "Ground", [0, -1, 0], {}),
+            ("directional_light", "Sun", [0, 5, 0], {"light": {"shadows": True, "contactShadows": True}}),
+            ("point_light", "Lamp", [1, 2, 1], {"light": {"range": 10}}),
+            ("fog", "Fog", None, {"fog": {"type": "height", "volumetric": True}}),
+            ("camera", "Main Camera", [0, 2, 8], {"camera": {"target": [0, 0, 0]}})):
+        where = {"position": position} if position else {}
+        made[name] = (await ed.call("create_entity", scene=scene, type=kind, name=name, select=False, values=values, **where))["entity_id"]
+    await ed.call("set_main_camera", scene=scene, entity="Main Camera")
+    await ed.call("set_scene_settings", scene=scene, settings={"ssao_enabled": True, "post_processing.bloom_enabled": True, "post_processing.vignette_enabled": True})
+    await ed.call("set_project_settings", values={"quality.device_preset": "recommended"})
+
+    def variants(data: dict) -> dict:
+        return {row["variant"]: row for row in data["shaders"]}
+    tiers = {"low": "Mali-G57", "medium": "Mali-G615", "high": "Immortalis-G925"}
+    stopped = {}
+    for tier, gpu in tiers.items():
+        data = await ed.call("analyze_shader", scene=scene, gpus=[gpu], limit=100)
+        ed.check("frame_error" not in data, f"{tier}: the frame was counted: {data.get('frame_error')}")
+        ed.check_eq((data["device_tier"], data["device_tier_source"]), (tier, "gpu"), gpu)
+        stopped[tier] = variants(data)
+        lit = [row for row in data["shaders"] if any(user["id"] == made["Block"] for user in row.get("used_by", []))]
+        ed.check(len(lit) == 1 and lit[0]["screen_percent"] > 0, f"{tier}: this computer's pixels are the phone's variant's: {lit}")
+        if tier == "low":
+            ed.check("ssao" in data.get("passes_not_drawn", []) and data.get("render_scale") == 0.5, f"what a Low device does without: {data}")
+    ed.check(set(stopped["low"]) != set(stopped["medium"]), "a Low device has other variants")
+
+    reply = await ed.call_raw("analyze_shader", {"scene": scene, "limit": 1})
+    for part in (f"1 of {len(stopped['low'])} shader(s)", "as an Android Low device draws it (Mali-G57)", "does not draw them: ", "Not shown: ", "Raise limit"):
+        ed.check_in(part, reply.text, "the text")
+
+    await ed.call("set_device_simulation", tier="low", platform="android")
+    await ed.call("play", action="start", scene=scene)
+    try:
+        for tier in tiers:
+            await ed.call("set_device_simulation", tier=tier, platform="android")
+            await ed.call("wait", frames=30)
+            data = await ed.call("analyze_shader", scene=scene, gpus=["Mali-G57"], limit=100)
+            ed.check("frame_error" not in data, f"{tier}: Play's frame was counted: {data.get('frame_error')}")
+            ed.check_eq((data["device_tier"], data["device_tier_source"]), (tier, "simulated"), "the simulated tier wins")
+            ed.check_eq(sorted(variants(data)), sorted(stopped[tier]), f"{tier}: what Play draws is what the stopped scene was measured with")
+    finally:
+        await ed.call("play", action="stop")
+        await ed.call("set_device_simulation", tier="auto", platform="auto")
 
 
 async def written(ed: Editor, name: str, content: str):

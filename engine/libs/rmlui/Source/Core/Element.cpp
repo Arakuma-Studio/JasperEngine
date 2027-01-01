@@ -2340,6 +2340,18 @@ void Element::DirtyBorderTopCut()
 
 void Element::OnDpRatioChange() {}
 
+void Element::OnContextChange()
+{
+	meta->background_border.ReleaseRenderResources();
+	meta->effects.ReleaseRenderResources();
+	if (meta->line_clamp_ellipsis)
+	{
+		meta->line_clamp_ellipsis->geometry.clear();
+		meta->line_clamp_ellipsis->shadows.clear();
+		meta->line_clamp_ellipsis->dirty = true;
+	}
+}
+
 void Element::OnStyleSheetChange() {}
 
 void Element::OnAttributeChange(const ElementAttributes& changed_attributes)
@@ -2883,6 +2895,7 @@ void Element::SetOwnerDocument(ElementDocument* document, bool force_set)
 		if (Context* context = owner_document->GetContext())
 		{
 			release_deferral = ElementReleaseDeferral::GetActiveId(context);
+			meta->last_context = context->GetSerial();
 			context->OnElementDetach(this);
 		}
 	}
@@ -2891,6 +2904,13 @@ void Element::SetOwnerDocument(ElementDocument* document, bool force_set)
 	if (owner_document != this || force_set)
 	{
 		owner_document = document;
+		// Fork (FX-MOVED): what was made for the old context cannot be drawn in this one, nor outlive the old one.
+		if (Context* context = (document && meta->last_context != 0 ? document->GetContext() : nullptr))
+		{
+			if (context->GetSerial() != meta->last_context)
+				OnContextChange();
+			meta->last_context = 0;
+		}
 		// Fork (FX-REMOVE): a detach sends events, whose listeners may remove children of this element.
 		for (size_t i = 0; i < children.size();)
 		{

@@ -80,6 +80,7 @@ WinInputRouter inputRouter;
 FrameLimiter frameLimiter;
 
 bool shouldClose = false;
+bool leaving = false;       // the window goes: the game hears of its end from the shutdown alone
 bool contextReady = false;
 bool inSizeMove = false;
 
@@ -152,16 +153,16 @@ LRESULT CALLBACK windowProc(HWND handle, UINT message,
             break;
         case WM_SETFOCUS:
             WindowWin::updateCursorClip();
-            Engine::systemFocusChanged(true);
+            if (!leaving) Engine::systemFocusChanged(true);
             break;
         case WM_KILLFOCUS:
             WindowWin::handleFocusLost();
             // held keys and buttons come up, so none stays pressed
-            Engine::systemFocusChanged(false);
+            if (!leaving) Engine::systemFocusChanged(false);
             break;
         case WM_ACTIVATE:
             // the game window is in front and gets input, or another window took over
-            Engine::systemFocus(LOWORD(wParam) != WA_INACTIVE);
+            if (!leaving) Engine::systemFocus(LOWORD(wParam) != WA_INACTIVE);
             break;
         case WM_SETCURSOR:
             if (LOWORD(lParam) == HTCLIENT && WindowWin::isCursorHidden()) {
@@ -537,6 +538,9 @@ int JasperEngineWin::init(int argc, char **argv) {
     KillTimer(WindowWin::handle(), LIVE_RESIZE_TIMER_ID);
     inSizeMove = false;
 
+    leaving = true;
+    WindowWin::hide();
+    Engine::systemProcessEnding();
     Engine::systemViewDestroyed();
     Engine::systemShutdown();
 

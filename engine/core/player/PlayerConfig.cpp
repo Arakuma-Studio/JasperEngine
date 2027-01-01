@@ -122,6 +122,7 @@ json PlayerConfig::toJson() const {
     out["window"] = {{"mode", kWindowModes[std::clamp(windowMode, 0, 2)]}, {"width", windowWidth}, {"height", windowHeight},
                      {"resizable", resizable}, {"title", title}, {"vsync", vsync}, {"icon", icon}, {"storageId", storageId}};
     if (!userDataId.empty()) out["userData"] = {{"id", userDataId}};
+    if (!saveLocation.empty()) out["userData"]["location"] = saveLocation;
     out["canvas"] = {{"width", canvasWidth}, {"height", canvasHeight}, {"scaling", nameOf(kScaling, scaling)},
                      {"textureStrategy", nameOf(kTextureStrategy, textureStrategy)}, {"pixelsPerUnit", pixelsPerUnit},
                      {"bitmapTextCacheMiB", bitmapTextCacheMiB}};
@@ -132,6 +133,7 @@ json PlayerConfig::toJson() const {
     if (!uiDefaultFont.empty())
         out["ui"] = {{"defaultFont", uiDefaultFont}};
     out["loading"] = {{"scene", loadingScene}, {"delay", loadingDelay}, {"timeout", loadingTimeout}, {"async", asyncLoading}};
+    if (!shaderLoadingBar) out["loading"]["shaderBar"] = false;
     out["threading"] = {{"workers", threading.workers}, {"reservedFrameWorkers", threading.reservedFrameWorkers},
                         {"ioThreads", threading.ioThreads}, {"webPumpBudgetMs", threading.webPumpBudgetMs}};
     if (particleWorldBudget != 0)
@@ -363,8 +365,10 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.icon = window->value("icon", "");
             config.storageId = window->value("storageId", config.appId);
         }
-        if (const auto userData = in.find("userData"); userData != in.end() && userData->is_object())
+        if (const auto userData = in.find("userData"); userData != in.end() && userData->is_object()){
             config.userDataId = userData->value("id", std::string());
+            config.saveLocation = userData->value("location", std::string());
+        }
         if (const auto canvas = in.find("canvas"); canvas != in.end()) {
             config.canvasWidth = canvas->value("width", config.canvasWidth);
             config.canvasHeight = canvas->value("height", config.canvasHeight);
@@ -382,6 +386,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.loadingDelay = loading->value("delay", config.loadingDelay);
             config.loadingTimeout = loading->value("timeout", config.loadingTimeout);
             config.asyncLoading = loading->value("async", config.asyncLoading);
+            config.shaderLoadingBar = loading->value("shaderBar", config.shaderLoadingBar);
         }
         config.particleWorldBudget = in.value("particleWorldBudget", config.particleWorldBudget);
         config.maxDecals = in.value("maxDecals", config.maxDecals);

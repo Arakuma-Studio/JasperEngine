@@ -14321,6 +14321,7 @@
     "densityDissipation",
     "dyeResolution",
     "enabled",
+    "fallbackObject",
     "gradientScale",
     "interactive",
     "maxSubsteps",
@@ -14412,6 +14413,11 @@
     ],
     "enabled": [
      0,
+     0,
+     true
+    ],
+    "fallbackObject": [
+     16,
      0,
      true
     ],
@@ -14589,6 +14595,11 @@
     ],
     "enabled": [
      0,
+     0,
+     true
+    ],
+    "fallbackObject": [
+     16,
      0,
      true
     ],
@@ -31613,6 +31624,11 @@
    ],
    "enabled": [
     0,
+    0,
+    true
+   ],
+   "fallbackObject": [
+    16,
     0,
     true
    ],

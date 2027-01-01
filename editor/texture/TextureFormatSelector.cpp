@@ -308,5 +308,13 @@ TextureFormatChoice TextureFormatSelector::select(const TextureFormatInputs& in)
                                       textureFamilyLabel(in.family));
         }
     }
+    // past what many phones and browsers take a game draws the first mip that fits
+    // (TextureRender::createTextureLevels), and a texture without mips is not drawn
+    if (in.family != TextureFamily::Desktop && (in.width > kCommonTextureLimit || in.height > kCommonTextureLimit)){
+        choice.warnings.push_back(std::to_string(in.width) + "x" + std::to_string(in.height) + " is larger than many " +
+                                  textureFamilyLabel(in.family) + " devices take (" + std::to_string(kCommonTextureLimit) + "): " +
+                                  (s.mipmaps ? "they draw a smaller mip of it" : "without mip maps they do not draw it") +
+                                  ". Set this platform's Max Size to " + std::to_string(kCommonTextureLimit) + " or less");
+    }
     return choice;
 }

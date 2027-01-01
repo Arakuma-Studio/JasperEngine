@@ -86,6 +86,7 @@
 #include "component/TilemapComponent.h"
 #include "component/Transform.h"
 #include "component/VertexAnimatorComponent.h"
+#include "component/VolumetricCloudsComponent.h"
 #include "component/CanvasGroupComponent.h"
 #include "texture/Texture.h"
 #include "texture/TexturePrepare.h"
@@ -3309,6 +3310,12 @@ FogComponent* RenderSystem::viewFogLook(const Vector3& camera){
     return &fogLook->view.resolved;
 }
 
+const FogComponent* RenderSystem::currentFogLook() const{
+    if (fogLook && frameFog == &fogLook->frame.resolved)
+        return frameFog;
+    return scene->findComponentFromIndex<FogComponent>(0);
+}
+
 bool RenderSystem::loadAndProcessFog(){
 
     FogComponent* fog = scene->findComponentFromIndex<FogComponent>(0);
@@ -4330,6 +4337,35 @@ MeshShaderEnvironment RenderSystem::getMeshShaderEnvironment() const{
     return environment;
 }
 
+MeshShaderEnvironment RenderSystem::resolveMeshShaderEnvironment() const{
+    MeshShaderEnvironment environment = getMeshShaderEnvironment();
+    // getMeshShaderEnvironment asks the tiers for the rest
+    const LightingVariants variants = resolveLightingVariants();
+    environment.tiledLights = variants.tiled;
+    environment.capsuleShadows = variants.capsules;
+    environment.contactShadows = variants.contact;
+    environment.shadowsHQ = usesHighShadowFilters(resolveShadowTier());
+    environment.postColor = resolvePostProcessingTiers().tailColor;
+    environment.fogSlices = AtmosphereRenderer::marchesFogSlices(atmosphere.volumetricFogQuality(currentFogLook()));
+    return environment;
+}
+
+std::vector<ShaderType> RenderSystem::resolveAtmospherePasses() const{
+    const FogComponent* look = currentFogLook();
+    const bool clouds = scene->getComponentArray<VolumetricCloudsComponent>()->size() > 0 && atmosphere.drawsClouds();
+    return AtmosphereRenderer::passShaderTypes(look && look->type == FogType::HEIGHT,
+                                               atmosphere.volumetricFogQuality(look) != AtmosphereQuality::OFF, clouds);
+}
+
+SubmeshShaderVariant RenderSystem::getLoadedSubmeshVariant(Entity entity, const MeshComponent& mesh, unsigned int index,
+                                                           const MeshShaderEnvironment& environment, bool extraPass) const{
+    const SubmeshShaderInputs inputs = getCurrentSubmeshInputs(entity, mesh, index, scene->findComponent<TerrainComponent>(entity),
+                                                               scene->findComponent<InstancedMeshComponent>(entity),
+                                                               scene->findComponent<MirrorComponent>(entity) != nullptr,
+                                                               scene->getDefaultCustomShader(ShaderType::MESH));
+    return getSubmeshShaderVariant(environment, extraPass ? getExtraPassShaderInputs(inputs, mesh.submeshes[index].material.extraPass) : inputs);
+}
+
 bool RenderSystem::isPixelArtDrawable(Entity entity) const{
     if (!pixelSnapVariants)
         return false;
@@ -4785,10 +4821,14 @@ RenderState RenderSystem::resolvePointsRenderState(const PointsComponent& points
     return state;
 }
 
-void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys){
+void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys, const MeshShaderEnvironment* target){
     // S105 R87: the scene's bake decides its receivers' variants, also before a frame loaded it
     if (!scene->getBakedLighting().path.empty())
         syncBakedLightingFile(true);
+    const MeshShaderEnvironment environment = target ? *target : getMeshShaderEnvironment();
+    auto postColor = [&environment](ShaderType type){
+        return environment.postColor ? ShaderPool::getPostColorProperty(type) : 0;
+    };
     auto addKey = [&keys](ShaderKey key){
         if (std::find(keys.begin(), keys.end(), key) == keys.end())
             keys.push_back(key);
@@ -4821,7 +4861,6 @@ void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys
             buffers.push_back(&mesh->eBuffers[i]);
 
         if (!buffers.empty()){
-            const MeshShaderEnvironment environment = getMeshShaderEnvironment();
             const std::string& sceneMeshShader = scene->getDefaultCustomShader(ShaderType::MESH);
             for (unsigned int s = 0; s < mesh->numSubmeshes; s++){
                 // a copy: scanning sets the submesh's attribute flags
@@ -4887,24 +4926,24 @@ void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys
             }
         }
         add(ShaderType::UI, ShaderPool::getUIProperties(hasTexture, hasFontAtlasTexture, false, vertexColorVec4, fontAtlasSdf) |
-                getTextMeshShaderProperties(scene->findComponent<TextMeshComponent>(entity), hasFog, postColorVariants, fogSliceVariants),
+                getTextMeshShaderProperties(scene->findComponent<TextMeshComponent>(entity), environment.fog, environment.postColor, environment.fogSlices),
             shaderId(ui->customShader, ShaderType::UI, ui->shaderFeatures, ui->blendMode));
     }
     if (PointsComponent* points = scene->findComponent<PointsComponent>(entity)){
         const bool hasTexture = !points->texture.empty();
-        add(ShaderType::POINTS, ShaderPool::getPointsProperties(hasTexture, false, true, hasTexture && points->hasTextureRect) | postColorProperty(ShaderType::POINTS),
+        add(ShaderType::POINTS, ShaderPool::getPointsProperties(hasTexture, false, true, hasTexture && points->hasTextureRect) | postColor(ShaderType::POINTS),
             shaderId(points->customShader, ShaderType::POINTS, points->shaderFeatures, points->blendMode));
     }
     if (LineRendererComponent* lines = scene->findComponent<LineRendererComponent>(entity)){
-        add(ShaderType::LINES, getLinesVariantProperties(scene, *lines) | postColorProperty(ShaderType::LINES),
+        add(ShaderType::LINES, getLinesVariantProperties(scene, *lines) | postColor(ShaderType::LINES),
             shaderId(lines->customShader, ShaderType::LINES, lines->shaderFeatures, lines->blendMode));
     }
     if (TrailRendererComponent* trail = scene->findComponent<TrailRendererComponent>(entity)){
-        add(ShaderType::LINES, getTrailVariantProperties(scene, *trail) | postColorProperty(ShaderType::LINES),
+        add(ShaderType::LINES, getTrailVariantProperties(scene, *trail) | postColor(ShaderType::LINES),
             shaderId(trail->customShader, ShaderType::LINES, trail->shaderFeatures, trail->blendMode));
     }
     if (SkyboxComponent* sky = scene->findComponent<SkyboxComponent>(entity)){
-        add(ShaderType::SKYBOX, postColorProperty(ShaderType::SKYBOX), shaderId(sky->customShader, ShaderType::SKYBOX, sky->shaderFeatures, MaterialBlendMode::AUTO));
+        add(ShaderType::SKYBOX, postColor(ShaderType::SKYBOX), shaderId(sky->customShader, ShaderType::SKYBOX, sky->shaderFeatures, MaterialBlendMode::AUTO));
     }
     // an HTML UI document: geometry, gradients and layer/filter passes (RmlRenderer)
     if (scene->findComponent<UIDocumentComponent>(entity)){
@@ -6147,6 +6186,16 @@ void RenderSystem::checkPostColorLutUploaded(const PostLutUpload& upload) const{
     assert(!upload.pending || upload.held);
 }
 
+PostProcessingTiers RenderSystem::resolvePostProcessingTiers() const{
+    // a UI camera's image is the UI: the device tier's render-scale cap, there to cut 3D fill,
+    // would only upscale its text and images through a linear filter (a Low tier's 0.5 blurs every
+    // edge, S51 R8); the scale its settings give still applies
+    const Entity mainCamera = scene->getFrameCamera();
+    const CameraComponent* mainCameraComponent = mainCamera != NULL_ENTITY ? scene->findComponent<CameraComponent>(mainCamera) : nullptr;
+    const bool uiImage = mainCameraComponent && mainCameraComponent->type == CameraType::CAMERA_UI;
+    return getPostProcessingTiers(postPassBase(), postLut.get(), !uiImage);
+}
+
 void RenderSystem::applyPostProcessing(){
     if (!postProcessingDirty || !Engine::isViewLoaded())
         return;
@@ -6155,14 +6204,7 @@ void RenderSystem::applyPostProcessing(){
     // the pass set's settings: the scene's, with what its Post-processing Volumes turn on (R3, D2)
     // and the user's LUT they load, read first (its stage gates the curve and the grade)
     refreshPostLut(postPassBase());
-    const PostProcessingSettings settings = postPassBase();
-    // a UI camera's image is the UI: the device tier's render-scale cap, there to cut 3D fill,
-    // would only upscale its text and images through a linear filter (a Low tier's 0.5 blurs every
-    // edge, S51 R8); the scale its settings give still applies
-    const Entity mainCamera = scene->getFrameCamera();
-    const CameraComponent* mainCameraComponent = mainCamera != NULL_ENTITY ? scene->findComponent<CameraComponent>(mainCamera) : nullptr;
-    const bool uiImage = mainCameraComponent && mainCameraComponent->type == CameraType::CAMERA_UI;
-    const PostProcessingTiers tiers = getPostProcessingTiers(settings, postLut.get(), !uiImage);
+    const PostProcessingTiers tiers = resolvePostProcessingTiers();
 
     // a new uber variant applies once it is built (or failed): until then the frame keeps the
     // tiers it draws with (its uber variant, its in-shader colour), instead of frames without
@@ -21238,6 +21280,44 @@ bool RenderSystem::isFixedResolutionActive() const{
     return !disableFixedResolution && Engine::getBaseScene() == scene;
 }
 
+// MSAA (phase 4): the sample count the objects' PIP_MSAA pipelines take, as the device has it;
+// another count than they were made with reloads them (getScenePipelines adds the type)
+void RenderSystem::updateMsaaSamples(){
+    msaaRequestedSamples = Engine::isViewLoaded() ? std::max(postTiers.msaaSamples, 1) : 1;
+    int msaa = msaaRequestedSamples > 1 ? FramebufferRender::getMaxMsaaSamples(msaaRequestedSamples) : 1;
+    // Order Independent transparency shares the camera's depth, so its samples: where the device has
+    // its targets but not multisampled, the right order matters more than the smooth edges
+    bool forOit = false;
+    if (msaa > 1 && !OrderIndependentTransparency::isSupported(msaa) && OrderIndependentTransparency::isSupported(1)){
+        const CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getFrameCamera());
+        forOit = camera && camera->transparencyMode == TransparencyMode::ORDER_INDEPENDENT && camera->depthTest && !camera->invertCulling;
+        if (forOit)
+            msaa = 1;
+    }
+    const int pair = msaaRequestedSamples * 16 + msaa;
+    if (msaa < msaaRequestedSamples && pair != msaaWarnedPair){
+        msaaWarnedPair = pair;
+        const std::string used = msaa > 1 ? std::to_string(msaa) + "x" : std::string("none");
+        Log::warn("MSAA %dx was asked for, the scene draws with %s: %s", msaaRequestedSamples, used.c_str(),
+                  forOit ? "this device has no multisampled targets for Order Independent transparency" : "this device has no more samples");
+    }
+    if (msaa == msaaPipelineSamples)
+        return;
+    const bool countChanged = msaa > 1 && msaaPipelineSamples > 1;
+    msaaPipelineSamples = msaa;
+    if (countChanged){
+        needReloadMeshes();
+        needReloadUIs();
+        needReloadPoints();
+        needReloadLines();
+        needReloadSky();
+    }
+}
+
+bool RenderSystem::needsDeeperDepth(const CameraComponent& camera) const{
+    return !SystemRender::hasDeepSwapchain() && camera.depthTest && camera.type != CameraType::CAMERA_UI;
+}
+
 void RenderSystem::updateSwapchainRedirect(){
     // SSR and the post-process chain need the scene in an offscreen color buffer. Without
     // a framebuffer destination (exported builds) the color pass is redirected into it and
@@ -21285,10 +21365,13 @@ void RenderSystem::updateSwapchainRedirect(){
         // and so does a Visual Effect's Impact Frame, whose frame copy is that target's (drawVfxScreen)
         // and so does the volumetric fog, which reads the surfaces it replaces the fog of
         const bool fogReadsTarget = atmosphere.hasVolumetricFog();
+        // and so does a 3D camera on a swapchain with a 16-bit depth buffer
+        const CameraComponent* frameCamera = scene->findComponent<CameraComponent>(scene->getFrameCamera());
+        const bool shallowDepth = frameCamera && needsDeeperDepth(*frameCamera);
 #if JASPERENGINE_VFX_ENABLED
-        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || fogReadsTarget || outlinesNeedStencilTarget() || vfxImpactPossible());
+        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || fogReadsTarget || shallowDepth || outlinesNeedStencilTarget() || vfxImpactPossible());
 #else
-        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || fogReadsTarget || outlinesNeedStencilTarget());
+        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || fogReadsTarget || shallowDepth || outlinesNeedStencilTarget());
 #endif
     }else{
         sceneColorRedirectAllowed = false;
@@ -21379,6 +21462,8 @@ void RenderSystem::updateSceneColorRedirect(CameraComponent& mainCamera){
         seen = true;
     // an Outline's stencil masks, which the swapchain cannot hold (S94 F-PB2)
     if (!seen && outlinesNeedStencilTarget())
+        seen = true;
+    if (!seen && needsDeeperDepth(mainCamera))
         seen = true;
 #if JASPERENGINE_VFX_ENABLED
     // a live Impact Frame reads the finished frame: the blit to the swapchain hands it over
@@ -22171,22 +22256,7 @@ void RenderSystem::update(double dt){
         needReloadSky();
     }
 
-    // MSAA (phase 4): the sample count the objects' PIP_MSAA pipelines take, as the device has
-    // it; another count than they were made with reloads them (getScenePipelines adds the type)
-    {
-        const int msaa = (postTiers.msaaSamples > 1 && Engine::isViewLoaded()) ? FramebufferRender::getMaxMsaaSamples(postTiers.msaaSamples) : 1;
-        if (msaa != msaaPipelineSamples){
-            const bool countChanged = msaa > 1 && msaaPipelineSamples > 1;
-            msaaPipelineSamples = msaa;
-            if (countChanged){
-                needReloadMeshes();
-                needReloadUIs();
-                needReloadPoints();
-                needReloadLines();
-                needReloadSky();
-            }
-        }
-    }
+    updateMsaaSamples();
 
     auto transforms = scene->getComponentArray<Transform>();
     auto cameras = scene->getComponentArray<CameraComponent>();

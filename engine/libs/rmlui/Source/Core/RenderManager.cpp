@@ -14,6 +14,7 @@ namespace Rml {
 static bool last_paint_shortcuts = false;
 // Fork (FX-RMOUTLIVED): RenderManager::GetNumOutlived
 static int num_outlived = 0;
+static int total_outlived = 0;
 
 // Takes a handle out of a list; the last ones made are the likeliest.
 template <typename Handle>
@@ -83,11 +84,17 @@ void RenderManager::Destroy(UniquePtr<RenderManager> render_manager)
 	outlived->compiled_shaders.clear();
 	outlived->render_interface = nullptr;
 	num_outlived += 1;
+	total_outlived += 1;
 }
 
 int RenderManager::GetNumOutlived()
 {
 	return num_outlived;
+}
+
+int RenderManager::GetTotalOutlived()
+{
+	return total_outlived;
 }
 
 void RenderManager::LogLateRelease(const char* resource_name)
