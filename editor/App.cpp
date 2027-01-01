@@ -7672,6 +7672,12 @@ void editor::App::cancelSaveDialogs() {
 
 void editor::App::processMainThreadTasks() {
     if (projectLoading) return;
+    // a layout (a project's as it opens) is applied later in this frame: a call that opens a panel waits for it.
+    // One frame, not until it is applied: a frame that shows no panels (the Project Hub) never holds them back
+    if (layouts.takeFrameBeforeApply()) {
+        requestRedraw();
+        return;
+    }
     // the assets that arrived while the editor was closed are imported first, a few per frame with
     // the bar saying so: what runs here next (an MCP call too) sees them imported, as after a load
     if (!project.applyOpenAssetChanges(OPEN_IMPORT_FRAME_MS)) {

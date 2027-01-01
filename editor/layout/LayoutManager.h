@@ -66,6 +66,9 @@ namespace jasperengine::editor {
 
         // Between frames: a pending apply, and the working layout of a project that just opened
         void beforeFrame();
+        // Once per layout applied, before the frame that shows it: what runs in that frame first (an agent's
+        // call) would have the panels it opens closed by the layout
+        bool takeFrameBeforeApply();
         // In App::show, before the dock space: the post-load steps
         void inFrame();
         // After the windows: the dirty snapshot, and the working layout saved when ImGui asks
@@ -120,6 +123,7 @@ namespace jasperengine::editor {
         bool pendingSeed = false;          // the global ini seeding a project's first layout
         bool postSeed = false;
         bool postApply = false;            // inFrame has the post-load steps to do
+        bool frameBeforeApply = false;     // takeFrameBeforeApply has not been asked yet
         std::string postBuiltin;           // the built-in layout to build, or empty
         LayoutPreset postPreset;
         int snapshotFrames = -1;           // frames left before the dirty snapshot
