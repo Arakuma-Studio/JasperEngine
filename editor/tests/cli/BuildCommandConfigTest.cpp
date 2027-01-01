@@ -33,8 +33,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-    std::unique_ptr<Project> projectIn(const fs::path& root) {
-        std::ofstream(root / "project.yaml") << "name: game\n";
+    std::unique_ptr<Project> projectIn(const fs::path& root, const std::string& settings = {}) {
+        std::ofstream(root / "project.yaml") << "name: game\n" << settings;
         auto project = std::make_unique<Project>();
         project->setSkipProjectLock(true);
         EXPECT_TRUE(project->loadProject(root, false));
@@ -71,6 +71,31 @@ TEST(BuildCommandConfig, TakesTheShadersBuildSettingsAddsAndExcludes) {
     applyProjectBuildSettings(*project, named);
     EXPECT_TRUE(named.shaderAdditions.empty());
     EXPECT_TRUE(named.shaderExclusions.empty());
+}
+
+TEST(BuildCommandConfig, TakesTheFoldersTheProjectUses) {
+    // an empty folder is the project's own: left empty, the export would copy no Lua tree
+    jasperengine::test::TestTempDir empty("build-command-no-folders"), named("build-command-folders");
+    const std::unique_ptr<Project> inRoot = projectIn(empty.path(), "assetsDir: \"\"\nluaDir: \"\"\n");
+    const std::unique_ptr<Project> inFolders = projectIn(named.path(), "assetsDir: assets\nluaDir: scripts\n");
+    ASSERT_TRUE(inRoot->settings().getLuaDir().empty());
+
+    std::string error;
+    ExportConfig root = playerConfig(BuildPlatform::Linux);
+    ASSERT_EQ(ShippingCommands::resolveBuildConfig(*inRoot, {}, root, error), 0) << error;
+    EXPECT_EQ(root.assetsDir, inRoot->getProjectPath());
+    EXPECT_EQ(root.luaDir, inRoot->getProjectPath());
+
+    ExportConfig folders = playerConfig(BuildPlatform::Linux);
+    ASSERT_EQ(ShippingCommands::resolveBuildConfig(*inFolders, {}, folders, error), 0) << error;
+    EXPECT_EQ(folders.assetsDir, inFolders->getProjectPath() / "assets");
+    EXPECT_EQ(folders.luaDir, inFolders->getProjectPath() / "scripts");
+
+    // `export --lua-dir`: a folder that is given stays
+    ExportConfig given;
+    given.luaDir = "other";
+    applyProjectBuildSettings(*inFolders, given);
+    EXPECT_EQ(given.luaDir, "other");
 }
 
 TEST(BuildCommandConfig, TakesTheCompilerKitAndTheGraphicsApi) {

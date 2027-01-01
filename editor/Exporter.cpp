@@ -1132,8 +1132,9 @@ bool editor::applyBuildProfile(Project& project, const std::string& profileName,
 }
 
 void editor::applyProjectBuildSettings(Project& project, ExportConfig& config) {
-    if (config.assetsDir.empty()) config.assetsDir = project.settings().getAssetsDir();
-    if (config.luaDir.empty()) config.luaDir = project.settings().getLuaDir();
+    // the folders themselves: an empty setting is the project's own folder, an empty config one that is not copied
+    if (config.assetsDir.empty()) config.assetsDir = project.getAssetsPath();
+    if (config.luaDir.empty()) config.luaDir = project.getLuaPath();
     if (config.shaderKeysOverride.empty()) {
         const ShaderOverrides& overrides = project.shaders().getShaderOverrides();
         config.shaderAdditions = overrides.additions;
