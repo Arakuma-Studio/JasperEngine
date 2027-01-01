@@ -244,7 +244,7 @@ namespace jasperengine {
         // whole view pixels the image is drawn higher now
         static float getKeyboardShift();
         // Engine, each frame: Engine::onKeyboardAreaChanged if a change waits, then the move towards
-        // what the focused field needs
+        // what the focused field needs (it waits while a finger or a mouse button is down)
         static void updateKeyboard(double seconds);
         // A keyboard of that height (view pixels, 0 none) shows while a text field has the focus: the
         // editor's Game view, and a desktop build's JASPERENGINE_SIMULATE_KEYBOARD

@@ -958,8 +958,12 @@ Vector2 Engine::getViewShift(){
     return viewShift;
 }
 
+Rect Engine::getDrawnViewRect(){
+    return Rect(viewRect.getX(), viewRect.getY() - Screen::getKeyboardShift(), viewRect.getWidth(), viewRect.getHeight());
+}
+
 float Engine::drawnViewTop(){
-    return viewRect.getY() + viewShift.y - Screen::getKeyboardShift();
+    return getDrawnViewRect().getY() + viewShift.y;
 }
 
 void Engine::applyPixelPerfectView(int screenWidth, int screenHeight){

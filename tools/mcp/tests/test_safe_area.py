@@ -549,6 +549,10 @@ async def test_on_screen_keyboard_of_the_device(ed: Editor):
         shot = await ed.call_raw("screenshot", {"view": "game"})
         ed.check("On-screen keyboard from y=" in shot.text, f"the shot shows it: {shot.text[:300]}")
         ed.check_eq((await lua(ed, "return #areas"))[0], 1, "one onKeyboardAreaChanged")
+        # canvas points still hit what is drawn there; the press takes the focus, so the keyboard goes
+        await ed.call("send_input", events=[{"type": "mouse", "action": "click", "x": 60, "y": 720}], frames_after=60)
+        ed.check_eq((await lua(ed, "return sent, #areas, Screen.keyboardArea.height"))[:3], [1, 2, 0], "Send pressed, keyboard closed")
+        ed.check("keyboard" not in await ed.call("get_play_state"), "and the image is back")
     finally:
         await ed.call("play", action="stop")
         await ed.call("configure_game_view", device="none", on_screen_keyboard=False)

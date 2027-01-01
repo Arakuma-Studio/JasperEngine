@@ -4,6 +4,7 @@
 #include "Screen.h"
 
 #include "Engine.h"
+#include "Input.h"
 #include "Log.h"
 #include "input/TextEntry.h"
 #include "render/SystemRender.h"
@@ -653,6 +654,11 @@ void Screen::updateKeyboard(double seconds){
     }
     const bool covers = keyboardPixels.getHeight() > 0.0f;
     if (!covers && keyboardShift == 0.0f) return;
+    // not under a finger or a pressed button: pressing a game's button takes the focus from the field, and
+    // with the image back already the release would miss the button
+    bool pressed = Input::numTouches() > 0;
+    for (int button = 0; button <= D_MOUSE_BUTTON_LAST && !pressed; button++) pressed = Input::getMouseButton(button);
+    if (pressed) return;
 
     float target = 0.0f;
     Rect field, caret;

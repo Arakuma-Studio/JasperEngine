@@ -637,6 +637,7 @@ void readGameView(const CaptureJobPtr& job, uint32_t sceneId, bool running) {
                     rasterizeKeyboard(rgba.data(), fbWidth, fbHeight, (int)Screen::getKeyboardShift(), (int)std::lround(keyboard.getY()));
                     info["keyboard_in_image"] = rectJson(keyboard, scale);
                     info["keyboard_shift"] = std::round(Screen::getKeyboardShift() * scale);
+                    info["canvas_rect_in_image"] = rectJson(Engine::getDrawnViewRect(), scale);
                 }
                 rasterizeDeviceOverlay(rgba.data(), fbWidth, fbHeight, *device, gw->getLayoutOrientation(),
                                        gw->getSettings().safeAreaOutline, &safe, gw->getSettings().deviceOverlay);

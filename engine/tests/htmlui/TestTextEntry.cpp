@@ -13,6 +13,7 @@
 #include "htmlui/TextEntryTraits.h"
 #include "htmlui/RmlTextInputHandler.h"
 #include "AllocationCounter.h"
+#include "input/InputRecorder.h"
 #include "input/TextEntry.h"
 #include "object/ui/UIDocument.h"
 
@@ -26,6 +27,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -433,7 +435,20 @@ TEST_F(TextEntryTest, TheImageMovesOverTheKeyboard){
     Engine::setTextInputArea(Rect(20, 100, 1, 10));
     EXPECT_NEAR(system.textInputArea[1], 100.0f - shift, 0.5f);
 
+    // a recording holds the canvas point that was hit, wherever the image was
+    std::string error;
+    ASSERT_TRUE(input::InputRecorder::begin({}, error)) << error;
+    Engine::systemMouseMove(320, 100.0f - shift, 0);
+    const std::shared_ptr<input::ParsedScript> script = input::InputRecorder::end()->toScript();
+    ASSERT_EQ(script->actions.size(), 1u);
+    EXPECT_NEAR(script->actions[0].point.y, 100.0 / 360.0, 0.001);
+
+    // the keyboard closes under a pressed finger: the image waits, so the release hits what was pressed
+    Input::addTouch(0, 320, 100);
     Screen::setPlatformKeyboardArea(Rect(0, 0, 0, 0));
+    for (int i = 0; i < 120; i++) Screen::updateKeyboard(1.0 / 60.0);
+    EXPECT_EQ(Screen::getKeyboardShift(), shift);
+    Input::removeTouch(0);
     for (int i = 0; i < 120; i++) Screen::updateKeyboard(1.0 / 60.0);
     EXPECT_EQ(Screen::getKeyboardShift(), 0.0f);
     Screen::setKeyboardAvoidance(false);

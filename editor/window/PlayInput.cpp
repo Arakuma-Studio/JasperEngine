@@ -6,7 +6,6 @@
 #include "io/StrippedAssets.h"
 
 #include "Project.h"
-#include "Screen.h"
 #include "Engine.h"
 #include "Input.h"
 #include "backend/KeyPositions.h"
@@ -124,8 +123,7 @@ bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale
         // Engine::transformCoordPos maps the view rect onto the canvas and drops what
         // falls outside, so a button released out there is still down and needs the
         // synthetic up below. LETTERBOX insets the rect, so test it and not the widget.
-        Rect view = Engine::getViewRect();
-        view.setY(view.getY() - Screen::getKeyboardShift());
+        const Rect view = Engine::getDrawnViewRect();
         const bool accepted = capturedMouse || Engine::isAllowEventsOutCanvas() ||
             (x >= view.getX() && x <= view.getX() + view.getWidth() &&
              y >= view.getY() && y <= view.getY() + view.getHeight());
@@ -379,8 +377,7 @@ void editor::PlayInput::releaseKeys(int mods){
 
 void editor::PlayInput::releaseMouseButtons(int mods){
     // The engine drops events outside the view rect, so keep the synthetic release inside it
-    Rect view = Engine::getViewRect();
-    view.setY(view.getY() - Screen::getKeyboardShift());
+    const Rect view = Engine::getDrawnViewRect();
     const float x = std::clamp(mousePos.x, view.getX(), view.getX() + std::max(0.0f, view.getWidth()));
     const float y = std::clamp(mousePos.y, view.getY(), view.getY() + std::max(0.0f, view.getHeight()));
     for (int button : pressedMouseButtons){

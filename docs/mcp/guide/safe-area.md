@@ -115,7 +115,7 @@ follows). The event fires once per change of the value, at most once per frame, 
 the focused Input Field or HTML UI text field, the whole image is drawn higher until the field shows, by
 no more than the keyboard's height. A field taller than the room over the keyboard shows from its top,
 or from the caret's line. Layouts, `Screen.safeArea` and `Screen.keyboardArea` do not change with the
-move, and touches map through it. Turn it off when the game places its fields itself:
+move, and touches map through it; it waits while a finger is down. Turn it off when the game places its fields itself:
 
 ```lua
 function Chat:init()

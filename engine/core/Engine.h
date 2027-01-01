@@ -707,6 +707,9 @@ namespace jasperengine {
         static void setDesignAspect(float aspect);
         
         static Rect getViewRect();
+        // the same where the image is drawn, over the on-screen keyboard (Screen's Keyboard Avoidance):
+        // pointer positions go through this one
+        static Rect getDrawnViewRect();
 
         // The canvas size and view rect scalingMode gives a screen of screenWidth x
         // screenHeight: systemViewChanged's rule, for a view other than the Engine's own
