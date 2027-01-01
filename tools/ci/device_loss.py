@@ -78,7 +78,10 @@ def crash_report(log: str) -> list[str]:
         text = (Path(found.group(1).strip()) / "crash.txt").read_text(encoding="utf-8", errors="replace")
     except OSError as problem:
         return [f"no crash report to read: {problem}"]
-    return text.split("\nmodules:", 1)[0].splitlines()
+    report, _, modules = text.partition("\nmodules:")
+    for path, base in re.findall(r"^(.+) (0x[0-9a-f]+) size=", modules, re.MULTILINE):
+        report = report.replace(f"module@{base}+", path.replace("\\", "/").rsplit("/", 1)[-1] + "+")
+    return report.splitlines()
 
 
 def check(game: Path) -> list[str]:

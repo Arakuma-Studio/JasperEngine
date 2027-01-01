@@ -33,6 +33,7 @@ using FlushProc = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*);
 FlushProc systemFlush = nullptr;
 ID3D11DeviceContext* removableContext = nullptr;
 ID3D12Device* removable = nullptr;
+ID3D12CommandQueue* removableQueue = nullptr;
 int framesDrawn = 0;
 int devicesLost = 0;
 ULONGLONG lostAt = 0;
@@ -55,7 +56,18 @@ void say(const char* what, HRESULT result) {
     std::fflush(stderr);
 }
 
+// The software renderer (a runner has no other) goes on with a removed device's last frame while the
+// layer already frees what that frame reads: nothing may be left to draw when the device goes
+void waitUntilIdle() {
+    ID3D12Fence* fence = nullptr;
+    if (FAILED(ID3D12Device_CreateFence(removable, 0, D3D12_FENCE_FLAG_NONE, IID_ID3D12Fence, reinterpret_cast<void**>(&fence)))) return;
+    // (without an event the call returns when the value is reached)
+    if (SUCCEEDED(ID3D12CommandQueue_Signal(removableQueue, fence, 1))) ID3D12Fence_SetEventOnCompletion(fence, 1, nullptr);
+    ID3D12Fence_Release(fence);
+}
+
 void loseDevice() {
+    waitUntilIdle();
     ID3D12Device5* device = nullptr;
     const HRESULT result = ID3D12Device_QueryInterface(removable, IID_ID3D12Device5, reinterpret_cast<void**>(&device));
     if (SUCCEEDED(result)) {
@@ -67,6 +79,8 @@ void loseDevice() {
     } else {
         say("this Windows cannot remove a device", result);
     }
+    ID3D12CommandQueue_Release(removableQueue);
+    removableQueue = nullptr;
     ID3D12Device_Release(removable);
     removable = nullptr;
     removableContext = nullptr;
@@ -108,7 +122,8 @@ HRESULT makeRemovable(UINT flags, const D3D_FEATURE_LEVEL* levels, UINT levelCou
         IUnknown* queues[] = {reinterpret_cast<IUnknown*>(queue)};
         result = systemProcedure<PFN_D3D11ON12_CREATE_DEVICE>(L"d3d11.dll", "D3D11On12CreateDevice")(
             reinterpret_cast<IUnknown*>(removable), flags | static_cast<UINT>(numberFrom("JASPER_ON12_FLAGS", 0)), levels, levelCount, queues, 1, 0, device, context, level);
-        ID3D12CommandQueue_Release(queue);
+        if (SUCCEEDED(result)) removableQueue = queue;
+        else ID3D12CommandQueue_Release(queue);
     }
     say("made", result);
     if (SUCCEEDED(result) && numberFrom("JASPER_ON12_KEEP", 0)) {
