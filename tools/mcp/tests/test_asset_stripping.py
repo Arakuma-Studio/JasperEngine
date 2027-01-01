@@ -272,6 +272,7 @@ async def test_shader_shipped_once(ed: Editor):
     # below the directory game.json names (ShaderManifests::setForkAssetsDir)
     game = json.loads((job["out"] / "project" / "content" / "game.json").read_text())
     ed.check_eq(game.get("shaderForkAssetsDir"), "assets", "game.json names the assets directory")
+    ed.check("engineVertexForks" not in game, "a fork with a vertex shader of its own is not named")
 
 
 # ---- a Development Build names a stripped asset (REQ-10) ----

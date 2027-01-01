@@ -6,7 +6,7 @@
 //   budget, with exactly its base variant's bindings, so a fading draw keeps the base's uniform
 //   and texture slots (lod-crossfade.md §7, the slot risk);
 // - an export collects it only for meshes that can fade: with Cross Fade, Mesh LOD or the mesh's
-//   Fade Mode off, or on a fork, no fade variant ships (the zero-cost variant list).
+//   Fade Mode off, or on a fork that is not the engine's vertex stage, no fade variant ships (the zero-cost variant list).
 
 #include "shader/ShaderVariantCollector.h"
 
@@ -16,6 +16,7 @@
 #include "object/Primitive.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderData.h"
+#include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "subsystem/RenderSystem.h"
 
@@ -23,6 +24,7 @@
 
 #include "support/EditorTestSupport.h"
 
+#include <algorithm>
 #include <set>
 #include <string>
 #include <vector>
@@ -108,7 +110,8 @@ namespace {
         std::string names;
     };
 
-    MeshKeys lodFadeVariantsCollect(Scene& scene){
+    // `ofForks`: a fork's own keys alone, without the built-in Lit's each one ships with as its stand-in
+    MeshKeys lodFadeVariantsCollect(Scene& scene, bool ofForks = false){
         ShaderVariantContent content;
         content.registry = &scene;
         content.entities = scene.getEntityList();
@@ -116,7 +119,7 @@ namespace {
         ShaderVariantCollector::collectScene(&scene, content, {}, keys);
         MeshKeys out;
         for (ShaderKey key : keys){
-            if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH)
+            if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || (ofForks && ShaderPool::getCustomIdFromKey(key) == 0))
                 continue;
             const uint64_t properties = ShaderPool::getPropertiesFromKey(key);
             out.names += " " + ShaderPool::getShaderStr(ShaderType::MESH, properties, 0);
@@ -167,7 +170,41 @@ TEST_F(LodFadeVariantKeys, OnlyMeshesThatCanFadeShipTheFadeVariant){
     sphere.setLodEnabled(true);
 
     sphere.setCustomShader("shaders/myMesh");
-    EXPECT_EQ(lodFadeVariantsCollect(scene).fade, 0u) << "a fork has no fade variant";
+    EXPECT_EQ(lodFadeVariantsCollect(scene).fade, 0u) << "a fork whose files cannot be read has no fade variant";
+}
+
+// #1901: a fork that kept the engine's vertex shader and its fade ships the built-in Lit's variants, the
+// fade's and the automatic batches' among them; one that edited it ships neither
+TEST_F(LodFadeVariantKeys, AForkWithTheEnginesVertexShaderShipsTheBuiltinsVariants){
+    struct ForkReader {
+        ForkReader(){
+            ShaderManifests::setForkReader([](const std::string& path, std::string& content){
+                const auto source = ShaderVariantCompiler::getLibrarySources().find("mesh" + path.substr(std::min(path.rfind('.'), path.size())));
+                if (path.rfind("shaders/", 0) != 0 || source == ShaderVariantCompiler::getLibrarySources().end())
+                    return false;
+                content = source->second + (path == "shaders/moved.vert" ? "\n// waves\n" : "");
+                return true;
+            });
+        }
+        ~ForkReader(){
+            ShaderManifests::setForkReader(nullptr);
+        }
+    } reader;
+    Scene scene;
+    scene.setMeshLodEnabled(true);
+    scene.setMeshLodCrossFade(true);
+    Primitive sphere(&scene);
+    sphere.createSphere(1.0f, 24, 12);
+    const MeshKeys builtin = lodFadeVariantsCollect(scene);
+    ASSERT_GT(builtin.fade, 0u);
+    ASSERT_GT(builtin.autoInstanced, 0u);
+
+    sphere.setCustomShader("shaders/fork");
+    EXPECT_EQ(lodFadeVariantsCollect(scene, true).names, builtin.names);
+    sphere.setCustomShader("shaders/moved");
+    const MeshKeys moved = lodFadeVariantsCollect(scene, true);
+    EXPECT_EQ(moved.plain, builtin.plain);
+    EXPECT_EQ(moved.fade + moved.autoInstanced, 0u) << moved.names;
 }
 
 TEST_F(LodFadeVariantKeys, AnInstancedMeshShipsItsInstancedFadeVariant){
