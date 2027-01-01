@@ -546,10 +546,11 @@ namespace {
         std::_Exit(code);
     }
 
-    // The disk is slow when the game quits: a worker has one save of slot1 in hand, a newer one waits, and a
-    // report is stuck. The shutdown gives up waiting for each, says so, and ends; the newer save is written
-    // once the jobs have ended. The exit code is a sum: 1: the newer save is lost; 2: a file is not
-    // whole; 4: the jobs were let go by their own time and not by the shutdown; 64: not set up.
+    // The disk is slow when the game quits: a worker has one save of slot1 in hand, a newer one and one of
+    // slot2 wait, and a report is stuck. The shutdown gives up waiting for each, says so, and ends; the saves
+    // are written once the jobs have ended, slot2 too, though the one before it took longer than that flush's
+    // 1 s. The exit code is a sum: 1: the newer save is lost; 2: a file is not whole; 4: the jobs were let go
+    // by their own time and not by the shutdown; 8: slot2's save is lost; 64: not set up.
     void runThatEndsWithASlowDisk(){
         test::TestTempDir directory("slow-disk-at-quit");
         char name[] = "core-tests";
@@ -571,13 +572,18 @@ namespace {
         static jobs::Event inHand;
         savegame::setAfterWorkerWriteForTesting([stuck]{ inHand.set(); stuck(); });
         system.ioWriteChannel().submit(stuck);
+        io::setAtomicFileFaultInjector([](std::string_view step, const std::filesystem::path& path) -> std::error_code {
+            if (step == "write" && path.string().find("slot1.g2.") != std::string::npos)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+            return {};
+        });
         int code = 0;
         savegame::SaveError error;
-        for (int gold : {1, 2}){
+        for (const char* slot : {"slot1", "slot1", "slot2"}){
             std::string payload;
-            if (!savegame::fromJson(nlohmann::json{{"gold", gold}}, payload, error) || !store.write("slot1", "main", payload, {}, nullptr).ok())
+            if (!savegame::fromJson(nlohmann::json{{"gold", 1}}, payload, error) || !store.write(slot, "main", payload, {}, nullptr).ok())
                 code |= 64;
-            if (gold == 1 && !inHand.waitFor(10000.0))
+            if (!inHand.waitFor(10000.0))
                 code |= 64;
         }
         diag::userreport::Options report;
@@ -587,6 +593,8 @@ namespace {
         Engine::systemShutdown();
         if (!std::filesystem::exists(directory / "saves" / "slot1.g2.jsave"))
             code |= 1;
+        if (!std::filesystem::exists(directory / "saves" / "slot2.g1.jsave"))
+            code |= 8;
         std::error_code failed;
         for (const auto& entry : std::filesystem::recursive_directory_iterator(directory.path(), failed))
             if (io::isTemporarySiblingName(entry.path().filename().string()))
@@ -598,11 +606,11 @@ namespace {
     }
 }
 
-// (3 s: the time the shutdown waits for a save and a report)
+// (4 s: the time the shutdown waits for a save and a report, and the slow write)
 TEST(EngineLifecycleSlow, AShutdownWithASlowDiskEndsAndNamesTheSlot){
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     EXPECT_EXIT(runThatEndsWithASlowDisk(), ::testing::ExitedWithCode(0),
-                "SaveGame: .slot1. was not written before the app quit(.|\n)*User report: 1 not written before the app quit");
+                "SaveGame: .slot1., .slot2. were not written before the app quit(.|\n)*User report: 1 not written before the app quit");
 }
 
 TEST(EngineLifecycle, CallbacksOfAnEndedRunNeverReachTheNext){

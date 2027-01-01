@@ -3883,8 +3883,8 @@ void Engine::systemShutdown(){
     // and the custom shaders' ids (a view loss keeps them)
     ShaderPool::clearCustomShaders();
     // and what scripts saved in their onDestroy, then the user reports with the time that is left: the job
-    // system cancels the writes that did not start. With the flush above (2 s) and the one after the jobs
-    // (1 s), the shutdown waits 4 s at most for a slow disk: a phone ends an app that takes longer
+    // system cancels the writes that did not start. With the flush above (2 s) the shutdown waits 3 s at most
+    // for a slow disk: a phone ends an app that takes longer. The flush after the jobs writes what is left
     {
         using namespace std::chrono;
         const auto end = steady_clock::now() + seconds(1);
@@ -3920,8 +3920,9 @@ void Engine::systemShutdown(){
     profiler::engineShutdown();
 #endif
     jobs::shutdown();
-    // a save whose flush ran out of time above and whose job was cancelled with the others is written here
-    savegame::flushForLifecycle("the app quit", savegame::PastLimit::LeaveTheRest, std::chrono::seconds(1));
+    // the saves whose flush ran out of time above and whose jobs were cancelled with the others are written
+    // here, all of them: no worker holds one any more, and nothing comes after it
+    savegame::flushForLifecycle("the app quit", savegame::PastLimit::WriteTheRest, std::chrono::seconds(1));
     // nothing posted by this run is left for the next one in the same process (Android)
     jobs::clearMainQueue();
 
