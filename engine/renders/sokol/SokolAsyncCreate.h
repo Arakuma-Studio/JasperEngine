@@ -92,6 +92,7 @@ namespace jasperengine {
         // parallel mode turned the driver's compile threads on at the last setup (gl_no_compile_threads)
         static bool compileThreadsEnabled();
         static GpuCreationStats getStats();
+        static bool hasIdleCompiler();
         // the compiled-shader cache (Cache Compiled Shaders): GL program binaries, D3D11 bytecode, or
         // the Vulkan pipeline cache; why it is off
         static ShaderCacheInfo getCacheInfo();

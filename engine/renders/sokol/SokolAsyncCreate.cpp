@@ -275,6 +275,8 @@ namespace {
         std::thread worker;
         // D3D11: more of them, as its compiler is a function of the CPU alone (startExtraWorkers)
         std::vector<std::thread> extraWorkers;
+        size_t busyWorkers = 0;             // (these two under mutex)
+        uint64_t queuedFrame = 0;           // the last frame that queued a creation
         ShaderStageCompiler stages;
         bool processEnding = false;
         std::mutex mutex;                   // queue, finished and the worker's job fields
@@ -375,6 +377,7 @@ namespace {
         {
             std::lock_guard<std::mutex> lock(s.mutex);
             s.queue.push_back(task);
+            s.queuedFrame = s.frame;
         }
         s.wake.notify_one();
     }
@@ -626,9 +629,11 @@ namespace {
                     break;
                 task = s->queue.front();
                 s->queue.pop_front();
+                s->busyWorkers++;
             }
             runTask(*s, task);
             std::lock_guard<std::mutex> lock(s->mutex);
+            s->busyWorkers--;
             s->finished.push_back(task);
         }
     }
@@ -1891,6 +1896,15 @@ bool SokolAsyncCreate::isSoftwareGl(){
 
 GpuCreationMode SokolAsyncCreate::getMode(){
     return state().mode;
+}
+
+bool SokolAsyncCreate::hasIdleCompiler(){
+    State& s = state();
+    if (s.extraWorkers.empty())
+        return false;
+    std::lock_guard<std::mutex> lock(s.mutex);
+    // (not in the frame that queued one: what else that frame needs comes first)
+    return s.queue.empty() && s.queuedFrame != s.frame && s.busyWorkers <= s.extraWorkers.size();
 }
 
 GpuCreationStats SokolAsyncCreate::getStats(){

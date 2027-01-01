@@ -642,7 +642,7 @@ named in the PR).
 ## Deviations
 
 - **D8, the view's channel** (render stream): the Draw Mode's unlit debug shader is a view variant of
-  each submesh's own shader (MESH bits `Vcv`, `Vcs`, `Vk1`, `Vk2`, `includes/vertex_color_view.glsl`)
+  each submesh's own shader (MESH bits 56-59, the editor views' number: 1-5 here, `Vw1` `Vw2` `Vw4` `Vw8`, `includes/vertex_color_view.glsl`)
   rather than `library:vertex_color` with a channel uniform, and the channel is a variant bit. A
   substituted library shader would need the submesh loaded again on another vertex layout and
   bindings, which a per-view draw mode cannot do (the Game view of the same scene keeps drawing
