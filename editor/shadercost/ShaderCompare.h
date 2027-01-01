@@ -87,12 +87,14 @@ namespace jasperengine::editor::shadercost {
         std::vector<ShaderLoop> loopsBefore, loopsAfter;           // boundedLoops
         std::optional<double> cheapestBefore, cheapestAfter;       // cycles of the shortest path
         bool costWorse = false;        // over 1% more cycles; with other turns only when there are fewer of them
-        bool cheapestWorse = false;    // with other turns alone
+        bool cheapestWorse = false;    // where the verdict rests on that path: with other turns, and for a gain in it alone
         bool spillWorse = false;       // spills more to memory
         bool occupancyWorse = false;   // fewer threads at once
 
         bool worse() const { return costWorse || cheapestWorse || spillWorse || occupancyWorse; }
     };
+    // over 1% fewer cycles on the shortest path, which every pixel takes at least
+    bool cheapestBetter(const CompareCost& cost);
     // `before` or `after` null: not measured
     CompareCost compareCost(const std::string& gpu, CostStage stage, size_t variant, const ShaderStageCost* before, const ShaderStageCost* after);
 

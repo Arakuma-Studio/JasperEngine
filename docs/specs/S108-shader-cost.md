@@ -652,6 +652,10 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   makes the count smaller and no pixel cheaper. Spill, threads and the cheapest path decide: worse alone is `revert`,
   anything else `review` with the reason `loop_maximum_changed`, never `keep`. Fewer turns and still more cycles is
   `revert`. A maximum that is not known counts as different unless the code that ends the loop is the same.
+- **R34:** cheaper is also fewer cycles on the cheapest path, which every pixel takes at least, when the longest path
+  did not fall: over 1% fewer, and named as the reason (`cheapest_path_cheaper`). The answer then rests on that path: a
+  cheapest path over 1% dearer in another variant, stage or GPU is something worse, as a longer longest path, more
+  spill and fewer threads are, and gives `review`. A longest path that did fall is judged as the table says.
 - **R27:** only the project's shaders get a snapshot: `engine` names the others' source. An analysis keeps the
   ones of the shaders it returns. The same sources have one id, and measuring them again makes them the newest.
 - **R28:** `view` defaults to `preview` for a mesh shader and to `scene` for the others, which have no sphere or

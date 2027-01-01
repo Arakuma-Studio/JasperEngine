@@ -183,7 +183,7 @@ namespace {
         std::string text;
         const auto add = [&text](const std::string& part) { text += (text.empty() ? "" : ", ") + part; };
         if (cost.turns == LoopTurns::Same && lowerBy1Percent(cost.before, cost.after)) add(compareNumber(cost.before) + " to " + compareNumber(cost.after) + " cycles");
-        if (cost.turns != LoopTurns::Same && lowerBy1Percent(cost.cheapestBefore, cost.cheapestAfter))
+        if (cost.turns != LoopTurns::Same && cheapestBetter(cost))
             add("its cheapest path takes " + compareNumber(cost.cheapestAfter) + " cycles, " + compareNumber(cost.cheapestBefore) + " before");
         if (cost.spillBefore && cost.spillAfter && *cost.spillAfter < *cost.spillBefore)
             add("spills " + compareNumber(cost.spillAfter) + " bytes to memory, " + compareNumber(cost.spillBefore) + " before");
@@ -220,6 +220,26 @@ namespace {
                   "The cycles of " + costPlace(report, other) + " cannot be compared (" + cycles + "): " +
                       (before == after ? "what ends its loops changed." : "loops that the scene ends are counted at " + before + " before, " + after + " after."));
         if (!better.empty()) addReason(good, "better_in_the_rest", "What can be compared got better. " + better + ".");
+    }
+
+    // No fewer cycles on the basis that counts, and fewer on the shortest path, which every pixel takes at least: a gain,
+    // and false when it is none. It then rests on that path, so a longer one anywhere is something worse.
+    bool decideCheapestPath(ShaderCompareReport& report, double before, double after, std::vector<CompareReason>& good) {
+        std::string better;
+        for (const CompareCost& cost : report.costs) {
+            if (cost.gpu != report.mainGpu || cost.stage != CostStage::Fragment || !cheapestBetter(cost)) continue;
+            better += (better.empty() ? "" : "; ") + costPlace(report, cost) + ": " + compareNumber(cost.cheapestBefore) + " to " + compareNumber(cost.cheapestAfter) +
+                      " cycles" + percentChange(*cost.cheapestBefore, *cost.cheapestAfter);
+        }
+        if (better.empty()) return false;
+        for (CompareCost& cost : report.costs) cost.cheapestWorse = lowerBy1Percent(cost.cheapestAfter, cost.cheapestBefore);
+        const bool longest = std::all_of(report.costs.begin(), report.costs.end(), [&report](const CompareCost& cost) {
+            return cost.gpu != report.mainGpu || cost.stage != CostStage::Fragment || cost.basis == CostBasis::Longest;
+        });
+        addReason(good, "cheapest_path_cheaper", "The cheapest path, which every pixel pays at least, got cheaper. " + better + ". " +
+                                                     (longest ? "The longest path" : "All the code together") + ": " + compareNumber(before) + " before, " +
+                                                     compareNumber(after) + " after.");
+        return true;
     }
 
     std::string differenceText(const ShaderCompareReport& report, const CompareImage& image) {
@@ -325,6 +345,10 @@ ShaderKey comparedVariant(ShaderKey key) {
     return ShaderPool::getShaderKey(ShaderType::MESH, ShaderPool::getPropertiesFromKey(key), ShaderPool::registerCustomShader(blended));
 }
 
+bool cheapestBetter(const CompareCost& cost) {
+    return lowerBy1Percent(cost.cheapestBefore, cost.cheapestAfter);
+}
+
 CompareCost compareCost(const std::string& gpu, CostStage stage, size_t variant, const ShaderStageCost* before, const ShaderStageCost* after) {
     CompareCost cost;
     cost.gpu = gpu;
@@ -342,11 +366,11 @@ CompareCost compareCost(const std::string& gpu, CostStage stage, size_t variant,
     read(before, cost.before, cost.unitBefore, cost.spillBefore, cost.occupancyBefore);
     read(after, cost.after, cost.unitAfter, cost.spillAfter, cost.occupancyAfter);
     if (before && after) cost.turns = compareLoopTurns(before->loops, after->loops);
+    if (before) cost.cheapestBefore = before->cheapest();
+    if (after) cost.cheapestAfter = after->cheapest();
     if (cost.turns != LoopTurns::Same) {
         cost.loopsBefore = boundedLoops(before->loops);
         cost.loopsAfter = boundedLoops(after->loops);
-        cost.cheapestBefore = before->cheapest();
-        cost.cheapestAfter = after->cheapest();
         cost.cheapestWorse = lowerBy1Percent(cost.cheapestAfter, cost.cheapestBefore);
     }
     // more cycles for fewer turns are more in any case
@@ -390,7 +414,7 @@ void decide(ShaderCompareReport& report) {
         } else if (same && vertexBefore && vertexAfter && *vertexAfter < *vertexBefore - kCostEpsilon) {
             addReason(good, "cheaper", report.mainGpu + ": the same " + compareNumber(after) + " cycles per pixel, " + compareNumber(vertexBefore) + " to " +
                                            compareNumber(vertexAfter) + " per vertex" + percentChange(*vertexBefore, *vertexAfter) + ".");
-        } else {
+        } else if (!decideCheapestPath(report, *before, *after, good)) {
             addReason(revert, "not_cheaper", "Not cheaper on " + report.mainGpu + ": " + compareNumber(before) + " cycles per pixel before, " + compareNumber(after) + " after.");
         }
 
@@ -1263,8 +1287,8 @@ json toJson(const ShaderCompareReport& report) {
         json item = {{"gpu", cost.gpu}, {"stage", stageName(cost.stage)}, {"before", number(cost.before)}, {"after", number(cost.after)}, {"basis", basisName(cost.basis)},
                      {"limiting_before", cost.unitBefore}, {"limiting_after", cost.unitAfter}};
         if (report.variants.size() > 1) item["variant"] = report.variants[cost.variant];
-        if (cost.turns != LoopTurns::Same) {
-            item["cycles_comparable"] = false;
+        if (cost.turns != LoopTurns::Same) item["cycles_comparable"] = false;
+        if (cost.turns != LoopTurns::Same || cheapestBetter(cost) || lowerBy1Percent(cost.cheapestAfter, cost.cheapestBefore)) {
             item["cheapest_path_before"] = number(cost.cheapestBefore);
             item["cheapest_path_after"] = number(cost.cheapestAfter);
         }
