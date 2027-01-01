@@ -5748,11 +5748,7 @@ void editor::App::renderGameViewPass(SceneProject& sceneProject) {
         childScene->getSystem<RenderSystem>()->update(0);
     }
     sceneRender->updateRenderSystem();
-    // the Game view's atmosphere: the scene's fog and clouds whatever the Scene view's toggles
-    // show, at its Preview Atmosphere Quality
     RenderSystem* renderSystem = sceneProject.scene->getSystem<RenderSystem>().get();
-    renderSystem->setDisableFog(false);
-    renderSystem->setDisableClouds(false);
     renderSystem->setPreviewAtmosphereQuality(gameWindow->getSettings().atmosphereQuality);
 
     // the Game view's transition preview: this frame is the game's, the Engine draws it over the scenes

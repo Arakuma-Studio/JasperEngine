@@ -37,6 +37,9 @@ namespace jasperengine {
         // after sg_setup / before sg_shutdown
         static void setup();
         static void shutdown();
+        // the process ends: shutdown() leaves a stage in D3D11's compiler to it instead of waiting for it
+        // (tens of seconds for a large one). Not for a lost device or a setting: creation does not start again
+        static void setProcessEnding();
         // the warm draws done are forgotten (the render system goes: a new context reuses names)
         static void forgetWarmDraws();
         static void setSettings(const ShaderCreationSettings& settings);

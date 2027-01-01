@@ -308,6 +308,32 @@ TEST_F(SceneLoad, ThePlayerShowsALongCompile){
     EXPECT_TRUE(SceneManager::isLoadingSceneShown());
 }
 
+// The game is closed while the bar shows: the compiler's thread is left behind (ShaderStageCompiler::abandon),
+// and the load waits for it no longer than for anything else
+TEST_F(SceneLoad, AGameThatClosesWaitsForNoCompile){
+    addPoints(left, "Rock");
+    // never destroyed, as the renderer's: its thread stays in the compiler until the test process ends
+    ShaderStageCompiler& stages = *new ShaderStageCompiler;
+    stages.start([](const ShaderStageCompiler::Stage&) -> std::vector<uint8_t> {
+        for (;;)
+            std::this_thread::sleep_for(std::chrono::hours(1));
+    }, nullptr, nullptr);
+    const size_t before = ShaderStageCompiler::getWork().running;
+    std::thread([&stages](){ stages.get({"large", "main", "ps_5_0", "mesh_lit"}); }).detach();
+    while (ShaderStageCompiler::getWork().running == before)
+        std::this_thread::yield();
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
+    loadFrame();
+    loadFrame(3.0);
+    ASSERT_GE(SceneManager::getShaderLoadingBar(), 0.0f);
+
+    ASSERT_EQ(stages.abandon().size(), 1u);
+    EXPECT_EQ(ShaderStageCompiler::getWork().running, before);
+    loadFrame(SceneManager::getLoadingTimeout());
+    EXPECT_FALSE(SceneManager::isLoading()) << "the load still waits for the compiler";
+    EXPECT_LT(SceneManager::getShaderLoadingBar(), 0.0f);
+}
+
 TEST(ShaderLoadingBar, MovesOnAndNeverBack){
     ShaderLoadingBar bar;
     EXPECT_LT(bar.update(0.0, true, 1, 0, 4), 0.0f);

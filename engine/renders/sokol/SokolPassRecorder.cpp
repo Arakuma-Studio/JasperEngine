@@ -62,8 +62,7 @@ namespace {
         bool depth = true;
     };
 
-    // the commits of the last frames: an editor frame commits once per view it draws
-    constexpr size_t COMMIT_RING = 48;
+    constexpr size_t COMMIT_RING = SokolPassRecorder::COMMIT_RING;
 
     struct State {
         bool enabled = false;

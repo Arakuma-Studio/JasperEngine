@@ -47,7 +47,7 @@ namespace jasperengine::editor::shadercost {
     struct ShaderCostRequest {
         std::vector<ShaderKey> shaders;     // variants: built-in, library or the project's forks
         std::vector<std::string> specs;     // built-in ones by name, "mesh:Ult,Uv1" (ShaderPool::parseShaderSpec)
-        std::vector<std::string> gpus;      // by any name of R17; empty: the project's target GPUs
+        std::vector<std::string> gpus;      // by any name of R17, the first is the main one; empty: the project's target GPUs
         std::optional<std::string> preferencePath;   // Preferences' path while it is edited; else the saved one
         std::function<ShaderData(ShaderKey key)> build;   // compiles a shader to GLSL ES from other sources; any thread
     };

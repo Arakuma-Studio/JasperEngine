@@ -33,7 +33,14 @@ namespace {
         // the content generation the index was read at: a mount reads it again
         uint64_t generation = 0;
         std::string family;
+        // chosen with the device's formats known: before the first view the family is a guess
+        bool familySettled = false;
         std::unordered_map<std::string, CookedTextureEntry> entries;
+#if defined(__ANDROID__)
+        bool androidFamilies = true;
+#else
+        bool androidFamilies = false;   // (a test sets it)
+#endif
     };
 
     CookedState& cookedState(){
@@ -93,33 +100,44 @@ namespace {
         ContentFiles::readIndex(dir + "index.json", [&](const std::string& text){ parseCookedIndex(dir, text, out); });
     }
 
-#if defined(__ANDROID__)
     bool cookedIndexExists(const std::string& family){
         return ContentFiles::exists(std::string(CookedTextures::kCookedDir) + "/" + family + "/index.json");
     }
-#endif
 
-    std::string selectCookedFamily(){
-#if defined(__ANDROID__)
-        if (!SystemRender::isTextureFormatSupported(GpuTextureFormat::ASTC_4x4) && cookedIndexExists("android_etc2"))
+    std::string buildFamily(const CookedState& s){
+        return s.androidFamilies ? "mobile" : CookedTextures::defaultFamily();
+    }
+
+    std::string selectCookedFamily(const CookedState& s){
+        if (s.androidFamilies && !SystemRender::isTextureFormatSupported(GpuTextureFormat::ASTC_4x4) && cookedIndexExists("android_etc2"))
             return "android_etc2";
-#endif
-        return CookedTextures::defaultFamily();
+        return buildFamily(s);
     }
 
     // first use, and the first after a mount: the build's family and its index (Android without
-    // ASTC takes android_etc2 when the export shipped it)
+    // ASTC takes android_etc2 when the export shipped it). A lookup before the view exists (a
+    // script's init) reads the build's family, which every device can decode, and the first one after
+    // chooses again: nothing says yet that this device has no ASTC
     void ensureCookedIndex(CookedState& s){
-        if (s.loaded && s.generation == ContentFiles::generation())
+        const bool current = s.loaded && s.generation == ContentFiles::generation();
+        if (current && s.familySettled)
             return;
-        s.loaded = true;
-        s.generation = ContentFiles::generation();
-        s.entries.clear();
-        s.family = selectCookedFamily();
-#if defined(__ANDROID__)
-        if (s.family == "android_etc2")
+        const bool known = !s.androidFamilies || SystemRender::areTextureFormatsKnown();
+        if (current && !known)
+            return;
+        // (a mount while the view is lost keeps the choice)
+        const std::string family = known ? selectCookedFamily(s) : s.familySettled ? s.family : buildFamily(s);
+        const bool settled = known || s.familySettled;
+        if (family == "android_etc2" && !(s.familySettled && s.family == family))
             Log::print("This GPU has no ASTC: loading the android_etc2 textures");
-#endif
+        const bool sameIndex = current && family == s.family;
+        s.loaded = true;
+        s.familySettled = settled;
+        s.generation = ContentFiles::generation();
+        s.family = family;
+        if (sameIndex)
+            return;
+        s.entries.clear();
         readCookedIndex(s.family, s.entries);
     }
 }
@@ -143,9 +161,9 @@ std::string CookedTextures::activeFamily(){
         return s.providerFamily;
     // A compatibility check can precede graphics setup. Do not pin its answer as the
     // texture index for the first draw, or parse a whole index just to compare a catalog.
-    if (s.loaded && s.generation == ContentFiles::generation())
+    if (s.loaded && s.familySettled && (s.generation == ContentFiles::generation() || !SystemRender::areTextureFormatsKnown()))
         return s.family;
-    return selectCookedFamily();
+    return selectCookedFamily(s);
 }
 
 bool CookedTextures::find(const std::string& sourcePath, CookedTextureEntry& out){
@@ -304,5 +322,12 @@ void CookedTextures::reset(){
     CookedState& s = cookedState();
     std::lock_guard<std::mutex> lock(s.mutex);
     s.loaded = false;
+    s.familySettled = false;
     s.entries.clear();
+}
+
+void CookedTextures::setAndroidFamiliesForTesting(bool android){
+    CookedState& s = cookedState();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    s.androidFamilies = android;
 }

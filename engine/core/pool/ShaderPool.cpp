@@ -1045,8 +1045,8 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             // shader requiring waterexclusion / waterwake in a scene with Water Excluders / Wakes
             case 42: return shortName ? "Wex" : "Water Exclusion";
             case 43: return shortName ? "Wwk" : "Water Wake";
-            // every light of the scene directional (getDirectionalOnlyProperty): the built-in Lit
-            // without the point and spot paths and their resources
+            // every light of the scene directional (getDirectionalOnlyProperty): the built-in Lit,
+            // or a fork that takes it, without the point and spot paths and their resources
             case 44: return shortName ? "Dlo" : "Directional Lights Only";
             // the pixel-snap rule on the vertices (S41, PIXEL_SNAP: includes/pixel_snap.glsl)
             case 45: return shortName ? "Pxs" : "Pixel Snap";
@@ -1658,7 +1658,7 @@ std::vector<uint64_t> ShaderPool::getFallbackProperties(ShaderType shaderType, u
     // Ter, Ist, Txr...).
     // ('Wwk' and 'Wex' first: their block and textures are theirs alone, the water draws without
     // wakes or holes; then 'Dlo': the general variant draws a directional-only scene the same, with
-    // the point and spot resources it binds by reflection. 'Dlo' is the built-in Lit's, the water
+    // the point and spot resources it binds by reflection. 'Dlo' is Lit's and its forks', the water
     // bits a manifest shader's: never in one variant. 'Lst' before them all: the smooth 2D light
     // reads the same block. S105's baked lighting first of all: its texture and its members of the
     // lights' block are bound and written by reflection, so its lights then draw as Realtime ones;

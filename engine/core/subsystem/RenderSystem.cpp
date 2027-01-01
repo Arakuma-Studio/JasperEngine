@@ -86,6 +86,7 @@
 #include "component/TilemapComponent.h"
 #include "component/Transform.h"
 #include "component/VertexAnimatorComponent.h"
+#include "component/VolumetricCloudsComponent.h"
 #include "component/CanvasGroupComponent.h"
 #include "texture/Texture.h"
 #include "texture/TexturePrepare.h"
@@ -1324,6 +1325,8 @@ void RenderSystem::load(){
     // Game view, a game a scene it had set aside) keeps them: reset, every object would load again
     // in the first update, and what is made on its draw (an Outline's renders) would never be ready
     if (!loadedSinceDestroy){
+        uiStartSerial = uiDrawSerial;
+        uiStartOver = false;
         ssrProbeOverflowWarned = false;
         hasLights = false;
         lightsWithoutLight = false;
@@ -1572,6 +1575,8 @@ void RenderSystem::destroy(){
     for (int i = 0; i < transforms->size(); i++){
         Entity entity = transforms->getEntity(i);
         Signature signature = scene->getSignature(entity);
+        if (ParticleSystemComponent* particles = scene->findComponent<ParticleSystemComponent>(entity))
+            particles->firstDraw = UIFirstDraw();
 
         if (signature.test(scene->getComponentId<MeshComponent>())){
             MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
@@ -1581,12 +1586,14 @@ void RenderSystem::destroy(){
             }
         }else if (signature.test(scene->getComponentId<UIComponent>())){
             UIComponent& ui = scene->getComponent<UIComponent>(entity);
+            ui.firstDraw = UIFirstDraw();
             if (ui.loaded){
                 if (reloadView) ui.needReload = true;
                 destroyUI(entity, ui);
             }
         }else if (signature.test(scene->getComponentId<PointsComponent>())){
             PointsComponent& points = scene->getComponent<PointsComponent>(entity);
+            points.firstDraw = UIFirstDraw();
             if (points.loaded){
                 if (reloadView) points.needReload = true;
                 destroyPoints(entity, points);
@@ -3309,6 +3316,12 @@ FogComponent* RenderSystem::viewFogLook(const Vector3& camera){
     return &fogLook->view.resolved;
 }
 
+const FogComponent* RenderSystem::currentFogLook() const{
+    if (fogLook && frameFog == &fogLook->frame.resolved)
+        return frameFog;
+    return scene->findComponentFromIndex<FogComponent>(0);
+}
+
 bool RenderSystem::loadAndProcessFog(){
 
     FogComponent* fog = scene->findComponentFromIndex<FogComponent>(0);
@@ -4204,14 +4217,27 @@ bool RenderSystem::isBuiltinLit(const std::string& shader){
     return shader.empty() || ShaderReference::getBase(shader) == ShaderReference::BUILTIN_LIT;
 }
 
+namespace {
+
+    // a feature of the built-in Lit ("builtin:lit#..." too) that a fork of it without a manifest takes
+    // by a define of its .frag
+    bool litTakes(const std::string& shader, bool ShaderManifest::* forkDefines){
+        if (RenderSystem::isBuiltinLit(shader))
+            return true;
+        if (ShaderReference::isLibrary(shader))
+            return false;
+        const std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get(shader);
+        return manifest && !manifest->present && (*manifest).*forkDefines;
+    }
+
+}
+
 bool RenderSystem::supportsStochasticTiling(const std::string& shader){
-    // the built-in Lit, its S11 lobe/quality variants ("builtin:lit#...") too
-    if (isBuiltinLit(shader))
-        return true;
-    if (ShaderReference::isLibrary(shader))
-        return false;
-    const std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get(shader);
-    return manifest && !manifest->present && manifest->litStochasticParams;
+    return litTakes(shader, &ShaderManifest::litStochasticParams);
+}
+
+bool RenderSystem::supportsDirectionalOnly(const std::string& shader){
+    return litTakes(shader, &ShaderManifest::litDirectionalVariant);
 }
 
 bool RenderSystem::checkPBRTextures(const MeshShaderEnvironment& environment, const SubmeshShaderInputs& inputs){
@@ -4280,6 +4306,35 @@ MeshShaderEnvironment RenderSystem::getMeshShaderEnvironment() const{
     environment.pixelSnap = pixelSnapVariants;
     environment.cavityNormals = cavityNormalPrograms;
     return environment;
+}
+
+MeshShaderEnvironment RenderSystem::resolveMeshShaderEnvironment() const{
+    MeshShaderEnvironment environment = getMeshShaderEnvironment();
+    // getMeshShaderEnvironment asks the tiers for the rest
+    const LightingVariants variants = resolveLightingVariants();
+    environment.tiledLights = variants.tiled;
+    environment.capsuleShadows = variants.capsules;
+    environment.contactShadows = variants.contact;
+    environment.shadowsHQ = usesHighShadowFilters(resolveShadowTier());
+    environment.postColor = resolvePostProcessingTiers().tailColor;
+    environment.fogSlices = AtmosphereRenderer::marchesFogSlices(atmosphere.volumetricFogQuality(currentFogLook()));
+    return environment;
+}
+
+std::vector<ShaderType> RenderSystem::resolveAtmospherePasses() const{
+    const FogComponent* look = currentFogLook();
+    const bool clouds = scene->getComponentArray<VolumetricCloudsComponent>()->size() > 0 && atmosphere.drawsClouds();
+    return AtmosphereRenderer::passShaderTypes(look && look->type == FogType::HEIGHT,
+                                               atmosphere.volumetricFogQuality(look) != AtmosphereQuality::OFF, clouds);
+}
+
+SubmeshShaderVariant RenderSystem::getLoadedSubmeshVariant(Entity entity, const MeshComponent& mesh, unsigned int index,
+                                                           const MeshShaderEnvironment& environment, bool extraPass) const{
+    const SubmeshShaderInputs inputs = getCurrentSubmeshInputs(entity, mesh, index, scene->findComponent<TerrainComponent>(entity),
+                                                               scene->findComponent<InstancedMeshComponent>(entity),
+                                                               scene->findComponent<MirrorComponent>(entity) != nullptr,
+                                                               scene->getDefaultCustomShader(ShaderType::MESH));
+    return getSubmeshShaderVariant(environment, extraPass ? getExtraPassShaderInputs(inputs, mesh.submeshes[index].material.extraPass) : inputs);
 }
 
 bool RenderSystem::isPixelArtDrawable(Entity entity) const{
@@ -4507,7 +4562,7 @@ SubmeshShaderInputs RenderSystem::getExtraPassShaderInputs(const SubmeshShaderIn
     SubmeshShaderInputs inputs = submeshInputs;
     inputs.manifest = findManifest(pass.shader);
     inputs.stochasticShader = supportsStochasticTiling(pass.shader);
-    inputs.builtinLit = isBuiltinLit(pass.shader) && !inputs.manifest;
+    inputs.directionalOnlyShader = supportsDirectionalOnly(pass.shader);
     inputs.features = inputs.manifest ? ShaderReference::getEnabledFeatures(pass.shader, pass.shaderFeatures) : std::vector<std::string>();
     // the pass has no lighting field: its shader's default mode
     inputs.lighting = MaterialLighting::AUTO;
@@ -4737,10 +4792,14 @@ RenderState RenderSystem::resolvePointsRenderState(const PointsComponent& points
     return state;
 }
 
-void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys){
+void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys, const MeshShaderEnvironment* target){
     // S105 R87: the scene's bake decides its receivers' variants, also before a frame loaded it
     if (!scene->getBakedLighting().path.empty())
         syncBakedLightingFile(true);
+    const MeshShaderEnvironment environment = target ? *target : getMeshShaderEnvironment();
+    auto postColor = [&environment](ShaderType type){
+        return environment.postColor ? ShaderPool::getPostColorProperty(type) : 0;
+    };
     auto addKey = [&keys](ShaderKey key){
         if (std::find(keys.begin(), keys.end(), key) == keys.end())
             keys.push_back(key);
@@ -4773,7 +4832,6 @@ void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys
             buffers.push_back(&mesh->eBuffers[i]);
 
         if (!buffers.empty()){
-            const MeshShaderEnvironment environment = getMeshShaderEnvironment();
             const std::string& sceneMeshShader = scene->getDefaultCustomShader(ShaderType::MESH);
             for (unsigned int s = 0; s < mesh->numSubmeshes; s++){
                 // a copy: scanning sets the submesh's attribute flags
@@ -4839,24 +4897,24 @@ void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys
             }
         }
         add(ShaderType::UI, ShaderPool::getUIProperties(hasTexture, hasFontAtlasTexture, false, vertexColorVec4, fontAtlasSdf) |
-                getTextMeshShaderProperties(scene->findComponent<TextMeshComponent>(entity), hasFog, postColorVariants, fogSliceVariants),
+                getTextMeshShaderProperties(scene->findComponent<TextMeshComponent>(entity), environment.fog, environment.postColor, environment.fogSlices),
             shaderId(ui->customShader, ShaderType::UI, ui->shaderFeatures, ui->blendMode));
     }
     if (PointsComponent* points = scene->findComponent<PointsComponent>(entity)){
         const bool hasTexture = !points->texture.empty();
-        add(ShaderType::POINTS, ShaderPool::getPointsProperties(hasTexture, false, true, hasTexture && points->hasTextureRect) | postColorProperty(ShaderType::POINTS),
+        add(ShaderType::POINTS, ShaderPool::getPointsProperties(hasTexture, false, true, hasTexture && points->hasTextureRect) | postColor(ShaderType::POINTS),
             shaderId(points->customShader, ShaderType::POINTS, points->shaderFeatures, points->blendMode));
     }
     if (LineRendererComponent* lines = scene->findComponent<LineRendererComponent>(entity)){
-        add(ShaderType::LINES, getLinesVariantProperties(scene, *lines) | postColorProperty(ShaderType::LINES),
+        add(ShaderType::LINES, getLinesVariantProperties(scene, *lines) | postColor(ShaderType::LINES),
             shaderId(lines->customShader, ShaderType::LINES, lines->shaderFeatures, lines->blendMode));
     }
     if (TrailRendererComponent* trail = scene->findComponent<TrailRendererComponent>(entity)){
-        add(ShaderType::LINES, getTrailVariantProperties(scene, *trail) | postColorProperty(ShaderType::LINES),
+        add(ShaderType::LINES, getTrailVariantProperties(scene, *trail) | postColor(ShaderType::LINES),
             shaderId(trail->customShader, ShaderType::LINES, trail->shaderFeatures, trail->blendMode));
     }
     if (SkyboxComponent* sky = scene->findComponent<SkyboxComponent>(entity)){
-        add(ShaderType::SKYBOX, postColorProperty(ShaderType::SKYBOX), shaderId(sky->customShader, ShaderType::SKYBOX, sky->shaderFeatures, MaterialBlendMode::AUTO));
+        add(ShaderType::SKYBOX, postColor(ShaderType::SKYBOX), shaderId(sky->customShader, ShaderType::SKYBOX, sky->shaderFeatures, MaterialBlendMode::AUTO));
     }
     // an HTML UI document: geometry, gradients and layer/filter passes (RmlRenderer)
     if (scene->findComponent<UIDocumentComponent>(entity)){
@@ -5047,7 +5105,7 @@ SubmeshShaderInputs RenderSystem::getSubmeshShaderInputs(const MeshComponent& me
     const std::string& shader = getSubmeshShader(mesh, submesh, sceneMeshShader);
     inputs.manifest = findManifest(shader);
     inputs.stochasticShader = supportsStochasticTiling(shader);
-    inputs.builtinLit = isBuiltinLit(shader) && !inputs.manifest;
+    inputs.directionalOnlyShader = supportsDirectionalOnly(shader);
     // the shader's own depth program (@depth), unless the mesh has a depth fork, which wins
     inputs.depthProgram = inputs.manifest && inputs.manifest->depth && !inputs.customDepthShader;
     if (inputs.manifest){
@@ -5391,9 +5449,9 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
         variant.properties |= ShaderPool::getLightingProperty(ShaderPool::LightingFeature::CAPSULE_SHADOWS);
     if (p_contactShadows)
         variant.properties |= ShaderPool::getLightingProperty(ShaderPool::LightingFeature::CONTACT_SHADOWS);
-    // 'Dlo': the engine's Lit in a scene of directional lights only (not with Tiled lights,
-    // whose tiles list the scene's lights as they come)
-    if (environment.directionalLightsOnly && inputs.builtinLit && !manifest && (p_punctual || p_vertexLights) && !p_tiledLights)
+    // 'Dlo': the engine's Lit, and a fork of it that takes it (LIT_DIRECTIONAL_VARIANT), in a scene of
+    // directional lights only (not with Tiled lights, whose tiles list the scene's lights as they come)
+    if (environment.directionalLightsOnly && inputs.directionalOnlyShader && !manifest && (p_punctual || p_vertexLights) && !p_tiledLights)
         variant.properties |= ShaderPool::getDirectionalOnlyProperty();
     // S78's Light Steps: each 2D light's term quantized (the count is a uniform, off is the
     // variant without the bit)
@@ -6099,6 +6157,16 @@ void RenderSystem::checkPostColorLutUploaded(const PostLutUpload& upload) const{
     assert(!upload.pending || upload.held);
 }
 
+PostProcessingTiers RenderSystem::resolvePostProcessingTiers() const{
+    // a UI camera's image is the UI: the device tier's render-scale cap, there to cut 3D fill,
+    // would only upscale its text and images through a linear filter (a Low tier's 0.5 blurs every
+    // edge, S51 R8); the scale its settings give still applies
+    const Entity mainCamera = scene->getFrameCamera();
+    const CameraComponent* mainCameraComponent = mainCamera != NULL_ENTITY ? scene->findComponent<CameraComponent>(mainCamera) : nullptr;
+    const bool uiImage = mainCameraComponent && mainCameraComponent->type == CameraType::CAMERA_UI;
+    return getPostProcessingTiers(postPassBase(), postLut.get(), !uiImage);
+}
+
 void RenderSystem::applyPostProcessing(){
     if (!postProcessingDirty || !Engine::isViewLoaded())
         return;
@@ -6107,14 +6175,7 @@ void RenderSystem::applyPostProcessing(){
     // the pass set's settings: the scene's, with what its Post-processing Volumes turn on (R3, D2)
     // and the user's LUT they load, read first (its stage gates the curve and the grade)
     refreshPostLut(postPassBase());
-    const PostProcessingSettings settings = postPassBase();
-    // a UI camera's image is the UI: the device tier's render-scale cap, there to cut 3D fill,
-    // would only upscale its text and images through a linear filter (a Low tier's 0.5 blurs every
-    // edge, S51 R8); the scale its settings give still applies
-    const Entity mainCamera = scene->getFrameCamera();
-    const CameraComponent* mainCameraComponent = mainCamera != NULL_ENTITY ? scene->findComponent<CameraComponent>(mainCamera) : nullptr;
-    const bool uiImage = mainCameraComponent && mainCameraComponent->type == CameraType::CAMERA_UI;
-    const PostProcessingTiers tiers = getPostProcessingTiers(settings, postLut.get(), !uiImage);
+    const PostProcessingTiers tiers = resolvePostProcessingTiers();
 
     // a new uber variant applies once it is built (or failed): until then the frame keeps the
     // tiers it draws with (its uber variant, its in-shader colour), instead of frames without
@@ -8348,9 +8409,6 @@ bool RenderSystem::bindSubmeshTextures(MeshComponent& mesh, Submesh& submesh, Sh
 bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelines, InstancedMeshComponent* instmesh, TerrainComponent* terrain){
     ObjectRender::LoadOwner loadOwner = entityLoadOwner("mesh", scene, entity);
     const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
-    // a texture past the frame's upload budget fails this try (a texture still loading): the
-    // next frame tries again (#1365)
-    const Texture::BudgetedUploads budgetedUploads;
     // a ready variant draws for one still being built or created (spec S32 R8)
     bool standIn = false;
 
@@ -8444,6 +8502,8 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     std::map<std::string, unsigned int> bufferStride;
 
     std::vector<BufferRender*> buffersCreatedThisLoad;
+    // a buffer waits for a later frame's upload budget: the shaders are asked for all the same
+    bool buffersDeferred = false;
     for (auto const& buf : buffers){
         BufferRender* bufferRender = buf.second->getRender();
 
@@ -8475,9 +8535,25 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         }
 
         if (!bufferRender->isCreated()) {
+            const bool mayWait = Texture::BudgetedUploads::active() && !Engine::isAsyncThread();
+            // asked first where the pool would hash the bytes. A copy of a loaded model needs no upload:
+            // the pool finds its buffers by their source
+            if (mayWait && !buf.second->hasShareSource() && !SystemRender::hasFrameUploadRoom()) {
+                buffersDeferred = true;
+                continue;
+            }
             JE_GPU_ALLOC_SCOPE(Meshes, scene->getEntityName(entity));
             const uint64_t poolFullBefore = SystemRender::getResourcePoolExhaustions();
-            if (!MeshBufferPool::createRender(*buf.second)) {
+            std::optional<SystemRender::FrameUploadTimer> uploadTimer;
+            if (mayWait)
+                uploadTimer.emplace();
+            bool deferred = false;
+            const bool made = MeshBufferPool::createRender(*buf.second, mayWait ? &deferred : nullptr);
+            if (deferred) {
+                buffersDeferred = true;
+                continue;
+            }
+            if (!made) {
                 // a full pool is logged once by SokolSystem, not once per mesh
                 if (SystemRender::getResourcePoolExhaustions() != poolFullBefore){
                     Log::verbose("Cannot create GPU buffer '%s' (%zu bytes) for mesh entity %u: a GPU pool is full",
@@ -8815,7 +8891,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         // and its batch variants' (GPU Instancing), which the load does not wait for
         requestSubmeshBatchShaders(mesh, mesh.submeshes[i], shaderInputs, variant, meshShaderSrc, depthShaderSrc);
     }
-    if (!shadersReady){
+    if (!shadersReady || buffersDeferred){
         return false;
     }
 
@@ -22020,6 +22096,20 @@ LateTransformResult RenderSystem::updateLateTransforms(){
     return result;
 }
 
+namespace {
+    // An object's first load may wait for a later frame's upload budget (Texture::BudgetedUploads,
+    // #1365). One it showed until now loads again whole, in the frame it was released in
+    class FirstLoadBudget {
+    public:
+        explicit FirstLoadBudget(bool first){
+            if (first)
+                uploads.emplace();
+        }
+    private:
+        std::optional<Texture::BudgetedUploads> uploads;
+    };
+}
+
 void RenderSystem::update(double dt){
 #ifdef JASPERENGINE_EDITOR
     // the editor calls this itself for a view of its own, outside the scene's schedule (Scene.cpp)
@@ -22049,6 +22139,9 @@ void RenderSystem::update(double dt){
     if (paused) {
         return;
     }
+    uiRootsWaitSince.clear();
+    uiStartWaitSince = UIFirstDraw::NONE;
+    uiWaitFrame = SystemRender::getFrameCount();
 
     // 2D sorting (S52 R9): one flag, so a scene of default renderers runs the 2D loop as it was
     updateSortingActive();
@@ -22510,10 +22603,12 @@ void RenderSystem::update(double dt){
             updateSkyEnvironment(sky);
         }
 
+        const bool skyShown = sky.loaded;
         if (sky.loaded && sky.needReload){
             destroySky(entity, sky);
         }
         if (!sky.loadCalled){
+            const FirstLoadBudget budget(!skyShown);
             loadSky(entity, sky, pipelines);
         }
 
@@ -22795,6 +22890,7 @@ void RenderSystem::update(double dt){
                 }
             }
 
+            const bool meshShown = mesh.loaded;
             if (mesh.loaded && mesh.needReload){
                 destroyMesh(entity, mesh);
             }
@@ -22817,6 +22913,7 @@ void RenderSystem::update(double dt){
                 const auto l0 = std::chrono::steady_clock::now();
 #endif
                 const uint64_t poolFullBefore = SystemRender::getResourcePoolExhaustions();
+                const FirstLoadBudget budget(!meshShown);
                 if (!loadMesh(entity, mesh, pipelines, instmesh, terrain) &&
                         SystemRender::getResourcePoolExhaustions() != poolFullBefore){
                     // failed: not drawn, not loading, not tried every frame (SokolSystem logged
@@ -22871,11 +22968,20 @@ void RenderSystem::update(double dt){
                 if (wanted != ui.shaderProperties && ShaderPool::get(ShaderType::UI, wanted, ui.customShaderId)->isCreated())
                     ui.needReload = true;
             }
+            const bool uiShown = ui.loaded;
             if (ui.loaded && ui.needReload){
                 destroyUI(entity, ui);
             }
             if (!ui.loadCalled){
+                const FirstLoadBudget budget(!uiShown);
+                const SystemRender::FirstUIUploads firstUI(isFirstUI(entity, ui.firstDraw));
+                const uint32_t waitsBefore = Texture::getBudgetWaitCount();
                 loadUI(entity, ui, uiPipelines, isText);
+                // (a Text Mesh is in the world)
+                if (!ui.firstDraw.drawn && (Texture::getBudgetWaitCount() != waitsBefore || ui.patchesWaitedAt == SystemRender::getFrameCount()) &&
+                        transform.visible && isRenderActive(entity, signature) && !signature.test(scene->getComponentId<TextMeshComponent>()) &&
+                        !uiDrawSkipped(ui.color, ui.groupAlpha, ui.drawBlendMode, ui.writesStencil))
+                    noteUIWait(entity, ui.firstDraw);
             }
             if (ui.needUpdateAABB || transform.needUpdate){
                 ui.worldAABB = transform.modelMatrix * ui.aabb;
@@ -22907,11 +23013,18 @@ void RenderSystem::update(double dt){
                 points.needReload = true;
             }
 
+            const bool pointsShown = points.loaded;
             if (points.loaded && points.needReload){
                 destroyPoints(entity, points);
             }
             if (!points.loadCalled){
+                const FirstLoadBudget budget(!pointsShown);
+                const SystemRender::FirstUIUploads firstUI(isUIParticle(entity) && isFirstUI(entity, points.firstDraw));
+                const uint32_t waitsBefore = Texture::getBudgetWaitCount();
                 loadPoints(entity, points, uiPipelines);
+                if (!points.firstDraw.drawn && Texture::getBudgetWaitCount() != waitsBefore && transform.visible && isRenderActive(entity, signature) &&
+                        isUIParticle(entity))
+                    noteUIWait(entity, points.firstDraw);
             }
 
             bool sortTransparentPoints = points.isTransparent() && batchSort;
@@ -23114,8 +23227,84 @@ void RenderSystem::drawFramePasses(){
     }
 #endif
     // (a screen document showing a camera's target waits for drawCameras' render-to-texture round)
-    if (renderDocuments)
-        scene->getSystem<UIDocumentSystem>()->renderOffscreen(targetViewRect(), true);
+    if (renderDocuments){
+        const std::shared_ptr<UIDocumentSystem> documents = scene->getSystem<UIDocumentSystem>();
+        documents->setFirstDraws(uiDrawSerial, uiDrawSerial == uiStartSerial, areUIWaitsCurrent() ? uiStartWaitSince : UIFirstDraw::NONE, !uiStartOver);
+        documents->renderOffscreen(targetViewRect(), true);
+    }
+}
+
+Entity RenderSystem::uiRootOf(Entity entity) const{
+    Entity root = entity;
+    Entity current = entity;
+    for (int guard = 0; current != NULL_ENTITY && guard < 4096; guard++){
+        if (scene->findComponent<RectTransformComponent>(current))
+            root = current;
+        const Transform* transform = scene->findComponent<Transform>(current);
+        current = transform ? transform->parent : NULL_ENTITY;
+    }
+    return root;
+}
+
+void RenderSystem::noteUIWait(Entity entity, UIFirstDraw& firstDraw){
+    if (firstDraw.serial == UIFirstDraw::NONE)
+        firstDraw.serial = uiDrawSerial;
+    if (uiDrawSerial == uiStartSerial)
+        firstDraw.start = true;
+    const auto root = uiRootsWaitSince.emplace(uiRootOf(entity), firstDraw.serial).first;
+    root->second = std::min(root->second, firstDraw.serial);
+    if (firstDraw.start)
+        uiStartWaitSince = std::min(uiStartWaitSince, firstDraw.serial);
+}
+
+bool RenderSystem::areUIWaitsCurrent() const{
+    return SystemRender::getFrameCount() - uiWaitFrame <= 1;
+}
+
+bool RenderSystem::isFirstUI(Entity entity, const UIFirstDraw& firstDraw) const{
+    // (with Async Loading on the project asked for short frames, and what is decoded late shows late)
+    if (uiStartOver || firstDraw.drawn || !(firstDraw.start || uiDrawSerial == uiStartSerial) || Engine::isAsyncLoading())
+        return false;
+    const Transform* transform = scene->findComponent<Transform>(entity);
+    return transform && transform->visible && isRenderActive(entity) && !scene->findComponent<TextMeshComponent>(entity);
+}
+
+bool RenderSystem::holdsUI(Entity entity, UIFirstDraw& firstDraw, bool loaded){
+    if (firstDraw.drawn)
+        return false;
+    if (uiDrawSerial == uiStartSerial)
+        firstDraw.start = true;
+    // (loaded or not: an image whose turn at the budget comes frames later, its shader late, showed up
+    // with those that waited from the first)
+    if (firstDraw.serial == UIFirstDraw::NONE)
+        firstDraw.serial = uiDrawSerial;
+    if (!loaded)
+        return false;
+
+    // what began to wait later does not hold back what could draw before it
+    if (areUIWaitsCurrent()){
+        if (firstDraw.start && uiStartWaitSince <= firstDraw.serial)
+            return true;
+        if (!uiRootsWaitSince.empty()){
+            const auto root = uiRootsWaitSince.find(uiRootOf(entity));
+            if (root != uiRootsWaitSince.end() && root->second <= firstDraw.serial)
+                return true;
+        }
+    }
+    if (firstDraw.start && scene->getSystem<UIDocumentSystem>()->getStartDocumentsWaitSince() <= firstDraw.serial)
+        return true;
+    firstDraw.drawn = true;
+    return false;
+}
+
+bool RenderSystem::holdsUIParticle(Entity entity, UIFirstDraw& firstDraw, bool loaded){
+    if (firstDraw.drawn)
+        return false;
+    if (!isUIParticle(entity)){
+        firstDraw.drawn = true;
+        return false;
+    }
+    return holdsUI(entity, firstDraw, loaded);
 }
 
 // 2D light shadow pass (1D polar rows): world space, so every view shares it
@@ -23194,6 +23383,8 @@ void RenderSystem::draw(){
     const ShaderManifests::DrawnScope drawsForks;   // as update()
 #endif
     undrawnFrames = 0;
+    if (uiDrawSerial != uiStartSerial && !areUIWaitsCurrent())
+        uiStartOver = true;
     // the main view's next frame: its fades move on, the last frame's detail level stats are done
     advanceLodView(primaryView.lodView, primaryView.lodClock);
     primaryView.lodStatsDone = primaryView.lodStats;
@@ -23223,6 +23414,7 @@ void RenderSystem::draw(){
     // (drawCameras drew what renderOffscreen put off; nothing waits here)
     scene->getSystem<UIDocumentSystem>()->renderDeferred();
     endBatchFrame();
+    uiDrawSerial++;
     // the main camera's pass made every MVP with its view
     mainViewMVPStale = false;
 
@@ -25078,7 +25270,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             UIComponent& ui = scene->getComponent<UIComponent>(entity);
 
             if (transform.visible && renderActive && !canvasSkipped && !samplesCameraTarget(camera, ui.texture) &&
-                    !uiDrawSkipped(ui.color, ui.groupAlpha, ui.drawBlendMode, ui.writesStencil))
+                    !uiDrawSkipped(ui.color, ui.groupAlpha, ui.drawBlendMode, ui.writesStencil) && !holdsUI(entity, ui.firstDraw, ui.loaded))
                 submitUI(entity, ui, transform, colorPip, hasLentTextures() ? lentTexture(entity) : nullptr);
 
         }else if (signature.test(scene->getComponentId<PointsComponent>())){
@@ -25090,7 +25282,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             // camera's ordering computed in update().
             // (UI particles draw here, over a FLATTEN layer of their group: hidden only at its alpha 0)
             if (transform.visible && renderActive && !(canvasSkipped && isUIParticle(entity) && !passCanvasLayers.count(canvasSkipGroup)) &&
-                    !samplesCameraTarget(camera, points.texture)){
+                    !samplesCameraTarget(camera, points.texture) && !holdsUIParticle(entity, points.firstDraw, points.loaded)){
                 if (!points.isTransparent() || !distanceSort){
                     drawPoints(entity, points, transform, camera, cameraTransform, colorPip);
                 }else{
@@ -25130,7 +25322,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             ParticleSystemComponent& particles = scene->getComponent<ParticleSystemComponent>(entity);
             if (particles.enabled && particles.state && particles.state->render.loaded && transform.visible && isParticleRenderActive(entity, uiCullingMask) &&
                     transform.parent != NULL_ENTITY && isUIParticle(entity)){
-                if (!(canvasSkipped && !passCanvasLayers.count(canvasSkipGroup)))
+                if (!(canvasSkipped && !passCanvasLayers.count(canvasSkipGroup)) && !holdsUI(entity, particles.firstDraw, true))
                     drawParticles(entity, particles, transform, camera, cameraTransform, colorPip);
             }else if (sorted2D && particles.enabled && particles.state && particles.state->render.loaded && transform.visible &&
                       isParticleRenderActive(entity, cullingMask)){
@@ -25727,7 +25919,7 @@ void RenderSystem::renderCanvasGroupLayers(CameraComponent& camera, Transform& c
             return nullptr;
         UIComponent& ui = scene->getComponent<UIComponent>(entity);
         if (!isRenderActive(entity, signature) || !isLayerVisible(entity, cullingMask) || samplesCameraTarget(camera, ui.texture) ||
-                uiDrawSkipped(ui.color, ui.groupLayerAlpha, ui.drawBlendMode, ui.writesStencil))
+                uiDrawSkipped(ui.color, ui.groupLayerAlpha, ui.drawBlendMode, ui.writesStencil) || holdsUI(entity, ui.firstDraw, ui.loaded))
             return nullptr;
         return &ui;
     };

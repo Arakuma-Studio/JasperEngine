@@ -49,14 +49,7 @@ namespace {
 
 //-----What the variants take-----
 
-void RenderSystem::updateLightingFeatures(){
-    // the last frame's OIT draws, for the stats
-    lighting.oitDraws = lighting.oitDrawsCounting;
-    lighting.oitDrawsCounting = 0;
-    lighting.tier = LightingTiers::getTier();
-    LightingTiers::tileGrid(lighting.tier, lighting.tileColumns, lighting.tileRows);
-    lighting.contactDivisor = LightingTiers::contactShadowDivisor(lighting.tier);
-
+RenderSystem::LightingVariants RenderSystem::resolveLightingVariants() const{
     // by the Light components (enabled or not, active or not): a light switched on and off
     // does not reload every variant
     auto lights = scene->getComponentArray<LightComponent>();
@@ -75,11 +68,23 @@ void RenderSystem::updateLightingFeatures(){
             contactLight = true;
     }
 
+    LightingVariants variants;
     // Tiled draws point and spot lights per tile: a scene of suns keeps the object lists
-    const bool tiled = hasLights && localLights && LightingTiers::usesTiledLights();
-    const bool capsules = hasLights && hasShadows && shadowedSun && scene->isCapsuleShadowsEnabled() &&
-                          scene->getComponentArray<CapsuleShadowCasterComponent>()->size() > 0;
-    const bool contact = hasLights && hasShadows && contactLight && lighting.contactDivisor > 0;
+    variants.tiled = hasLights && localLights && LightingTiers::usesTiledLights();
+    variants.capsules = hasLights && hasShadows && shadowedSun && scene->isCapsuleShadowsEnabled() &&
+                        scene->getComponentArray<CapsuleShadowCasterComponent>()->size() > 0;
+    variants.contact = hasLights && hasShadows && contactLight && LightingTiers::contactShadowDivisor(LightingTiers::getTier()) > 0;
+    return variants;
+}
+
+void RenderSystem::updateLightingFeatures(){
+    // the last frame's OIT draws, for the stats
+    lighting.oitDraws = lighting.oitDrawsCounting;
+    lighting.oitDrawsCounting = 0;
+    lighting.tier = LightingTiers::getTier();
+    LightingTiers::tileGrid(lighting.tier, lighting.tileColumns, lighting.tileRows);
+    lighting.contactDivisor = LightingTiers::contactShadowDivisor(lighting.tier);
+    const auto [tiled, capsules, contact] = resolveLightingVariants();
 
     // a camera asking for Order Independent where the device cannot draws Sorted (warned once)
     bool oitRequested = false;

@@ -298,7 +298,10 @@ texture links. Pause (`paused`) or disable fluids that are off screen.
 - **Nothing drawn at all**: `fluid_stats.running` false: the component is disabled, the
   GameObject inactive, the shaders still compiling (the first play), or `error` says why.
   `supported: false`: the device cannot render to half-float (RGBA16F) targets (a WebGL 2 or
-  GLES 3 device without a float colour-buffer extension); nothing can run there.
+  GLES 3 device without a float colour-buffer extension); nothing can run there. Set
+  `fallbackObject` to an inactive GameObject (a Sprite with a still image): the game activates
+  it on those devices. Scripts ask `FluidSimulation.isSupported()` in `start` or later (in the
+  first scene's `init` the device is not known yet: true, with a warning).
 - **No shading, bloom or sunrays on a device**: `manual_filtering: true`: half floats are not
   filterable there, so the advection filters by hand and the look passes that need filtering
   are skipped (`*_active` false). `compact_formats: false`: RG16F/R16F are missing and RGBA16F

@@ -14,6 +14,7 @@
 
 #include "render/RenderStats.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -26,6 +27,10 @@ namespace jasperengine{
 
     class SokolPassRecorder{
     public:
+        // the commits of the last frames it keeps: an editor frame commits once per view it draws. Their
+        // storage goes round: a commit allocates only when it gets storage no commit as large had before
+        static constexpr size_t COMMIT_RING = 48;
+
         static void setEnabled(bool enabled);
         static bool isEnabled();
 
