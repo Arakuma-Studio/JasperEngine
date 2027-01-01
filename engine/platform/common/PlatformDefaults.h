@@ -36,6 +36,10 @@
 #define JASPERENGINE_STORAGE_ID "JasperEngine"
 #endif
 
+#ifndef JASPERENGINE_OLDER_STORAGE_IDS
+#define JASPERENGINE_OLDER_STORAGE_IDS ""
+#endif
+
 #ifndef DEFAULT_WINDOW_WIDTH
 #define DEFAULT_WINDOW_WIDTH 960
 #endif
@@ -58,6 +62,7 @@ namespace jasperengine {
         config.title = JASPERENGINE_WINDOW_TITLE;
         config.appId = JASPERENGINE_APP_ID;
         config.storageId = JASPERENGINE_STORAGE_ID;
+        config.olderStorageIds = JASPERENGINE_OLDER_STORAGE_IDS;
         // Player > Logging and Crash Handling, when the Exporter set them (the engine's defaults
         // stay otherwise)
     #ifdef JASPERENGINE_LOG_LEVEL

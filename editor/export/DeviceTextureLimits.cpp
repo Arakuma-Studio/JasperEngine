@@ -5,6 +5,7 @@
 
 #include "json.hpp"
 #include "util/FileUtils.h"
+#include "util/StringUtils.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -38,7 +39,7 @@ editor::AnimationTexturesOverLimit editor::animationTexturesOverLimit(const fs::
     AnimationTexturesOverLimit found;
     std::error_code ec;
     for (fs::recursive_directory_iterator it(shippedAssets, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
-        const std::string extension = it->path().extension().string();
+        const std::string extension = StringUtils::toLowerAscii(it->path().extension().string());
         const bool vat = extension == ".vat", glb = extension == ".glb";
         std::error_code typeError;
         if ((!vat && !glb && extension != ".gltf") || !it->is_regular_file(typeError)) continue;

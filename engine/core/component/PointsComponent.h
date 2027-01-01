@@ -4,6 +4,7 @@
 #ifndef POINTS_COMPONENT_H
 #define POINTS_COMPONENT_H
 
+#include "UIFirstDraw.h"
 #include "util/SpriteFrameData.h"
 #include "util/GrowArray.h"
 #include "buffer/ExternalBuffer.h"
@@ -63,6 +64,9 @@ namespace jasperengine{
         ShaderRef customShader;
         uint16_t customShaderId = 0;
         int slotVSParams = -1;
+        // the quads' viewport block; -1: a shader compiled before points were quads (an older
+        // content bundle's), drawn as point primitives
+        int slotVSQuadParams = -1;
         // values of the fork's custom uniform blocks, by member name
         ShaderUniformValues shaderUniforms;
         bool needUpdateShaderUniforms = false;
@@ -135,6 +139,8 @@ namespace jasperengine{
         bool needUpdateBuffer = false;
         bool needUpdateTexture = false;
         bool needReload = false;
+
+        UIFirstDraw firstDraw;   // UI particles
     };
     
 }

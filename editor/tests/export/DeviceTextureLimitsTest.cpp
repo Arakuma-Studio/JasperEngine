@@ -49,6 +49,7 @@ TEST(DeviceTextureLimits, ABuildForPhonesOrBrowsersNamesTheAnimationsTheyCannotT
     TestTempDir::write(dir / "assets/je-cooked/models/0a1b.glb", glb(skinned(5000)));
     TestTempDir::write(dir / "assets/je-cooked/models/2c3d.glb", glb(skinned(4096)));
     TestTempDir::write(dir / "assets/models/raw.gltf", skinned(4097));
+    TestTempDir::write(dir / "assets/models/tool.GLB", glb(skinned(4098)));
     TestTempDir::write(dir / "assets/models/broken.glb", "glTF");
     Project project;
     const auto warnings = [&](BuildPlatform platform) {
@@ -62,7 +63,7 @@ TEST(DeviceTextureLimits, ABuildForPhonesOrBrowsersNamesTheAnimationsTheyCannotT
         EXPECT_EQ(found[0].code, "W-TEXTURE-SIZE");
         EXPECT_NE(found[0].message.find("rest pose: vat/crowd.vat (256 x 6000). Bake them again"), std::string::npos) << found[0].message;
         EXPECT_EQ(found[1].code, "W-TEXTURE-SIZE");
-        EXPECT_NE(found[1].message.find("a row: models/crowd.fbx (5000 joints), models/raw.gltf (4097 joints). Give"), std::string::npos) << found[1].message;
+        EXPECT_NE(found[1].message.find("a row: models/crowd.fbx (5000 joints), models/raw.gltf (4097 joints), models/tool.GLB (4098 joints). Give"), std::string::npos) << found[1].message;
     }
     // their graphics hold textures of 8192 and more
     EXPECT_TRUE(warnings(BuildPlatform::Windows).empty());
