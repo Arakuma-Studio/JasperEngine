@@ -116,10 +116,11 @@ namespace jasperengine::editor {
         // point or spot light, and the scene then draws the general variant (a build missing the
         // 'Dlo' one falls back to it, ShaderPool::getFallbackProperties; the reverse cannot)
         static void addDirectionalOnlyTwins(std::set<ShaderKey>& keys);
-        // Each mesh variant also without what a lower tier leaves out, for the variants only Play on
-        // this computer recorded: a phone draws the same object without the High shadow filters
-        // ('Shq'), with its lights per object and no contact shadows ('Til' under Light Mode
-        // Automatic, 'Cts'), or without SSAO ('Sao'). A scene's content is collected under every tier
+        // Each mesh variant also without what a lower tier leaves out, for the variants known only as
+        // this computer drew them (Play's recorded ones, an open scene's loaded ones): a phone draws
+        // the same object without the High shadow filters ('Shq'), with its lights per object and no
+        // contact shadows ('Til' under Light Mode Automatic, 'Cts'), or without SSAO ('Sao'). A
+        // scene's content is collected under every tier
         static void addLowerTierTwins(std::set<ShaderKey>& keys);
 
         static void collectScene(Scene* scene, const ShaderVariantContent& sceneContent,

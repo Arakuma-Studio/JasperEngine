@@ -12,6 +12,7 @@
 #include "Project.h"
 #include "Scene.h"
 #include "Stream.h"
+#include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "device/DeviceSettings.h"
 #include "object/Primitive.h"
@@ -27,6 +28,7 @@
 #include "shader/ShaderBuildTypes.h"
 #include "shader/ShaderSourceOverrides.h"
 #include "shader/ShaderVariantCompiler.h"
+#include "shader/ShaderWarmup.h"
 #include "terrain/TerrainQuality.h"
 #include "util/Sha256.h"
 
@@ -456,6 +458,41 @@ TEST_F(ProjectShaderList, AVariantOnlyPlayRecordedShipsForLowerTiersToo) {
         if (entry.path().extension() == ".sdat") names.insert(entry.path().stem().string());
     }
     EXPECT_EQ(names, std::set<std::string>{"mesh_PucShwNor_glsl300es"});
+}
+
+// Build right after Stop: the open scene may still be loaded with such a variant (a light a script added keeps
+// its form in use), so the recorded list names nothing the scene's own keys lack
+TEST_F(ProjectShaderList, AVariantOnlyTheOpenSceneDrewShipsForLowerTiersToo) {
+    SceneProject* open = project.getScene(project.getSelectedSceneId());
+    ASSERT_NE(open, nullptr);
+    ASSERT_NE(open->scene, nullptr);
+    const uint64_t lit = shaderPropertyBit(3) | shaderPropertyBit(4) | shaderPropertyBit(6);   // Puc, Shw, Nor
+    const ShaderKey drew = ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, lit | ShaderPool::getShadowsHQProperty()));
+    const ShaderKey general = ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, lit));
+    std::set<ShaderKey> own;
+    project.shaders().collectBuildShaderKeys(own);
+    ASSERT_EQ(own.count(general), 0u);
+
+    const Entity entity = open->scene->createUserEntity();
+    MeshComponent mesh;
+    mesh.numSubmeshes = 1;
+    mesh.loaded = true;
+    mesh.submeshes[0].shaderProperties = drew.properties;
+    open->scene->addComponent<MeshComponent>(entity, mesh);
+    open->entities.push_back(entity);
+
+    std::set<ShaderKey> keys, onlyDrawn;
+    project.shaders().collectBuildShaderKeys(keys, nullptr, nullptr, &onlyDrawn);
+    EXPECT_EQ(keys.count(drew), 1u);
+    EXPECT_EQ(keys.count(general), 1u);
+    EXPECT_EQ(onlyDrawn, std::set<ShaderKey>{drew}) << "the added form is not what the scene drew";
+
+    // and with the list naming it too
+    ShaderWarmup::clear();
+    ShaderWarmup::addShaderKeys({drew});
+    ASSERT_TRUE(ShaderWarmup::save(project.shaders().getShaderWarmupPath().string()));
+    ShaderWarmup::clear();
+    EXPECT_EQ(project.shaders().finishBuildShaderKeys(keys, {}, {}).count(general), 1u);
 }
 
 // A points shader's file, a project's own included, is not called what an older player asks for; the
