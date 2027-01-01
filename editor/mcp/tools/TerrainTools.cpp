@@ -665,12 +665,11 @@ bool sampleTerrainAsksExtras(const Json& args) {
 
 bool sampleTerrainExtras(const CallPtr& call, Project* project, SceneProject* sceneProject, Entity entity, bool world, Json& data) {
     using namespace terrain_tools;
-    (void)project;
     const Json& args = call->args();
     Scene* scene = sceneProject->scene;
     TerrainComponent& terrain = scene->getComponent<TerrainComponent>(entity);
     const TerrainWorldPlacement transform = terrainWorldPlacement(scene, entity);
-    TerrainComponentStore store(scene, entity, terrain);
+    EditorTerrainStore store(project, sceneProject->id, scene, entity, terrain);
     const MapId heightMap{MapKind::Height, 0};
 
     if (hasKey(args, "issues") && args["issues"].get<bool>()) {
@@ -1072,7 +1071,7 @@ void exportTerrainHeightmapTool(const CallPtr& call) {
     options.flipVertically = hasKey(args, "flip_vertically") && args["flip_vertically"].get<bool>();
     options.range = hasKey(args, "range") && args["range"] == "auto" ? HeightRange::Auto : HeightRange::Full;
 
-    TerrainComponentStore store(target.scene->scene, target.entity, terrain);
+    EditorTerrainStore store(target.project, target.scene->id, target.scene->scene, target.entity, terrain);
     const MapId heightMap{MapKind::Height, 0};
     const terraincore::MapFormat format = store.format(heightMap);
     if (!format.exists) {

@@ -9,6 +9,9 @@
 
 #include "../terrain/TerrainProjectFixture.h"
 
+#include "Engine.h"
+#include "asset/AssetIndex.h"
+#include "command/type/SetAssetMetaCmd.h"
 #include "component/TerrainWorldComponent.h"
 #include "subsystem/FoliageSystem.h"
 #include "subsystem/MeshSystem.h"
@@ -17,6 +20,8 @@
 #include "terrain/world/TerrainTileFormat.h"
 #include "terrainworld/TerrainWorldConvert.h"
 #include "terrainworld/TerrainWorldFiles.h"
+#include "texture/TextureCookQueue.h"
+#include "texture/TextureImportSettings.h"
 #include "util/FileUtils.h"
 
 #include <cmath>
@@ -195,6 +200,77 @@ TEST_F(TerrainWorldConvertTest, SurfaceMatches) {
     EXPECT_NE(freeTerrainWorldAssetPath(project.get(), "Terrain World"), result.assetPath);
     ASSERT_TRUE(history()->redo());
     EXPECT_FALSE(s->isEntityActive(terrainEntity));
+}
+
+// Images assigned as the Terrain's maps convert as their files have them, whatever Max Size loads: the
+// tiles are those of the same maps in files of the Terrain's own
+TEST_F(TerrainWorldConvertTest, AssignedImagesConvertAtTheirFilesSize) {
+    const TerrainAssetsSystem assets(project->getAssetsPath().string());
+    struct Setup {
+        explicit Setup(Project& project) : wasAsync(Engine::isAsyncLoading()) {
+            Engine::setAsyncLoading(false);
+            project.getAssetIndex().waitUntilReady();
+            TextureCookQueue::get().attach(&project);
+        }
+        ~Setup() {
+            TextureCookQueue::get().attach(nullptr);
+            Engine::setAsyncLoading(wasAsync);
+        }
+        bool wasAsync;
+    } setup(*project);
+    giveSurface();
+    settleFiles();
+    const auto tilesOf = [&](const char* path) {
+        TerrainConvertOptions options;
+        options.assetPath = path;
+        const TerrainConvertResult result = convertTerrainNow(project.get(), scene->id, terrainEntity, options);
+        EXPECT_NE(result.entity, NULL_ENTITY) << result.error;
+        std::map<std::string, std::string> files;
+        const fs::path tiles = project->resolveAssetPath(path) / "tiles";
+        if (!fs::exists(tiles)) return files;
+        for (const fs::directory_entry& entry : fs::directory_iterator(tiles)) {
+            std::ifstream file(entry.path(), std::ios::binary);
+            std::ostringstream text;
+            text << file.rdbuf();
+            files[entry.path().filename().string()] = text.str();
+        }
+        return files;
+    };
+    const auto own = tilesOf("Own.terrainworld");
+    ASSERT_EQ(own.size(), 4u);
+    ASSERT_TRUE(history()->undo());
+
+    for (const MapId& map : {HEIGHT_MAP, BLEND_MAP, MapId{MapKind::Hole, 0}, DENSITY_MAP}) {
+        Texture& texture = *terrainMapTexture(terrain(), map);
+        const std::string path = "textures/map_" + std::to_string(static_cast<int>(map.kind)) + ".png";
+        const fs::path file = project->resolveAssetPath(path);
+        fs::create_directories(file.parent_path());
+        fs::copy_file(fileOf(map), file);
+        TextureImportSettings settings;
+        settings.maxSize = 32;
+        if (map != HEIGHT_MAP) settings.maxSize = 16;
+        SetAssetMetaCmd meta(project.get(), file, TextureImportSettings::metaKey, settings.serialize());
+        ASSERT_TRUE(meta.execute());
+        texture = Texture(path);
+        ASSERT_TRUE(TerrainMapUtils::hasLoadedData(texture));
+        madeIds.push_back(texture.getId());
+        ASSERT_LE(texture.getData().getWidth(), settings.maxSize) << path;
+    }
+    const auto assigned = tilesOf("Assigned.terrainworld");
+    ASSERT_EQ(assigned.size(), own.size());
+    for (const auto& [name, bytes] : own) EXPECT_TRUE(assigned.at(name) == bytes) << name << " differs";
+}
+
+// The World a Terrain becomes has all its maps, or the conversion says which one it cannot read
+TEST_F(TerrainWorldConvertTest, AMapThatCannotBeReadIsNotLeftOut) {
+    giveSurface();
+    terrain().blendMaps[0] = Texture("textures/gone.png");
+    const size_t steps = history()->position();
+    const TerrainConvertResult result = convertTerrainNow(project.get(), scene->id, terrainEntity, TerrainConvertOptions());
+    EXPECT_EQ(result.entity, NULL_ENTITY);
+    EXPECT_NE(result.error.find("textures/gone.png"), std::string::npos) << result.error;
+    EXPECT_EQ(history()->position(), steps);
+    EXPECT_TRUE(scene->scene->isEntityActive(terrainEntity));
 }
 
 TEST_F(TerrainWorldConvertTest, RotatedOrScaledSourceIsRefused) {

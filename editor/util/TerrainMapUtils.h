@@ -136,6 +136,8 @@ namespace jasperengine::editor{
         // (Max Size), or (not readable) in a format only the GPU reads. An edit of the map takes them. False when
         // the texture holds the file as it is, or no edit would read the file
         static bool readAssignedImage(Project* project, Texture& texture, bool readable, TextureData& data);
+        // The size of an assigned image's file, from its header; false for the terrain's own maps
+        static bool assignedImageSize(Project* project, const Texture& texture, int& width, int& height);
         // hasLoadedData, after waiting for a load under way: an edit must not take a map still loading for none
         static bool loadNow(Texture& texture);
         // The texture bound to the file, with the pixels in the pool: the running editor never

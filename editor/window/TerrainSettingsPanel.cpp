@@ -20,6 +20,7 @@
 #include "math/AABB.h"
 #include "object/TerrainEdit.h"
 #include "sceneview/SceneViewController.h"
+#include "terrain/EditorTerrainStore.h"
 #include "terrain/TerrainIssues.h"
 #include "terrain/TerrainLayers.h"
 #include "terrain/TerrainOpsUndo.h"
@@ -575,7 +576,7 @@ void editor::TerrainEditWindow::drawExportRawDialog(SceneProject* sceneProject, 
         const std::string chosen = FileDialogs::saveFileDialog(project->getAssetsPath().string(),
                                                                sceneProject->scene->getEntityName(selectedEntity) + "." + extension, "Heightmap", extension);
         if (!chosen.empty()){
-            TerrainComponentStore store(sceneProject->scene, selectedEntity, terrain);
+            EditorTerrainStore store(project, sceneProject->id, sceneProject->scene, selectedEntity, terrain);
             const MapId heightMap{MapKind::Height, 0};
             const terraincore::MapFormat format = store.format(heightMap);
             std::vector<float> heights(static_cast<size_t>(format.bounds.area()));

@@ -167,6 +167,7 @@ async def test_an_edit_on_an_assigned_blend_image_keeps_its_layers(ed: Editor):
             {"mode": "paint_layer", "layer": 2, "size": 8, "strength": 1, "seconds_per_point": 1, "points": [[0, 0]] * 4}]}),
     }
     (ed.project / "assets").mkdir(exist_ok=True)
+    read = []
     for form in ("gpu_only", "rgba8"):
         for name, (tool, args) in edits.items():
             what = f"{name}, {form}"
@@ -181,6 +182,8 @@ async def test_an_edit_on_an_assigned_blend_image_keeps_its_layers(ed: Editor):
             report = await ed.call("reimport_textures", paths=[path], platforms=["desktop"])
             cooked = report["textures"][0]["platforms"]["desktop"]["format"]
             ed.check((cooked.upper() == "RGBA8") == (form == "rgba8"), f"{what}: the image loads as {cooked}")
+            read.append((await hashes(ed, sid, terrain)).get("blend:0"))
+            ed.check(read[-1] and read[-1] == read[0], f"{what}: sample_terrain reads the image's weights: {read}")
             out = await ed.call(tool, scene=sid, entity=terrain, **args)
             ed.check_eq(out.get("created_maps", []), [], f"{what}: the terrain has a blend map")
             ed.check_eq([(item["map"], item["was"]) for item in out.get("own_maps", [])], [("blend:0", path)], what)
