@@ -33,6 +33,8 @@
 #include <gtest/gtest.h>
 
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <vector>
 
@@ -341,10 +343,17 @@ TEST_F(DrawPerfGpu, ArrivingPointLightIsDrawnByDirectionalOnlyMeshes){
 
 namespace {
 
-    // shaders/litFork: today's Lit, as fork_shader copies it
+    // shaders/litFork: today's Lit, as fork_shader copies it; oldFork/litFork: with its own copy of a
+    // lights.glsl from before the one-light variants
     bool readLitFork(const std::string& path, std::string& content){
+        if (path == "oldFork/includes/lights.glsl"){
+            std::ifstream in(JASPER_TEST_SOURCE_DIR "/fixtures/shader/old_lights_fork/includes/lights.glsl");
+            content.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            return !content.empty();
+        }
         const auto& sources = ShaderVariantCompiler::getLibrarySources();
-        const auto source = path.rfind("shaders/litFork.", 0) == 0 ? sources.find("mesh" + path.substr(path.rfind('.'))) : sources.end();
+        const bool fork = path.rfind("shaders/litFork.", 0) == 0 || path.rfind("oldFork/litFork.", 0) == 0;
+        const auto source = fork ? sources.find("mesh" + path.substr(path.rfind('.'))) : sources.end();
         if (source == sources.end())
             return false;
         content = source->second;
@@ -391,7 +400,7 @@ TEST_F(DrawPerfGpu, AForkOfLitDrawsDirectionalOnlyAndAnArrivingPointLight){
 }
 
 // a scene of one light without shadows draws with light loops of one turn ('Lim', LIGHT_CAPACITY 1): the
-// built-in Lit, a fork of it and the library's lit shaders. The image is the one the variant for several
+// built-in Lit, forks of it and the library's lit shaders. The image is the one the variant for several
 // lights draws, and a second light added at run time is drawn from its first frame on
 TEST_F(DrawPerfGpu, OneLightDrawsTheSameImageAndASecondOneIsDrawn){
     JASPER_REQUIRE_GPU();
@@ -401,7 +410,7 @@ TEST_F(DrawPerfGpu, OneLightDrawsTheSameImageAndASecondOneIsDrawn){
     sun(false).setIntensity(0.4f);
     for (int i = 0; i < 4; i++)
         box(-1.2f + 1.2f * (float)i, -0.2f + 0.2f * (float)i, 26.0f - 0.5f * (float)i, true).setScale(1.5f);   // the second in the centre
-    const std::vector<std::string> shaders = {"", "shaders/litFork", "library:toon", "library:simple_lit", "library:foliage"};
+    const std::vector<std::string> shaders = {"", "shaders/litFork", "oldFork/litFork", "library:toon", "library:simple_lit", "library:foliage"};
     const auto draw = [&](const std::string& shader, bool one){
         for (const auto& made : boxes){
             made->setCustomShader(shader);

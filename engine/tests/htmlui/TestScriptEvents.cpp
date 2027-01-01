@@ -241,6 +241,44 @@ TEST_F(ScriptEventTest, AnOpenSelectIsRemoved){
     }
 }
 
+// ... and a select that takes its options in (from markup, or at the first use after appendChild) sends change for a selected one
+TEST_F(ScriptEventTest, AChangeListenerDestroysTheSelectThatTakesItsOptions){
+    const char* const filled = "<select id='c'><option value='1'>one</option><option value='2' selected>two</option></select>";
+    const std::function<void(UIElement&)> uses[] = {
+        [&](UIElement& list){ list.setInnerHTML(filled); },
+        [](UIElement& list){ list.querySelector("select").setValue("1"); },
+        [](UIElement& list){ list.querySelector("select").getBoundingClientRect(); },
+        [this](UIElement&){ update(); }};
+    for (size_t i = 0; i < std::size(uses); i++){
+        for (const bool load : {false, true}){
+            SCOPED_TRACE(std::to_string(i) + (load ? ", load" : ", clear"));
+            UIElement list = document->getElementById("list");
+            if (i > 0){
+                list.setInnerHTML("<select id='c'></select>");
+                update();
+                UIElement option = document->createElement("option");
+                option.setAttribute("selected", "");
+                option.setAttribute("value", "2");
+                list.querySelector("select").appendChild(option);
+            }
+            int calls = 0;
+            const uint64_t listener = list.addEventListener("change", [&](UIEvent&){
+                if (++calls > 1)
+                    return;
+                if (load) document->load("ecs/basic.rml");
+                else list.setInnerHTML("");
+            });
+            uses[i](list);
+            update();
+            EXPECT_GE(calls, 1);
+            if (!load)
+                list.removeEventListener(listener);
+            ASSERT_TRUE(document->load(documentFile()));
+            update();
+        }
+    }
+}
+
 // ... and the gamepad key that moved the focus kept the element the focus came from
 TEST_F(ScriptEventTest, ABlurListenerOfAGamepadKeyLoadsAnotherDocument){
     UIElement btn = document->getElementById("btn");

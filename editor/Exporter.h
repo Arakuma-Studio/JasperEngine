@@ -63,6 +63,7 @@ namespace jasperengine::editor {
     // an export's Sprite Atlas build and whether it remaps its members (Exporter.cpp; the header
     // names no sprite:: type, so the editor's sources keep a free `sprite` name)
     struct ExportSpriteAtlas;
+    struct TerrainLayerArrays;
 
     namespace fs = std::filesystem;
 
@@ -105,6 +106,8 @@ namespace jasperengine::editor {
         std::set<ShaderKey> shaderKeysOverride;
         std::set<ShaderKey> shaderAdditions;
         std::set<ShaderKey> shaderExclusions;
+        // One of the additions that does not build is left out with a note, instead of failing the build
+        bool leaveOutBrokenAdditions = false;
         // graphic backends the shaders are compiled for
         std::set<::jasperengine::ShaderBackend> selectedBackends;
         ShaderOutputFormat shaderOutputFormat = ShaderOutputFormat::Header;
@@ -196,6 +199,16 @@ namespace jasperengine::editor {
     // reason when it does not exist, cannot be read or does not validate.
     bool applyBuildProfile(Project& project, const std::string& profileName, ExportConfig& config, std::string& error);
 
+    // What a build takes from the project and from this computer's preferences without being asked, one
+    // place for build_project and the command line's build and export: the content roots not given, Build
+    // Settings > Shaders (an explicit shaderKeysOverride is the whole set) and, where the export compiles,
+    // the compiler kit, the generator, the build jobs and the Emscripten SDK
+    void applyProjectBuildSettings(Project& project, ExportConfig& config);
+
+    // the Graphics API Build Settings remembers for a player of this computer's platform; "" for another
+    // platform or when none was chosen: the platform's first
+    std::string projectPlayerBackend(Project& project, BuildPlatform platform);
+
     // Why a project needs the Compile method (R5); empty: a prebuilt player can build it
     struct BuildMethodChoice {
         BuildMethod method = BuildMethod::Prebuilt;
@@ -262,6 +275,9 @@ namespace jasperengine::editor {
         // ("2 binaries without symbols", "not checked: Development Build"; "" when it did not run)
         std::string symbolCheck;
         size_t symbolCheckedBinaries = 0;
+        // the build failed for want of a player runtime, or in the compiler, the engine library or the
+        // shaders of its Graphics API: other build settings may do (ShippingCommands::buildWithFallback)
+        bool toolsFailed = false;
         // S103 R15: an Android Compile build's route, its template ("cached <fingerprint>" or
         // "built <fingerprint>", the template route's) and the ABIs it built
         AndroidRoute androidRoute = AndroidRoute::None;
@@ -483,7 +499,7 @@ namespace jasperengine::editor {
         bool cookContent(bool selectPlayer);
         // a bundle cooked alone into the build cache, with what its manifest needs but the files
         bool cookBundle(const BundlePlan& plan, const std::string& name, uint64_t stamp, CookedBundle& out);
-        bool exportBundle(const BundlePlan& plan, const std::string& name, uint64_t stamp, const BundleSigningKey& key);
+        bool exportBundle(CookedBundle& cooked, uint64_t stamp, const BundleSigningKey& key);
         // R11: base and the Include In Build bundles a player build ships, each cooked alone for its
         // manifest, then the build's cook restricted to their union
         bool prepareEmbeddedBundles(std::vector<CookedBundle>& embedded, uint64_t& stamp);
@@ -513,6 +529,9 @@ namespace jasperengine::editor {
         // assets-relative: the volumes some component ships with runtimeGeneration on (T6 R78)
         std::set<std::string> voxelKeptGenerators;
         std::map<std::string, std::shared_ptr<const voxel::BaseSource>> voxelTerrainBases;
+        // the layers of the project's terrains (T3 R16), taken while every scene is loaded: cookTextures()
+        // runs after the closed ones unload. Null: Compress Terrain Layers is off
+        std::shared_ptr<TerrainLayerArrays> terrainLayers;
         // assets-relative: the .lightbake files shipped scenes reference (S105 R86), taken while they are
         // loaded; what copyAssets() shipped without some lights' data, and each cooked file's source
         std::map<std::string, cook::LightBakeShipment> lightBakePlan;
@@ -537,6 +556,8 @@ namespace jasperengine::editor {
         std::vector<ModuleEvidence> switchedOffContent;
         // the variants the build would ship if Build Settings > Shaders did not exclude them
         std::set<ShaderKey> excludedShaderKeys;
+        // the variants only the additions ask for, with ExportConfig::leaveOutBrokenAdditions
+        std::set<ShaderKey> optionalShaderKeys;
         // The build keeps the runtime shader compiler for what its shader list cannot be sure of: `where`
         // draws `what`. Nothing when Runtime Shader Compilation is off or the build has the compiler anyway
         void keepShaderCompiler(const std::string& where, const std::string& what);
@@ -692,6 +713,10 @@ namespace jasperengine::editor {
         void warn(const std::string& code, const std::string& message);
         // for the build's report and the Console; a build script that stops on warnings does not stop on it
         void note(const std::string& message);
+        // the terrains that Compress Terrain Layers leaves as they are, and why ("Hills in scene Main: ...")
+        void noteUncompressedTerrains(const std::vector<std::string>& terrains);
+        // ExportResult::toolsFailed, beside setError; false, for a step to return
+        bool toolsFailed();
         // the shader variants a game can ask for and the build does not carry: excluded in Build Settings,
         // or made by scripts. Without the runtime shader compiler they are the warnings W-SHADER-EXCLUDED and
         // W-SCRIPT-SHADER-VARIANTS, with it a note, as the player's device compiles them (once the player or

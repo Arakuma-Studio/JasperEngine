@@ -518,6 +518,8 @@ namespace jasperengine{
 
         // --- p1-input ---
         std::shared_ptr<HtmlUIInputState> inputState;
+        // empties it in place: an input entry point may be running (a listener destroyed the scene)
+        void inputClear();
         HtmlUIInputState& getInputState();
         // once per update(): control characters that came without their key down (§3.6.2)
         void updateInput();
