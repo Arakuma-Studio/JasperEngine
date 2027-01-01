@@ -723,6 +723,12 @@ TEST_F(ProjectShaderList, ClosedCortaoSceneRebuildsItsKeysWhenTierCapsChange) {
     EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
     EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u);
     project.settings().setDeviceSettings(original);
+    ASSERT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
+    // (red before: a closed scene kept the lights' variants of the Light Mode it was read under)
+    const LightMode mode = project.settings().getLightMode();
+    project.settings().setLightMode(mode == LightMode::TILED ? LightMode::PER_OBJECT : LightMode::TILED);
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
+    project.settings().setLightMode(mode);
     EXPECT_EQ(closed->scene, nullptr);
     Exporter exporter;
     EXPECT_TRUE(ExporterTestAccess::resolveShaderKeys(exporter, &project).count(publish));

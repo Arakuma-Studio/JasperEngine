@@ -153,6 +153,7 @@ std::string editor::Project::Impl::shaderListContext() const {
     text += PlayerRuntimes::editorVersion() + '\n';
     addFileStamp(text, FileUtils::pathToGenericUtf8(FileUtils::getExecutablePath()), FileUtils::getExecutablePath());
     text += std::to_string(static_cast<int>(facade().settings().getMobilePbrTier())) + '\n';
+    text += std::to_string(static_cast<int>(facade().settings().getLightMode())) + '\n';
     // Closed scenes must be reconsidered when the project's tier caps, effect switches
     // or thermal response change, even if neither the scene nor a script was edited.
     text += facade().settings().getDeviceSettings().toJson() + '\n';
