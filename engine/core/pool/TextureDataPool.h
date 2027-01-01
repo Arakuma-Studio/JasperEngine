@@ -122,6 +122,12 @@ namespace jasperengine{
         // they go here
         static void discardPending(const std::string& id, PendingTexture& pending, bool cancel = true);
 
+        // A file's load nobody will take: asked to stop and set aside, never waited for (update()
+        // lets its pixels go). Under cacheMutex
+        static void stopFileLoad(const std::string& id, PendingTexture&& pending);
+        // replace() without the loads: the entry's previous pixels
+        static std::shared_ptr<std::array<TextureData,6>> replaceEntry(const std::string& id, std::shared_ptr<std::array<TextureData,6>> data);
+
         // drops the pixels a generator made for a Texture that has gone. A waiting one asks every
         // frame; one that goes can't tell the pool, as another may wait for the same id
         static void dropUnclaimed();
@@ -132,8 +138,7 @@ namespace jasperengine{
         static void setEntry(const std::string& id, std::shared_ptr<std::array<TextureData,6>> data);
         static std::atomic<uint32_t> replaceEpoch;
 
-        using PendingBuilds = std::unordered_map<std::string, PendingTexture>;
-        static PendingBuilds pendingBuilds;
+        static std::unordered_map<std::string, PendingTexture> pendingBuilds;
         // loads that finish in update(): the rest of a progressive load, budget and quality
         // reloads (their result replaces the entry, never shown half-loaded)
         static std::unordered_map<std::string, PendingTexture> backgroundBuilds;
@@ -143,11 +148,9 @@ namespace jasperengine{
         static std::atomic<bool> shutdownRequested;
         // bumped by markSceneSwitch; a first load asked for stamps it (under cacheMutex)
         static uint64_t requestEpoch;
-        // the first loads cancelUnaskedLoads stopped that still run on a worker (update() drops them)
+        // the loads cancelUnaskedLoads, replace() or a load in the call stopped that may still run on
+        // a worker (update() drops them)
         static std::vector<std::pair<std::string, PendingTexture>> stoppedBuilds;
-        // a first load nobody will take: out of the pending ones without waiting for it (cacheMutex
-        // held); the next one
-        static PendingBuilds::iterator stopPending(PendingBuilds::iterator it);
 
         static size_t getTextureFaces(std::array<TextureData,6>& data);
 
@@ -240,7 +243,8 @@ namespace jasperengine{
         static void invalidate(const std::string& id);
 
         // Hot reload (S05 R13): the entry becomes `data` and its generation goes up; every
-        // Texture of the id sees the new pixels on its next use, without a destroy(). Main thread.
+        // Texture of the id sees the new pixels on its next use, without a destroy(). A load of the file still
+        // running, which may have read it before the change, stops: `data` stays. Main thread.
         static void replace(const std::string& id, std::shared_ptr<std::array<TextureData,6>> data);
         static uint32_t generation(const std::string& id);
         // Goes up with every replace(): a Texture skips the generation lookup while it stays
