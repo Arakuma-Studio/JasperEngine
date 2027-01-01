@@ -5,6 +5,7 @@
 #include "../../Include/RmlUi/Core/DataModelHandle.h"
 #include "../../Include/RmlUi/Core/Debug.h"
 #include "../../Include/RmlUi/Core/ElementDocument.h"
+#include "../../Include/RmlUi/Core/ElementText.h"
 #include "../../Include/RmlUi/Core/ElementUtilities.h"
 #include "../../Include/RmlUi/Core/Factory.h"
 #include "../../Include/RmlUi/Core/Profiling.h"
@@ -17,6 +18,7 @@
 #include "ElementCascade.h"
 #include "ElementReleaseDeferral.h"
 #include "EventDispatcher.h"
+#include "EventNesting.h"
 #include "PluginRegistry.h"
 #include "PseudoElements.h"
 #include "ScrollController.h"
@@ -188,6 +190,26 @@ float Context::GetDensityIndependentPixelRatio() const
 	return density_independent_pixel_ratio;
 }
 
+void Context::SendScrollEventNextUpdate(Element* element)
+{
+	scroll_events_due.push_back(element->GetObserverPtr());
+	RequestNextUpdate(0);
+}
+
+void Context::SendDueScrollEvents()
+{
+	if (scroll_events_due.empty())
+		return;
+	Vector<ObserverPtr<Element>> due;
+	due.swap(scroll_events_due);
+	for (const ObserverPtr<Element>& element : due)
+	{
+		// (a later scroll may have sent it already)
+		if (element && element->GetContext() == this && element->scroll_event_due)
+			element->SendScrollEvent();
+	}
+}
+
 bool Context::Update()
 {
 	RMLUI_ZoneScoped;
@@ -195,6 +217,7 @@ bool Context::Update()
 
 	next_update_timeout = std::numeric_limits<double>::infinity();
 
+	SendDueScrollEvents();
 	if (scroll_controller->Update(mouse_position, density_independent_pixel_ratio))
 		RequestNextUpdate(0);
 
@@ -774,7 +797,7 @@ bool Context::ProcessMouseButtonDown(int button_index, int key_modifier_state)
 		// ':active' where the point is within the element, counted with the other pointers' (G5-1)
 		for (Element* element : hover_chain)
 		{
-			if (element->IsPointWithinElement(Vector2f(mouse_position)))
+			if (IsPointWithinElementOrItsText(element, Vector2f(mouse_position)))
 			{
 				active_chain.push_back(element);
 				AddActiveRef(element);
@@ -1141,6 +1164,10 @@ bool Context::OnFocusChange(Element* new_focus, bool focus_visible)
 {
 	RMLUI_ASSERT(new_focus);
 
+	EventNesting nesting(new_focus, "focus");
+	if (nesting.IsRefused())
+		return false;
+
 	ElementSet old_chain;
 	ElementSet new_chain;
 
@@ -1431,6 +1458,19 @@ static bool IsPointWithinBorderRadius(Element* element, Vector2f point)
 	return false;
 }
 
+bool Context::IsPointWithinElementOrItsText(Element* element, const Vector2f point)
+{
+	if (element->IsPointWithinElement(point))
+		return true;
+	for (int i = 0; i < element->GetNumChildren(); i++)
+	{
+		ElementText* text = rmlui_dynamic_cast<ElementText*>(element->GetChild(i));
+		if (text && text->IsPointWithinElement(point))
+			return true;
+	}
+	return false;
+}
+
 Element* Context::GetElementAtPoint(Vector2f point, const Element* ignore_element, Element* element) const
 {
 	if (!element)
@@ -1526,9 +1566,11 @@ Element* Context::GetElementAtPoint(Vector2f point, const Element* ignore_elemen
 	{
 		// An element the pointer passes through (SetPointerPassThrough, phase 4) is not hit itself; its descendants were
 		// tested above, and the caller goes on to what is below it.
-		if (pointer_pass_through && pointer_pass_through(element))
+		// Fork (FX-TEXTHIT): a hit on a text (an item of a flex or grid container) is a hit on the element it is in.
+		Element* hit = (rmlui_dynamic_cast<ElementText*>(element) ? element->GetParentNode() : element);
+		if (!hit || (pointer_pass_through && pointer_pass_through(hit)))
 			return nullptr;
-		return PseudoElements::GetOriginatingElement(element);
+		return PseudoElements::GetOriginatingElement(hit);
 	}
 
 	return nullptr;

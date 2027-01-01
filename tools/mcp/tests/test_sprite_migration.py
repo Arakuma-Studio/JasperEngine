@@ -168,8 +168,8 @@ async def test_undo_keeps_saves_made_since(ed: Editor):
     file = ed.project / "scenes" / "Kept.scene"
     # a Windows checkout (CRLF) of a file from before sheet sprites (scene format 7: no sheet sprite in it)
     text = file.read_bytes().replace(b"\r\n", b"\n")
-    check(b"formatVersion: 13" in text, f"saved at format 13: {text[:80]}")
-    file.write_bytes(text.replace(b"formatVersion: 13", b"formatVersion: 7").replace(b"\n", b"\r\n"))
+    check(b"formatVersion: 14" in text, f"saved at format 14: {text[:80]}")
+    file.write_bytes(text.replace(b"formatVersion: 14", b"formatVersion: 7").replace(b"\n", b"\r\n"))
     await ed.call("sync_files", paths=["scenes/Kept.scene"])
     await ed.call("set_sprite_frames", scene=S["main"], create={"name": "K0"}, texture=KEPT, frames=KEPT_FRAMES, frame=1, inline=True)
 
@@ -179,7 +179,7 @@ async def test_undo_keeps_saves_made_since(ed: Editor):
     check("k_0 2" in meta, f"the second k_0 is unique in the Sprite Mode: {meta}")
     converted = file.read_bytes()
     check(b"\r\n" in converted and b"\n" not in converted.replace(b"\r\n", b""), "the converted file keeps CRLF")
-    check(b"formatVersion: 13" in converted, f"the file holding sheet sprites now says format 13: {converted[:80]}")
+    check(b"formatVersion: 14" in converted, f"the file holding sheet sprites now says format 14: {converted[:80]}")
     k2 = next(c for c in r["converted"] if c["game_object"] == "K2")
     check(k2["frame"] == 2, f"K2's rect is kept as a third frame: {r['converted']}")
     k0 = (await ed.call("get_entity", scene=S["main"], entity="K0", components=["sprite"]))["components"]["sprite"]
@@ -229,8 +229,8 @@ async def test_convert_onto_a_matching_grid_names_the_frame(ed: Editor):
 
 async def test_convert_names_rotation_tracks_of_an_older_file(ed: Editor):
     """E1211 (#1165): the conversion writes a closed scene it migrated without decoding it. One of
-    format 12 holding a Rotate Tracks comes out at 13 with the track keys by name, each component as
-    written, a non-unit value and zero and non-unit tangents too (red before: [w, x, y, z] stamped 13,
+    format 12 holding a Rotate Tracks comes out at 14 with the track keys by name, each component as
+    written, a non-unit value and zero and non-unit tangents too (red before: [w, x, y, z] stamped as converted,
     which the decoder drops to identities)"""
     tracked = "assets/legacy/tracked.png"
     (ed.project / tracked).write_bytes(png(32, 16))
@@ -242,10 +242,10 @@ async def test_convert_names_rotation_tracks_of_an_older_file(ed: Editor):
     await ed.call("close_scene", scene=sid)
     file = ed.project / "scenes" / "Tracked.scene"
     text = file.read_text()
-    check(text.startswith("formatVersion: 13\n") and "\nentities:\n" in text and text.endswith("\n"), f"entities last: {text[:80]}")
+    check(text.startswith("formatVersion: 14\n") and "\nentities:\n" in text and text.endswith("\n"), f"entities last: {text[:80]}")
     # the file as an editor of format 12 wrote it: its GameObjects last, a track's keys [w, x, y, z]
     track_id = max(int(n) for n in re.findall(r"entity: (\d+)", text)) + 1
-    file.write_text(text.replace("formatVersion: 13\n", "formatVersion: 12\n", 1) +
+    file.write_text(text.replace("formatVersion: 14\n", "formatVersion: 12\n", 1) +
                     f"  - type: Entity\n    entity: {track_id}\n    name: Track\n    components:\n"
                     "      transform:\n        position: [0, 0, 0]\n        rotation: [1, 0, 0, 0]\n        scale: [1, 1, 1]\n"
                     "      keyframetracks:\n        times: [0, 1]\n"
@@ -258,7 +258,7 @@ async def test_convert_names_rotation_tracks_of_an_older_file(ed: Editor):
     r = await ed.call("set_sprite_frames", scene=S["main"], entity="T0", convert=True, all_users=True)
     check(len(r["converted"]) == 2, f"T0 and the closed scene's T1 converted: {r}")
     written = file.read_text()
-    check(written.startswith("formatVersion: 13\n"), f"the converted file says format 13: {written[:80]}")
+    check(written.startswith("formatVersion: 14\n"), f"the converted file says format 14: {written[:80]}")
     entity = next(e for e in yaml.safe_load(written)["entities"] if e["name"] == "Track")
     tracks = entity["components"]["rotatetracks"]
 

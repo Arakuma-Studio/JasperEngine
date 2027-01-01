@@ -6,6 +6,7 @@
 
 #include "SubSystem.h"
 #include "vfx/VfxSwitch.h"
+#include <algorithm>
 #include <functional>
 #include <optional>
 #include "render/RenderCost.h"
@@ -2320,7 +2321,8 @@ namespace jasperengine{
 		bool loadedBakedDepthTiles = false;
 		// R39: the BAKED lights with a depth tile whose slot draws only casters that are not
 		// contributors, and the bounds of those casters (the last update's)
-		std::unordered_set<Entity> bakedSlotLights;
+		std::vector<Entity> bakedSlotLights;
+		std::vector<Entity> nextBakedSlotLights;	// the storage planShadowSlots fills and swaps in
 		std::vector<AABB> nonContributorCasters;
 		// R31: the engine's own load of the scene's .lightbake (a player's; the editor hands its own
 		// over first): the path it tried, the load in flight, what it loaded
@@ -3066,7 +3068,7 @@ namespace jasperengine{
 		uint64_t getReflectionProbeCaptureFaces() const { return reflectionProbeCaptureFaces; }
 		bool isReflectionProbeReady(Entity probe) const;
 		// R39: whether the light's slot draws only the casters that are not contributors
-		bool isBakedShadowSlot(Entity light) const { return bakedSlotLights.count(light) > 0; }
+		bool isBakedShadowSlot(Entity light) const { return std::find(bakedSlotLights.begin(), bakedSlotLights.end(), light) != bakedSlotLights.end(); }
 		// R55: the submeshes whose variant was built without the baked lighting (past the bind
 		// limits), with their material's name, for the variant_without_baked_lighting finding
 		struct BakedLightingFallback {
@@ -3578,8 +3580,10 @@ namespace jasperengine{
 		// asks for it
 		bool isOutlineShaderReady(Entity entity, unsigned int submesh) const;
 		void releaseOutlineRender(OutlineRender& outline);
-		// the renders of a mesh's submeshes (its mesh destroyed or reloaded)
+		// the renders of a mesh's submeshes (its mesh destroyed)
 		void releaseOutlineRenders(Entity entity);
+		// its mesh loads again: they keep their shaders, or the next draw would wait for one to be built anew
+		void unloadOutlineRenders(Entity entity);
 		void releaseAllOutlineRenders();
 		// the swapchain has no stencil (a WebGL canvas or an EGL config without one) and an
 		// Outline is drawn: the main camera draws offscreen (updateSwapchainRedirect, F-PB2)
@@ -3674,6 +3678,7 @@ namespace jasperengine{
 		// whether the mesh may cross-fade at all (the scene's and its settings, a built-in
 		// shader), and whether its fade pipelines are ready now
 		bool canLodFade(const MeshComponent& mesh) const;
+		void requestSubmeshLodFade(Submesh& submesh);
 		// a submesh's fade variant (MESH 'Lfd') asked for and checked against its base
 		// variant's bindings (spec S54 §6); false while not ready, or never for this submesh
 		bool prepareSubmeshLodFade(Submesh& submesh, PipelineType pipType, bool mirrored);
@@ -4812,7 +4817,7 @@ namespace jasperengine{
 		CavityStatus getCavityStatus() const { return cavityStatus; }
 		bool isDynamicResolutionRunning() const { return dynamicResolutionRunning; }
 		const DynamicResolutionController& getDynamicResolution() const { return dynamicResolution; }
-		// pins the applied scale (0.5..1) while the uber pass runs; 0 or below releases it
+		// pins the applied scale (0.1..1) while the uber pass runs; 0 or below releases it
 		void setDynamicResolutionOverride(float scale);
 		float getDynamicResolutionOverride() const { return dynamicResolutionOverride; }
 		// GPU milliseconds the controller takes as each frame's measurement (tests); 0 releases

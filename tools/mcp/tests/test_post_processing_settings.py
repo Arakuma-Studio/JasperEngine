@@ -30,7 +30,7 @@ async def test_post_processing_settings(ed: Editor):
                            detail=True)
     ed.check_eq(detail["settings"]["post_processing.tonemap"], "none")
     ed.check_eq(detail["schema"]["post_processing.tonemap"]["options"], ["none", "aces", "neutral", "reinhard", "agx"])
-    ed.check_eq(detail["schema"]["post_processing.render_scale"]["min"], 0.5)
+    ed.check_eq(detail["schema"]["post_processing.render_scale"]["min"], 0.1)
 
     await ed.call("save_scene", scene=sid, path=SCENE)
     ed.check("postProcessing" not in saved_text(ed), "default post-processing is not saved")
@@ -66,7 +66,7 @@ async def test_post_processing_settings(ed: Editor):
 
     # refused values change nothing
     await ed.check_error("set_scene_settings", scene=sid, settings={"post_processing.tonemap": "filmic"}, contains="agx")
-    await ed.check_error("set_scene_settings", scene=sid, settings={"post_processing.render_scale": 0.25}, contains="0.5")
+    await ed.check_error("set_scene_settings", scene=sid, settings={"post_processing.render_scale": 0.05}, contains="0.1")
     await ed.check_error("set_scene_settings", scene=sid, settings={"post_processing.msaa_samples": 3}, contains="1, 2 or 4")
     await ed.check_error("set_scene_settings", scene=sid, settings={"post_processing": {"bogus": 1}}, contains="unknown field")
     await ed.check_error("set_scene_settings", scene=sid, settings={"post_processing.lut_texture": "nope.png"}, contains="no file")

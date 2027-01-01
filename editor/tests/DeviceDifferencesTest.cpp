@@ -123,6 +123,10 @@ TEST_F(DeviceDifferences, ATierAddsItsOwnCells) {
     EXPECT_EQ(scale->setting, "quality.device_tiers.mobile.low");
     EXPECT_EQ(findRow(rows, "tier_particle_budget"), nullptr) << "the Particle Budget row has it";
     EXPECT_EQ(findRow(rows, "particle_budget")->there, "2,000");
+    EXPECT_EQ(scale->notInPlay, "");
+    settings.fixedResolution.height = 720;
+    QualityResolver::setSettings(settings);
+    EXPECT_NE(findRow(compareDevice(project, {Target::Android, DeviceTier::Low}), "tier_render_scale")->notInPlay, "") << "a fixed resolution uses no scale";
 }
 
 // A tier's cap also holds a desktop with vsync, so the row says it

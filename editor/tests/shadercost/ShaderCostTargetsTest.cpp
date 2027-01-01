@@ -6,6 +6,7 @@
 
 #include "shadercost/ShaderCostTargets.h"
 #include "shadercost/ShaderCostFork.h"
+#include "shadercost/ShaderFrameCost.h"
 
 #include "Project.h"
 #include "Scene.h"
@@ -520,6 +521,33 @@ TEST_F(ShaderCostTargets, PassesTheTierDoesNotDrawAreNamed) {
     }
     EXPECT_FLOAT_EQ(low.renderScale, 0.5f);
     EXPECT_FLOAT_EQ(high.renderScale, 1.0f);
+}
+
+// A Fixed Resolution draws at its own size on every tier: no word of the tier's render scale then
+TEST_F(ShaderCostTargets, AFixedResolutionTakesNoRenderScale) {
+    useRecommendedCuts();
+    const auto renderScale = [this](bool said) {
+        ShaderTargets low = sceneShaders(&project, open, "Mali-G57");
+        EXPECT_TRUE(low.tier);
+        low.framePixels = 1000.0;
+        EXPECT_EQ(tierFrameText(low).find("of its width and height") != std::string::npos, said) << tierFrameText(low);
+        return low.renderScale;
+    };
+    EXPECT_FLOAT_EQ(renderScale(true), 0.5f);
+    open->scene->setFixedResolutionSize(640, 360);
+    open->scene->setFixedResolutionEnabled(true);
+    EXPECT_FLOAT_EQ(renderScale(false), 1.0f) << "the scene's own";
+    open->scene->setFixedResolutionEnabled(false);
+    EXPECT_FLOAT_EQ(renderScale(true), 0.5f);
+
+    DeviceSettings settings = project.settings().getDeviceSettings();
+    settings.fixedResolution.width = 640;
+    settings.fixedResolution.height = 360;
+    project.settings().setDeviceSettings(settings);
+    EXPECT_FLOAT_EQ(renderScale(false), 1.0f) << "the project's";
+    open->scene->setFixedResolutionSize(0, 0);
+    open->scene->setFixedResolutionEnabled(true);
+    EXPECT_FLOAT_EQ(renderScale(true), 0.5f) << "off for this scene";
 }
 
 // A frame is drawn as this computer draws it: its counts land on the phone's variant, a pass only the phone has is

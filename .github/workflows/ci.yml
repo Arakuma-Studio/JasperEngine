@@ -1374,6 +1374,9 @@ jobs:
       - name: Compile build of post-processing
         if: matrix.part == 'editor' && env.ADVISORY_STAGE != 'true'
         run: tools/ci/windows.sh compile-smoke tools/fixtures/post-processing
+      - name: That game loses its graphics device
+        if: matrix.part == 'editor' && env.ADVISORY_STAGE != 'true'
+        run: tools/ci/windows.sh device-loss tools/fixtures/post-processing
 
       # (the OpenGL tree runs the core tests, whose crash and hang reports name frames: debug information)
       - name: Engine

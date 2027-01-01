@@ -114,6 +114,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.gamepadCursor = settings.settings().getGamepadCursorSettings();
     game.simulateTouchFromMouse = settings.settings().isSimulateTouchFromMouse();
     game.dragThreshold = settings.settings().getDragThreshold();
+    game.linuxTouch = settings.settings().getLinuxTouch() == LinuxTouch::Touches;
     game.fixedTimestep = settings.settings().getFixedTimestep();
     game.maximumDeltaTime = settings.settings().getMaximumDeltaTime();
     game.smoothStartFrames = settings.settings().getSmoothStartFrames();

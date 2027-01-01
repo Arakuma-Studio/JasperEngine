@@ -25,17 +25,6 @@
 
 using namespace jasperengine;
 
-std::string jasperengine::winWideToUtf8(const wchar_t* text, int length) {
-    if (!text || length <= 0) return {};
-    const int count = WideCharToMultiByte(
-        CP_UTF8, 0, text, length, nullptr, 0, nullptr, nullptr);
-    if (count <= 0) return {};
-    std::string result(static_cast<size_t>(count), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text, length, result.data(), count,
-                        nullptr, nullptr);
-    return result;
-}
-
 SystemWin::SystemWin(WinInputRouter* router) : router(router) {
 }
 
@@ -300,6 +289,12 @@ int SystemWin::getSystemMemorySize() {
 
 NetworkReachability SystemWin::getInternetReachability() {
     return HostServices::internetReachability();
+}
+
+bool SystemWin::hasTouchScreen() {
+    // NID_READY with an integrated or external touch digitizer (a pen alone is none)
+    const int digitizer = GetSystemMetrics(SM_DIGITIZER);
+    return (digitizer & NID_READY) != 0 && (digitizer & (NID_INTEGRATED_TOUCH | NID_EXTERNAL_TOUCH)) != 0;
 }
 
 float SystemWin::getScreenDpi() {

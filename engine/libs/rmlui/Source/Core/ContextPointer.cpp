@@ -661,7 +661,7 @@ bool Context::ProcessPointerDown(const PointerInput& input)
 	// ':active' on the pressed chain (where the point is within the element)
 	for (Element* element : state->hover_chain)
 	{
-		if (element->IsPointWithinElement(state->position))
+		if (IsPointWithinElementOrItsText(element, state->position))
 		{
 			state->active_chain.push_back(element);
 			AddActiveRef(element);
@@ -850,6 +850,31 @@ void Context::BeginPan(TouchState& pan, Vector2f position)
 void Context::UpdatePan(TouchState& pan, bool pan_x, bool pan_y, Vector2f position, double now)
 {
 	const Vector2f delta = position - pan.last_position;
+	enum { Horizontal = 0, Vertical = 1 };
+	for (int axis : {Horizontal, Vertical})
+	{
+		bool& positive = (axis == Horizontal ? pan.scrolling_right : pan.scrolling_down);
+		double& start_time = (axis == Horizontal ? pan.scrolling_start_time_x : pan.scrolling_start_time_y);
+		const bool scroll_start = (start_time == 0);
+		const bool going_positive = (delta[axis] > 0);
+		if (delta[axis] != 0 && (going_positive != positive || scroll_start))
+		{
+			pan.inertia_position[axis] = position[axis];
+			positive = going_positive;
+			start_time = now;
+		}
+		else
+		{
+			const float elapsed = static_cast<float>(now - start_time);
+			const float weight = Math::Exp(-elapsed * POINTER_TOUCH_MOVEMENT_DECAY_RATE);
+			pan.inertia_position[axis] = position[axis] - (position[axis] - pan.inertia_position[axis]) * weight;
+			start_time = now - (now - start_time) * weight;
+		}
+	}
+	pan.scrolling_last_time = now;
+	pan.last_position = position;
+
+	// Last: a listener of the scroll event may destroy the container, or this pointer's state.
 	Element* container = pan.scroll_container;
 	if (container && pan.physics.movement == ScrollPhysics::Movement::Clamped)
 	{
@@ -880,34 +905,9 @@ void Context::UpdatePan(TouchState& pan, bool pan_x, bool pan_y, Vector2f positi
 			scroll[axis] = clamped;
 			overscroll[axis] = (pan.physics.movement == ScrollPhysics::Movement::Elastic ? RubberDelta(excess, view[axis]) : excess);
 		}
-		container->SetScrollLeft(scroll.x);
-		container->SetScrollTop(scroll.y);
 		container->SetScrollOverscroll(overscroll);
+		container->SetScrollOffset(scroll);
 	}
-
-	enum { Horizontal = 0, Vertical = 1 };
-	for (int axis : {Horizontal, Vertical})
-	{
-		bool& positive = (axis == Horizontal ? pan.scrolling_right : pan.scrolling_down);
-		double& start_time = (axis == Horizontal ? pan.scrolling_start_time_x : pan.scrolling_start_time_y);
-		const bool scroll_start = (start_time == 0);
-		const bool going_positive = (delta[axis] > 0);
-		if (delta[axis] != 0 && (going_positive != positive || scroll_start))
-		{
-			pan.inertia_position[axis] = position[axis];
-			positive = going_positive;
-			start_time = now;
-		}
-		else
-		{
-			const float elapsed = static_cast<float>(now - start_time);
-			const float weight = Math::Exp(-elapsed * POINTER_TOUCH_MOVEMENT_DECAY_RATE);
-			pan.inertia_position[axis] = position[axis] - (position[axis] - pan.inertia_position[axis]) * weight;
-			start_time = now - (now - start_time) * weight;
-		}
-	}
-	pan.scrolling_last_time = now;
-	pan.last_position = position;
 }
 
 void Context::EndPan(TouchState& pan, bool pan_x, bool pan_y, Vector2f position, double now)
