@@ -1220,10 +1220,32 @@ void addShaderCreationSettings(const std::function<void(Setting)>& add) {
 void addSaveGameSettings(const std::function<void(Setting)>& add) {
     for (const reflect::FieldDesc& field : reflect::saveGameSettingsStruct().fields) {
         Setting s;
-        s.key = std::string("player.saved_data.") + (std::string(field.name) == "backups" ? "backups_kept" : "max_slot_size_mib");
-        s.type = "int";
+        s.key = saveGameSettingKey(field.name);
+        s.type = field.enumDesc ? "enum" : "int";
         s.description = std::string(field.tooltip ? field.tooltip : "") + " Undoable (undo scope project).";
         const reflect::FieldDesc* desc = &field;
+        if (field.enumDesc) {
+            for (const reflect::EnumItem& item : field.enumDesc->items) s.values.push_back(item.token);
+            s.get = [desc](SettingsContext& ctx) {
+                SaveGameSettings settings = ctx.project()->settings().getSaveGameSettings();
+                return Json(reflect::enumItem(*desc->enumDesc, reflect::readEnum(*desc, desc->ref(&settings)))->token);
+            };
+            s.set = [desc, names = s.values](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                SaveGameSettings settings = ctx.project()->settings().getSaveGameSettings();
+                const reflect::EnumItem* item = value.is_string() ? reflect::enumItemByToken(*desc->enumDesc, value.get<std::string>()) : nullptr;
+                if (!item) {
+                    error = "must be one of:";
+                    for (const std::string& name : names) error += " " + name;
+                    return false;
+                }
+                reflect::writeEnum(*desc, desc->ref(&settings), item->value);
+                if (apply && settings != ctx.project()->settings().getSaveGameSettings())
+                    ctx.project()->getProjectCommandHistory()->addCommand(new SaveGameSettingsCmd(ctx.project(), settings));
+                return true;
+            };
+            add(s);
+            continue;
+        }
         s.get = [desc](SettingsContext& ctx) {
             SaveGameSettings settings = ctx.project()->settings().getSaveGameSettings();
             return Json(*static_cast<int*>(desc->ref(&settings)));
@@ -1242,7 +1264,7 @@ void addSaveGameSettings(const std::function<void(Setting)>& add) {
     Setting s;
     s.key = "player.saved_data.save_folder";
     s.type = "string";
-    s.description = "Name of the folder in each player's user data where compiled desktop builds save. \"\": the first desktop build stores the identifier, else the "
+    s.description = "Name of the folder in each player's user data where compiled desktop builds save, and prebuilt ones with Save Location: User Folder. \"\": the first desktop build stores the identifier, else the "
                     "project's name. A change after a release leaves the players' saves in the old folder. Web saves do not use it (project.yaml webSaveFolder), except a compiled web build of a Build Profile that overrides it. Undoable (undo scope project).";
     s.get = [](SettingsContext& ctx) { return Json(ctx.project()->settings().getSaveFolderId()); };
     s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
@@ -1599,6 +1621,8 @@ std::vector<Setting> mcpSettingsTable() {
         }
         add(boolField("player.async_loading", "Load the start scene asynchronously behind the loading scene.",
                       [](Project& p) -> bool& { return p.settings().getLoadingSettings().asyncLoading; }));
+        add(boolField("player.shader_loading_bar", "Windows games on Direct3D 11: a plain progress bar over a scene load that has compiled shaders for 2 s; never over a loading scene.",
+                      [](Project& p) -> bool& { return p.settings().getLoadingSettings().shaderBar; }));
         // ---- threading (Project Settings > Player > Threading)
         {
             struct ThreadCount {
@@ -2820,6 +2844,23 @@ std::vector<Setting> mcpSettingsTable() {
                 ShadowTier tier;
                 if (!parseEnum(shadowTiers, value, tier, error)) return false;
                 if (apply) ctx.project()->settings().setShadowTier(platform, tier);
+                return true;
+            };
+            add(s);
+        }
+        // graphics.shadow_memory.<platform>: what its shadow maps may take, whatever the tier
+        for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
+            Setting s;
+            s.key = std::string("graphics.shadow_memory.") + ProjectSettings::getShadowTierPlatformName(platform);
+            s.type = "int";
+            s.description = std::string("MiB the shadow maps of ") + ProjectSettings::getShadowTierPlatformName(platform) +
+                            " builds may take; 0: the shadow tier's (low 16, medium 48, high 192, ultra 576). Past it the least important "
+                            "lights get smaller maps, then none (get_shadow_stats short_of_memory).";
+            s.get = [platform](SettingsContext& ctx) { return Json(ctx.project()->settings().getShadowMemoryMiB(platform)); };
+            s.set = [platform](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                long long v;
+                if (!readInt(value, 0, ShadowTiers::MAX_MEMORY_MIB, v, error)) return false;
+                if (apply) ctx.project()->settings().setShadowMemoryMiB(platform, static_cast<int>(v));
                 return true;
             };
             add(s);
@@ -4513,6 +4554,10 @@ std::vector<Setting> mcpSettingsTable() {
                   {"roundoff", "linear"}, &AudioSettings::outputStage);
         audioEnum("audio.ios_session_category", "The iOS audio session: default (miniaudio's: ignores the silent switch, stops the player's music), ambient, solo_ambient, playback.",
                   {"default", "ambient", "solo_ambient", "playback"}, &AudioSettings::iosSessionCategory);
+        audioEnum("audio.other_apps", "Android and iOS: mix (play along with the player's music), take_over (stop it), lower_others (it plays "
+                  "quieter; on iOS the game then ignores the silent switch), platform (a project from before this: Android mixes, iOS by "
+                  "audio.ios_session_category). AudioSystem.otherApps changes it in a game.",
+                  {"platform", "mix", "take_over", "lower_others"}, &AudioSettings::otherApps);
 
         // ---- scripting
         {
@@ -5477,6 +5522,7 @@ const Placement placements[] = {
     {"player.allow_insecure_http", "Player", "Other Settings", "Allow Insecure HTTP", "http cleartext network"},
     {"player.microphone_usage_description", "Player", "Other Settings", "Microphone Usage Description", "microphone record audio voice permission privacy"},
     {"player.microphone_voice_processing", "Player", "Other Settings", "Voice Processing", "microphone echo cancellation noise suppression automatic gain level web browser"},
+    {"player.saved_data.save_location", "Player", "Saved Data", "Save Location", "save folder user appdata portable game data location steam cloud"},
     {"player.saved_data.backups_kept", "Player", "Saved Data", "Backups Kept", "save game slots backups generations recovery"},
     {"player.saved_data.save_folder", "Player", "Saved Data", "Save Folder", "user data appdata location identifier saves"},
     {"player.saved_data.max_slot_size_mib", "Player", "Saved Data", "Max Slot Size (MiB)", "save game slots size cap too large"},
@@ -5490,6 +5536,7 @@ const Placement placements[] = {
     {"player.loading_delay", "Player", "Splash and Loading", "Loading Delay", "splash"},
     {"player.loading_timeout", "Player", "Splash and Loading", "Loading Timeout", "splash"},
     {"player.async_loading", "Player", "Splash and Loading", "Async Loading", "asynchronous"},
+    {"player.shader_loading_bar", "Player", "Splash and Loading", "Shader Loading Bar", "progress compile start windows"},
     {"player.logging.level", "Player", "Logging", "Log Level", "player log"},
     {"player.logging.file", "Player", "Logging", "Log File", "player log"},
     {"player.logging.backtrace", "Player", "Logging", "Capture Backtrace on Errors", "stack trace"},
@@ -5661,6 +5708,12 @@ const Placement placements[] = {
     {"graphics.shadow_tier.web", "Graphics", "Shadows", "Web Shadow Tier", "shadow quality"},
     {"graphics.shadow_tier.android", "Graphics", "Shadows", "Android Shadow Tier", "shadow quality"},
     {"graphics.shadow_tier.ios", "Graphics", "Shadows", "iOS Shadow Tier", "shadow quality"},
+    {"graphics.shadow_memory.windows", "Graphics", "Shadows", "Windows Shadow Memory (MiB)", "shadow budget resolution lights atlas"},
+    {"graphics.shadow_memory.linux", "Graphics", "Shadows", "Linux Shadow Memory (MiB)", "shadow budget resolution lights atlas"},
+    {"graphics.shadow_memory.macos", "Graphics", "Shadows", "macOS Shadow Memory (MiB)", "shadow budget resolution lights atlas"},
+    {"graphics.shadow_memory.web", "Graphics", "Shadows", "Web Shadow Memory (MiB)", "shadow budget resolution lights atlas"},
+    {"graphics.shadow_memory.android", "Graphics", "Shadows", "Android Shadow Memory (MiB)", "shadow budget resolution lights atlas"},
+    {"graphics.shadow_memory.ios", "Graphics", "Shadows", "iOS Shadow Memory (MiB)", "shadow budget resolution lights atlas"},
     {"graphics.dynamic_batching", "Graphics", "Rendering", "Dynamic Batching", "batching batches draw calls saved by batching sprites"},
     {"graphics.runtime_shaders", "Graphics", "Rendering", "Runtime Shader Compilation", "variants"},
     {"graphics.gpu_instancing", "Graphics", "Rendering", "GPU Instancing", "batching instanced draw calls auto instancing"},
@@ -5795,6 +5848,7 @@ const Placement placements[] = {
     {"audio.true_peak_ceiling_dbtp", "Audio", "Loudness and Output", "True Peak Ceiling", "dbtp true peak ceiling limiter"},
     {"audio.output_stage", "Audio", "Loudness and Output", "Output Stage", "roundoff linear clip clipper output limiter"},
     {"audio.ios_session_category", "Audio", "Loudness and Output", "iOS Audio Session", "ios ambient silent switch session category music"},
+    {"audio.other_apps", "Audio", "Loudness and Output", "Audio With Other Apps", "android ios audio focus mix duck lower interrupt stop background music spotify navigation call"},
     {"scripting.lua_dir", "Scripting", "", "Lua Directory", "lua"},
     {"scripting.script_dirs", "Scripting", "", "Script Directories", "c++ cpp"},
     {"scripting.cxx_standard", "Scripting", "", "C++ Standard", "cpp c++17 c++20 c++23"},

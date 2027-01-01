@@ -316,6 +316,7 @@ namespace {
 #if !defined(__EMSCRIPTEN__)
         // (a web game's slots carry storageId)
         platform.userDataId = game.userDataId;
+        platform.saveLocation = game.saveLocation;
 #endif
         if (!game.icon.empty() && contentExists(game.icon) && !platform.contentRoot.empty())
             platform.iconPath = platform.contentRoot + "/" + game.icon;

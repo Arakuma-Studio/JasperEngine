@@ -25,6 +25,8 @@ void InputType::OnResize() {}
 
 void InputType::OnLayout() {}
 
+void InputType::OnContextChange() {}
+
 bool InputType::OnAttributeChange(const ElementAttributes& /*changed_attributes*/)
 {
 	return true;

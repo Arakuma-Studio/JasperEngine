@@ -494,6 +494,11 @@ void ParticleSubsystem::restart(Entity entity){
     }
 }
 
+bool ParticleSubsystem::restartEmission(Entity entity){
+    particles::ParticleSystemState* state = getState(entity);
+    return !state || state->runtime.restartEmission();
+}
+
 void ParticleSubsystem::emit(Entity entity, uint32_t count, const particles::EmitOverrides* overrides){
     if (particles::ParticleSystemState* state = getState(entity)){
         // particles from a system that runs nothing yet start an instance (R3)

@@ -7,7 +7,9 @@
 #include "util/Responsive.h"
 #include "DialogFrame.h"
 #include "export/SizeBudget.h"
+#include "platform/DeviceRecords.h"
 #include "shadercost/ShaderCostService.h"
+#include "shadercost/ShaderCostSettings.h"
 #include "component/TerrainComponent.h"
 #include "ProjectSettingsWindow.h"
 #include "buildprofile/BuildProfile.h"
@@ -621,6 +623,24 @@ static void drawSizeBudgetRows(Project* project) {
                                       removed >= 0 ? "Remove Size Budget" : "Edit Size Budgets");
 }
 
+// the GPU of the last phone a game ran on, from devices.yaml: looked at once a second while the row shows
+static const platform::DeviceRecords::LastGpu& lastPhoneGpu(Project* project) {
+    static platform::DeviceRecords::LastGpu gpu;
+    static std::filesystem::path folder;
+    static std::filesystem::file_time_type read;
+    static double nextLook = 0.0;
+    const std::filesystem::path internal = project->getProjectInternalPath();
+    if (internal == folder && ImGui::GetTime() < nextLook) return gpu;
+    nextLook = ImGui::GetTime() + 1.0;
+    std::error_code ec;
+    const std::filesystem::file_time_type written = std::filesystem::last_write_time(platform::DeviceRecords::file(internal), ec);
+    if (internal == folder && !ec && written == read) return gpu;
+    folder = internal;
+    read = written;
+    gpu = ec ? platform::DeviceRecords::LastGpu() : platform::DeviceRecords::load(internal).lastGpu;
+    return gpu;
+}
+
 // Quality > Shader Cost > Target GPUs (S108 R16): every edit is one step of the project history and stores the whole list
 static void drawShaderCostGpus(Project* project) {
     namespace sc = shadercost;
@@ -680,6 +700,25 @@ static void drawShaderCostGpus(Project* project) {
     ImGui::EndDisabled();
     if (gpus.size() >= sc::kMaxTargetGpus && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("At most %d GPUs", (int)sc::kMaxTargetGpus);
     UIProbe::item("quality.shader_cost.gpus.add");
+    ImGui::SameLine();
+    {
+        const platform::DeviceRecords::LastGpu& phone = lastPhoneGpu(project);
+        const std::string label = phone.device.empty() ? phone.name : phone.device + " has a " + phone.name;
+        std::string why = "Build And Run on a phone first: this adds its GPU";
+        std::optional<std::vector<sc::TargetGpu>> added;
+        if (!phone.name.empty()) {
+            added = sc::addPhoneGpu(phone.name, sc::knownCores(status->gpus), gpus, why);
+            why = label + (added ? "" : ": " + why);
+        }
+        ImGui::BeginDisabled(!added);
+        if (ImGui::SmallButton(ICON_FA_MOBILE_SCREEN " Add From Device")) {
+            gpus = *added;
+            step = "Add Shader Cost GPU";
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", why.c_str());
+        UIProbe::item("quality.shader_cost.gpus.add_from_device");
+    }
     ImGui::SameLine();
     ImGui::BeginDisabled(stored.empty());
     if (ImGui::SmallButton("Reset to Defaults")) applySizeBudgetValue(project, "quality.shader_cost.gpus", nullptr, "Reset Shader Cost GPUs");
@@ -1276,6 +1315,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_htmlUiMsaaIndex = findHtmlUiMsaaIndex(project->settings().getHtmlUiMsaaSamples());
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
         m_shadowTiers[platform] = static_cast<int>(project->settings().getShadowTier(platform));
+        m_shadowMemoryMiB[platform] = project->settings().getShadowMemoryMiB(platform);
     }
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         m_terrainTiers[platform] = static_cast<int>(project->settings().getTerrainQualityTier(platform));
@@ -1993,6 +2033,14 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 endSettingsRow("Exported games load resources on worker threads. The editor always does.");
             }
 
+            if (settingsui::beginRow("player.shader_loading_bar")) {
+                if (projectBeginSettingsRow("Shader Loading Bar", loading.shaderBar != defaults.shaderBar)) {
+                    loading.shaderBar = defaults.shaderBar;
+                }
+                ImGui::Checkbox("##ShaderLoadingBar", &loading.shaderBar);
+                endSettingsRow("Windows games: a plain progress bar when a scene load has compiled shaders for 2 seconds (the first start). Never over a loading scene.");
+            }
+
             ImGui::EndTable();
         }
 
@@ -2172,8 +2220,16 @@ void ProjectSettingsWindow::drawPlayerSettings() {
         if (settingsFoldout("Saved Data") && beginSettingsTable("##PlayerSavedDataTable")) {
             const SaveGameSettings defaults;
             for (const reflect::FieldDesc& field : reflect::saveGameSettingsStruct().fields) {
-                const std::string key = std::string("player.saved_data.") + (std::string(field.name) == "backups" ? "backups_kept" : "max_slot_size_mib");
-                if (!settingsui::beginRow(key.c_str())) continue;
+                if (!settingsui::beginRow(saveGameSettingKey(field.name).c_str())) continue;
+                if (field.enumDesc) {
+                    std::vector<const char*> labels;
+                    for (const reflect::EnumItem& item : field.enumDesc->items) labels.push_back(item.label);
+                    int index = reflect::readEnum(field, field.ref(&m_saveGame));
+                    drawComboSetting(field.label, "##SaveLocation", labels.data(), static_cast<int>(labels.size()), index,
+                                     reflect::readEnum(field, field.ref(const_cast<SaveGameSettings*>(&defaults))), field.tooltip);
+                    reflect::writeEnum(field, field.ref(&m_saveGame), std::clamp(index, 0, static_cast<int>(labels.size()) - 1));
+                    continue;
+                }
                 int& value = *static_cast<int*>(field.ref(&m_saveGame));
                 const int base = *static_cast<const int*>(field.ref(const_cast<SaveGameSettings*>(&defaults)));
                 if (projectBeginSettingsRow(field.label, value != base)) value = base;
@@ -2187,7 +2243,7 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 ImGui::SetNextItemWidth(-helpMarkerWidth());
                 ImGui::InputTextWithHint("##SaveFolder", Exporter::desktopDataIdentifier(*m_project, m_project->getName()).c_str(),
                                          m_saveFolderBuffer, sizeof(m_saveFolderBuffer));
-                endSettingsRow("Name of the folder in each player's user data where compiled desktop builds save. The first desktop build stores it, and it stays when the "
+                endSettingsRow("Name of the folder in each player's user data where compiled desktop builds save, and prebuilt ones with Save Location: User Folder. The first desktop build stores it, and it stays when the "
                                "identifier or the name changes. A change after a release leaves the players' saves in the old folder. Web games do not use it: their first web build stores a "
                                "name of its own, webSaveFolder in project.yaml. Only a compiled web build of a Build Profile that overrides Save Folder saves there.");
                 if (m_saveFolderBuffer[0] && !isSaveFolderId(m_saveFolderBuffer)) {
@@ -2956,6 +3012,17 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                     "Quality is Auto: cascades, resolution, distance, filter and the memory budget (docs/rendering/shadows.md). "
                     "Ultra adds PCSS contact hardening: two to three times the High filter's shadow lookups per pixel, heavy for phones "
                     "and the web (where a variant with every texture slot used keeps the High filter).");
+            }
+            for (int platform : platformOrder) {
+                const std::string key = std::string("graphics.shadow_memory.") + ProjectSettings::getShadowTierPlatformName(platform);
+                if (!settingsui::beginRow(key.c_str())) continue;
+                const std::string label = std::string(platformLabels[platform]) + " Shadow Memory (MiB)";
+                const std::string id = std::string("##ShadowMemory") + platformLabels[platform];
+                drawIntSetting(label.c_str(), id.c_str(), m_shadowMemoryMiB[platform], 0, 0,
+                    "The graphics memory the shadow maps of this platform's builds may take. 0 takes the shadow tier's: Low 16, "
+                    "Medium 48, High 192, Ultra 576. When a scene's lights need more, the least important ones get smaller maps "
+                    "(blockier shadows), then none: the scene's Shadows settings in the Inspector name the platforms where that happens.");
+                m_shadowMemoryMiB[platform] = std::min(m_shadowMemoryMiB[platform], ShadowTiers::MAX_MEMORY_MIB);
             }
         }
 
@@ -4007,6 +4074,20 @@ void ProjectSettingsWindow::drawAudioSettings() {
                     if (textfit::combo("##AudioIosSession", &session, sessionNames, 4)) audio.iosSessionCategory = sessionValues[session];
                     endSettingsRow("iOS only. Ambient respects the silent switch and mixes with the player's music. "
                                    "Default ignores the switch and interrupts the music.");
+                }
+
+                if (settingsui::beginRow("audio.other_apps")) {
+                    if (projectBeginSettingsRow("Audio With Other Apps", audio.otherApps != defaults.otherApps)) audio.otherApps = defaults.otherApps;
+                    static const char* otherValues[] = {"platform", "mix", "take_over", "lower_others"};
+                    static const char* otherNames[] = {"Platform Default", "Mix", "Take Over", "Lower the Others"};
+                    int other = 0;
+                    for (int i = 0; i < 4; i++) if (audio.otherApps == otherValues[i]) other = i;
+                    ImGui::SetNextItemWidth(-helpMarkerWidth());
+                    if (textfit::combo("##AudioOtherApps", &other, otherNames, 4)) audio.otherApps = otherValues[other];
+                    endSettingsRow("Android and iOS. Mix: the player's music plays along. Take Over: it stops, and the game is silent while another "
+                                   "app has the sound (a call). Lower the Others: it plays quieter while the game is on the screen; on iOS this ignores "
+                                   "the silent switch. Platform Default, for projects from before this setting: Android mixes, iOS does what "
+                                   "iOS Audio Session says.");
                 }
             }
 
@@ -7689,6 +7770,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setHtmlUiMsaaSamples(htmlUiMsaaValues[m_htmlUiMsaaIndex]);
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
         m_project->settings().setShadowTier(platform, static_cast<ShadowTier>(m_shadowTiers[platform]));
+        m_project->settings().setShadowMemoryMiB(platform, m_shadowMemoryMiB[platform]);
     }
     // an old project writes no key until a tier moves from High (T3 R51)
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {

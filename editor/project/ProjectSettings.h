@@ -288,6 +288,9 @@ namespace jasperengine::editor{
         // editor's scenes at once and written into exports (docs/rendering/shadows.md)
         void setShadowTier(int platform, ShadowTier tier);
         ShadowTier getShadowTier(int platform) const;
+        // the memory its shadow maps may take (MiB, 0: the tier's), applied and written as the tier
+        void setShadowMemoryMiB(int platform, int mib);
+        int getShadowMemoryMiB(int platform) const;
         // T3 R51: graphics.terrainQuality.<platform> and the export's terrain switches
         void setTerrainQualityTier(int platform, terraincore::TerrainQuality tier);
         terraincore::TerrainQuality getTerrainQualityTier(int platform) const;
@@ -300,6 +303,8 @@ namespace jasperengine::editor{
         // the recommended tiers a new project starts with: Windows, Linux, macOS High, Web Medium,
         // Android and iOS Low, and Compress Terrain Layers on
         void applyNewProjectTerrainDefaults();
+        // Save Location of a project made now, unless its template chose one (SaveGameSettings::newProjectLocation)
+        void applyNewProjectSaveLocation();
 
         // lower-case platform names of the setting: macos, ios, web, android, linux, windows
         static const char* getShadowTierPlatformName(int platform);
@@ -599,6 +604,10 @@ namespace jasperengine::editor{
         const std::string& getWebSaveFolder() const;
         const std::string& getWebSaveFolderBefore() const;
         void setWebSaveFolder(const std::string& id, const std::string& before = std::string());
+        // A compiled desktop build was made while Save Location was not chosen: players may have saves in the user
+        // folder, which a prebuilt build does not show (Exporter::saveLocationNotice)
+        bool isCompiledGameBuilt() const;
+        void setCompiledGameBuilt(bool built);
 
         const LoadingSettings& getLoadingSettings() const;
 

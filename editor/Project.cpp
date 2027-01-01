@@ -88,6 +88,7 @@
 #include "pose/PoseAnimationDocument.h"
 #include "pose/PoseRigProvider.h"
 #include "pose/PoseSheetRenderer.h"
+#include "picking/PickCache.h"
 #include "picking/ScenePicker.h"
 #include "sceneview/SceneViewController.h"
 #include "sceneview/SceneViewVisibility.h"
@@ -249,6 +250,7 @@
 #include "io/UserSettings.h"
 #include "io/UserSettingsStore.h"
 #include "players/ModuleUsage.h"
+#include "pool/MeshLodPool.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderBuilder.h"
 #include "shader/ShaderVariantCollector.h"
@@ -2573,6 +2575,17 @@ ShadowTier editor::ProjectSettings::getShadowTier(int platform) const{
     return impl->shadowTiers[platform];
 }
 
+void editor::ProjectSettings::setShadowMemoryMiB(int platform, int mib){
+    if (platform < 0 || platform >= ShadowTiers::PLATFORM_COUNT)
+        return;
+    impl->shadowMemoryMiB[platform] = std::clamp(mib, 0, ShadowTiers::MAX_MEMORY_MIB);
+    if (!impl->settingsSnapshot) ShadowTiers::setPlatformMemoryMiB(platform, impl->shadowMemoryMiB[platform]);
+}
+
+int editor::ProjectSettings::getShadowMemoryMiB(int platform) const{
+    return platform >= 0 && platform < ShadowTiers::PLATFORM_COUNT ? impl->shadowMemoryMiB[platform] : 0;
+}
+
 void editor::ProjectSettings::setLightMode(LightMode mode){
     impl->lightMode = mode;
     // the editor's renderer reads it every frame (LightingTiers::usesTiledLights)
@@ -2609,14 +2622,16 @@ void editor::ProjectSettings::applyNewProjectTerrainDefaults(){
     impl->compressTerrainLayers = true;
 }
 
-void editor::ProjectCook::beginTerrainExport(const std::vector<int>& platforms){
+void editor::ProjectCook::beginTerrainExport(const std::vector<int>& platforms, uint32_t prefabTiers){
     std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
     impl->terrainExportPlatforms = platforms;
+    impl->terrainExportPrefabTiers = prefabTiers;
 }
 
 void editor::ProjectCook::endTerrainExport(){
     std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
     impl->terrainExportPlatforms.reset();
+    impl->terrainExportPrefabTiers = 0;
 }
 
 uint32_t editor::ProjectCook::getGeneratedTerrainTiers() const{
@@ -2627,16 +2642,31 @@ uint32_t editor::ProjectCook::getGeneratedTerrainTiers() const{
     return getShippedTerrainTiers();
 }
 
+uint32_t editor::ProjectCook::getTerrainTiersOf(const EntityRegistry& registry){
+    uint32_t mask = 0;
+    auto terrains = registry.getComponentArray<TerrainComponent>();
+    for (size_t i = 0; i < terrains->size(); i++){
+        switch (terrains->getComponentFromIndex(i).quality){
+            case TerrainQualitySetting::HIGH: mask |= terraincore::terrainQualityBit(terraincore::TerrainQuality::HIGH); break;
+            case TerrainQualitySetting::MEDIUM: mask |= terraincore::terrainQualityBit(terraincore::TerrainQuality::MEDIUM); break;
+            case TerrainQualitySetting::LOW: mask |= terraincore::terrainQualityBit(terraincore::TerrainQuality::LOW); break;
+            default: break;
+        }
+    }
+    return mask;
+}
+
 uint32_t editor::ProjectCook::getShippedTerrainTiers() const{
     if (impl->shipAllTerrainTiers || facade().shaders().scriptsMention("setTerrainQuality") || facade().shaders().scriptsMention("terrainQuality")){
         return terraincore::TERRAIN_ALL_TIERS;
     }
     std::vector<int> platforms;
+    uint32_t mask = 0;
     {
         std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
         if (impl->terrainExportPlatforms) platforms = *impl->terrainExportPlatforms;
+        mask = impl->terrainExportPrefabTiers;
     }
-    uint32_t mask = 0;
     if (platforms.empty()){
         for (terraincore::TerrainQuality tier : impl->terrainQualityTiers){
             mask |= terraincore::terrainQualityBit(tier);
@@ -2647,18 +2677,7 @@ uint32_t editor::ProjectCook::getShippedTerrainTiers() const{
         }
     }
     for (const SceneProject& sceneProject : impl->scenes){
-        if (!sceneProject.scene){
-            continue;
-        }
-        auto terrains = sceneProject.scene->getComponentArray<TerrainComponent>();
-        for (size_t i = 0; i < terrains->size(); i++){
-            switch (terrains->getComponentFromIndex(i).quality){
-                case TerrainQualitySetting::HIGH: mask |= terraincore::terrainQualityBit(terraincore::TerrainQuality::HIGH); break;
-                case TerrainQualitySetting::MEDIUM: mask |= terraincore::terrainQualityBit(terraincore::TerrainQuality::MEDIUM); break;
-                case TerrainQualitySetting::LOW: mask |= terraincore::terrainQualityBit(terraincore::TerrainQuality::LOW); break;
-                default: break;
-            }
-        }
+        mask |= sceneProject.scene ? getTerrainTiersOf(*sceneProject.scene) : sceneProject.terrainTiers;
     }
     return mask;
 }
@@ -4471,7 +4490,7 @@ void editor::ProjectSettings::setAudioSettings(const AudioSettings& settings){
     AudioSystem::configure({impl->audioSettings.maxRealVoices, impl->audioSettings.maxVoices, impl->audioSettings.sampleRate,
                             AudioSystem::outputStageFromName(impl->audioSettings.outputStage),
                             AudioSystem::iosSessionFromName(impl->audioSettings.iosSessionCategory), (uint32_t)impl->audioSettings.seed,
-                            impl->audioSettings.musicGroup});
+                            impl->audioSettings.musicGroup, ::jasperengine::audio::otherAppsFromName(impl->audioSettings.otherApps)});
     AudioMixerDocument::setDefaultOutputGroup(impl->audioSettings.defaultOutputGroup);
     if (mixerChanged || AudioMixer::getPath() != impl->audioSettings.mixer) {
         facade().applyAudioMixer();
@@ -4623,6 +4642,8 @@ void editor::Project::resetPlayAudio(bool starting) const{
     AudioSystem::setGlobalVolume(1.0f);
     // and AudioSystem.outputOffset, a player's calibration
     AudioSystem::setOutputOffset(0.0);
+    // and AudioSystem.otherApps, back to Project Settings > Audio
+    AudioSystem::setOtherApps(::jasperengine::audio::otherAppsFromName(impl->audioSettings.otherApps));
     AudioMixer::setMasterPaused(false);
     AudioMixer::resetRuntime(starting);
     if (starting) AudioMixer::loadRemembered();
@@ -4699,6 +4720,12 @@ void editor::ProjectSettings::setSaveGameSettings(const SaveGameSettings& settin
     }
 }
 
+void editor::ProjectSettings::applyNewProjectSaveLocation(){
+    SaveGameSettings settings = impl->saveGameSettings;
+    if (settings.location == SaveLocation::NotChosen) settings.location = SaveGameSettings::newProjectLocation;
+    setSaveGameSettings(settings);
+}
+
 const std::string& editor::ProjectSettings::getSaveFolderId() const{
     return impl->saveFolderId;
 }
@@ -4723,6 +4750,14 @@ const std::string& editor::ProjectSettings::getWebSaveFolderBefore() const{
 void editor::ProjectSettings::setWebSaveFolder(const std::string& id, const std::string& before){
     impl->webSaveFolder = id;
     impl->webSaveFolderBefore = id.empty() ? std::string() : before;
+}
+
+bool editor::ProjectSettings::isCompiledGameBuilt() const{
+    return impl->compiledGameBuilt;
+}
+
+void editor::ProjectSettings::setCompiledGameBuilt(bool built){
+    impl->compiledGameBuilt = built;
 }
 
 const editor::ShaderCreationProjectSettings& editor::ProjectShaders::getShaderCreationSettings() const{
@@ -5545,6 +5580,8 @@ struct editor::Project::ShaderKeyPrefabs {
     const Project* project = nullptr;
     std::vector<ShaderVariantContent> prefabContents;
     ScriptedSSAO scriptedSSAO;
+    // the tiers their Terrains' own Quality asks for (ProjectCook::getTerrainTiersOf)
+    uint32_t terrainTiers = 0;
     std::vector<std::unique_ptr<EntityRegistry>> fileRegistries;
     std::vector<std::shared_ptr<Scene>> previewScenes;
     std::set<fs::path> loadedBefore;
@@ -5713,7 +5750,14 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
             impl->shaderKeyPreviews.prefabs.emplace(path, std::move(stamp));
         }
     }
+    for (const ShaderVariantContent& content : prefabContents) {
+        if (content.registry) gathered->terrainTiers |= ProjectCook::getTerrainTiersOf(*content.registry);
+    }
     return gathered;
+}
+
+uint32_t editor::ProjectShaders::prefabTerrainTiers() const {
+    return gatherShaderKeyPrefabs()->terrainTiers;
 }
 
 uint64_t editor::Project::Impl::shaderKeyPreviewInputs() const {
@@ -5777,7 +5821,8 @@ void editor::ProjectShaders::collectRequiredShaderKeys(const SceneProject* scene
     const bool scriptsPost = scriptsSetPostProcessing();
     ShaderVariantCollector::collectScene(sceneProject->scene, sceneContent, prefabContents, keys, facade().getProjectPath(), scriptsSetLightCapacity(),
                                          scriptsPost, scriptsPost ? scriptsPostProcessingFields() : std::vector<std::string>(),
-                                         scriptsSetShadowQuality(), scriptsMention("litQuality"), facade().settings().getMobilePbrTier(), facade().cook().getShippedTerrainTiers(),
+                                         scriptsSetShadowQuality(), scriptsMention("litQuality"), facade().settings().getMobilePbrTier(),
+                                         facade().cook().getShippedTerrainTiers() | prefabs.terrainTiers,
                                          scriptsSetLight2D(), scriptsMention("Outline"), prefabs.scriptedSSAO);
     // a fluid a script makes (FluidSimulation in Lua or C++) needs its programs too
     if (scriptsMention("FluidSimulation"))
@@ -6332,6 +6377,8 @@ bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene,
             });
         }
 
+        if (loadSceneData) impl->notices.raise(*this, "character-interpolation-none");
+
         // The path answers again, so it is no longer one the project only knows by
         // name. Reordering invalidates targetScene, which must not be used after.
         const fs::path loadedPath = targetScene->filepath;
@@ -6682,7 +6729,9 @@ void editor::Project::closeScene(uint32_t sceneId, bool systemClose) {
             saveWorkspaceFile();
         }
     }
-    // the closed scene's memory goes back to the system
+    // the closed scene's memory goes back to the system, its picking trees and mesh levels too
+    PickCache::get().clearUnused();
+    MeshLodPool::clearUnused();
     memory::requestHeapTrim();
 }
 
@@ -8032,6 +8081,7 @@ void editor::Project::Impl::resetConfigs() {
     facade().settings().setDeviceSettings(DeviceSettings());
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++){
         facade().settings().setShadowTier(platform, ShadowTiers::defaultTier(platform));
+        facade().settings().setShadowMemoryMiB(platform, 0);
     }
     facade().settings().setLightMode(ProjectSettings::defaultLightMode);
     facade().settings().setThreadingSettings(ThreadingProjectSettings());
@@ -8045,6 +8095,7 @@ void editor::Project::Impl::resetConfigs() {
     facade().settings().setSaveGameSettings(SaveGameSettings());
     facade().settings().setSaveFolderId("");
     facade().settings().setWebSaveFolder("");
+    facade().settings().setCompiledGameBuilt(false);
     windowMode = ProjectSettings::defaultWindowMode;
     windowWidth = ProjectSettings::defaultWindowWidth;
     windowHeight = ProjectSettings::defaultWindowHeight;
@@ -8890,6 +8941,7 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
         facade().refreshTrustedRoots();
         // T3 R51: a new project starts on the recommended tiers
         facade().settings().applyNewProjectTerrainDefaults();
+        facade().settings().applyNewProjectSaveLocation();
         // PlayerPrefs are the project's (.jasperengine/user/rundata): read from the new one
         UserSettingsStore::instance().unload();
         // and the SaveGame slots (rundata/saves): the store flushes and opens the new folder
@@ -9088,11 +9140,20 @@ namespace {
 
 }
 
-bool editor::Project::storeSaveFolderId(const std::string& id, bool fromName) {
-    settings().setSaveFolderId(id, fromName);
-    std::vector<std::pair<std::string, std::string>> added = {{"saveFolder", "\"" + id + "\""}};
-    if (fromName) added.emplace_back("saveFolderFromName", "true");
-    return impl->storeRootKeys(added, "The save folder \"" + id + "\"");
+bool editor::Project::storeSaveFolder(const std::string& id, bool fromName, bool compiled) {
+    std::vector<std::pair<std::string, std::string>> added;
+    const bool newFolder = settings().getSaveFolderId().empty();
+    if (newFolder) {
+        settings().setSaveFolderId(id, fromName);
+        added.emplace_back("saveFolder", "\"" + id + "\"");
+        if (fromName) added.emplace_back("saveFolderFromName", "true");
+    }
+    if (compiled && !settings().isCompiledGameBuilt()) {
+        settings().setCompiledGameBuilt(true);
+        added.emplace_back("compiledGameBuilt", "true");
+    }
+    // (what a compiled build left is only for a reminder)
+    return impl->storeRootKeys(added, newFolder ? "The save folder \"" + id + "\"" : "") && newFolder;
 }
 
 bool editor::Project::storeWebSaveFolder(const std::string& id, const std::string& before) {
@@ -9103,28 +9164,23 @@ bool editor::Project::storeWebSaveFolder(const std::string& id, const std::strin
 }
 
 bool editor::Project::Impl::storeRootKeys(const std::vector<std::pair<std::string, std::string>>& added, const std::string& what) {
-    if (projectPath.empty() || settingsSnapshot) return false;
+    if (added.empty() || projectPath.empty() || settingsSnapshot) return false;
     const fs::path file = projectPath / "project.yaml";
-    const std::string kept = what + " is not in project.yaml yet, so a later change of the identifier or the name "
-                             "would give the game another one: save the project (File > Save Project). ";
-    std::string text;
-    if (facade().isProjectFileReplaced() || !DocumentFiles::readBytes(file, text)) {
-        Out::warning("%s", (kept + "Another program changed the file, or it cannot be read.").c_str());
+    const auto notStored = [&](const std::string& why) {
+        if (!what.empty())
+            Out::warning("%s is not in project.yaml yet, so a later change of the identifier or the name would give the game another one: "
+                         "save the project (File > Save Project). %s", what.c_str(), why.c_str());
         return false;
-    }
+    };
+    std::string text;
+    if (facade().isProjectFileReplaced() || !DocumentFiles::readBytes(file, text)) return notStored("Another program changed the file, or it cannot be read.");
     text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
     text = withRootKeys(text, added);
-    if (text.empty()) {
-        Out::warning("%s", (kept + "No line can be added to it.").c_str());
-        return false;
-    }
+    if (text.empty()) return notStored("No line can be added to it.");
     // the editor's own project.yaml, as saveProjectFile writes it
     safewrite::EditorInternal ownProjectFile(file);
     const io::WriteResult written = DocumentFiles::write(file, FileUtils::withLineEndings(file, text));
-    if (!written.ok()) {
-        Out::warning("%s", (kept + written.message).c_str());
-        return false;
-    }
+    if (!written.ok()) return notStored(written.message);
     projectFileSha1 = projectYamlSha1(text);
     return true;
 }
@@ -9452,6 +9508,7 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
         }
 
         impl->projectPath = path;
+        settings().setCompiledGameBuilt(false);
         // the copy may become another game, whose players' saves have no place in this one's folder
         if (const std::string folder = settings().getSaveFolderId(); !folder.empty()) {
             settings().setSaveFolderId("");
@@ -9629,6 +9686,7 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         impl->projectLoadReport = std::move(projectReport);
         logLoadReport(impl->projectLoadReport);
         impl->notices.load(*this, projectDocument.migration.versionRead, projectNode);
+        impl->notices.raise(*this, "character-interpolation-none");
         setUnresolvedSceneStates(workspace.statesForUnresolvedScenes(this));
 
         // unlike the other settings it applies while editing too, textures are shared with Play
@@ -10099,6 +10157,7 @@ bool editor::Project::Impl::prepareSceneSave(SceneProject* sceneProject, const s
     // the variants of a fork whose files are gone: the export could only fail building them
     facade().shaders().dropDeadForkKeys(shaderKeys);
     sceneProject->shaderKeys = std::move(shaderKeys);
+    sceneProject->terrainTiers = ProjectCook::getTerrainTiersOf(*sceneProject->scene);
 
     // paths assigned since the last save get their assets' GUIDs (S04); a background save
     // had it done before it became one (resolving may reload what a moved path feeds)

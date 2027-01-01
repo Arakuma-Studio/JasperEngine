@@ -108,8 +108,8 @@ only a phone's camera cutout covers, in `notes`:
 fork left out), `W-UNREADABLE-FOLDER`, `W-SCRIPT-SHADER-VARIANTS` (`graphics.runtime_shaders` off and
 a script can make objects whose shader variants the build may lack: `next` names the three fixes),
 `W-SCENE-UNREADABLE` (built without a scene whose file cannot be read; a file damaged since the project opened fails the build without `allow_missing_assets`),
-and one code for each other thing left out or shipped as it is; a note when D3D11 shaders ship as HLSL source (built off
-Windows). A failed build's message names what failed: the file a copy or write could not make, or
+`W-D3D11-SOURCE` (built off Windows: a player's first start compiles the shaders; tell the user), and one
+code for each other thing left out or shipped as it is. A failed build's message names what failed: the file a copy or write could not make, or
 the first compiler error (`errors[]` lists them with file and line). `output_dir` inside the
 project (or its assets or Lua folder) is refused, except below a hidden folder or `build/`. A web
 build's page is `index.html`.
@@ -161,8 +161,9 @@ The loop on an Android device or emulator, an iOS Simulator (a Mac with Xcode) o
    (`device.installed: "patched"`); when it cannot, it installs in full and `next` says why.
 3. `read_console categories:["device"]` reads the game's log (`[<device>] <line>`).
 4. `run_build device:"<id>"` runs the recorded build on the device for `seconds` with `args`,
-   `fixed_fps`, `quit_after`, `after_ready`, and returns `log`, `errors`, `crashed`, `fatal_lines`
-   and the device's screenshot; `keep_running` leaves it running. `input` is desktop-only: drive a
+   `fixed_fps`, `quit_after`, `after_ready`, and returns `log`, `errors`, `crashed`, `fatal_lines`,
+   the phone's `gpu` (`core` is its malioc name, `null` for no Mali) and its screenshot;
+   `keep_running` leaves it running. `input` is desktop-only: drive a
    device's game from Lua or its arguments.
 5. A game left running (`keep_running: true`, or Build And Run) takes console lines:
    `eval_lua {command: "differences", device: "<id>"}` returns the device's result (a development
@@ -187,6 +188,10 @@ Every export writes `build-report.json` and a copy in the project's history (10 
 - Size budgets: `set_project_settings {values: {"player.size_budgets": [{platform, category,
   limit_mb}], "player.size_budget_action": "warn"|"fail"}}`. Over a limit the build warns
   `W-SIZE-BUDGET` (or fails with `fail`); the report's `budgets` has the rows.
+- The game looks or plays differently on the build's platform: the report's `device_differences` has both
+  values and the project setting of each. A build warns `W-TEXTURE-MEMORY`, `W-TERRAIN-WORLD-MEMORY` or
+  `W-VOXEL-EDIT-MEMORY` for the scene furthest over the platform's limit; from 80% of it, the same text is in `notes`.
+  `scene_memory` has every scene's bytes and largest asset, the nearest its limit first.
 
 ## Build Profiles (group `shipping`)
 

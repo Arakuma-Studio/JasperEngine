@@ -81,6 +81,12 @@ namespace jasperengine{
         // skipped and counted). `bindings` becomes true when they went to another page: a draw that
         // has bindings (`hasBindings`) then applies them again
         static bool reserveDescriptorBytes(bool& bindings, bool hasBindings);
+        // For what the editor draws again in the frame (SokolDrawCoverage), inside its pass: room for a
+        // uniform block, and for the descriptor sets of the draw about to be drawn (its pipeline and
+        // uniforms applied, its bindings after this). The buffers grow for it as for the frame's own
+        // draws, but nothing refused is counted or logged as the scene's
+        static bool reserveReplayUniforms(uint32_t size);
+        static bool reserveReplayDescriptors(bool hasBindings);
 
         // The pipeline and bindings the current pass applied last (render thread, every draw
         // path): a draw with the same skips the sokol call, which on D3D11 sets every state again

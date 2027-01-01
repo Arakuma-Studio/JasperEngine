@@ -64,6 +64,12 @@ namespace jasperengine {
         static void setPlatformTier(int platform, ShadowTier tier);
         static ShadowTier getPlatformTier(int platform);
         static constexpr int PLATFORM_COUNT = 6;
+        // the project's shadow memory of a platform in MiB (graphics.shadowMemoryMiB.<platform>), 0 for the
+        // tier's own, set as the tier is; and what a platform's scenes may use at a tier, in bytes
+        static constexpr int MAX_MEMORY_MIB = 2048;
+        static void setPlatformMemoryMiB(int platform, int mib);
+        static int getPlatformMemoryMiB(int platform);
+        static uint64_t memoryBytes(ShadowTier tier, int platform);
 
         // Whether a tier filters with the High filters (the Vogel disk, PCSS), which only the
         // mesh variants with ShaderPool::getShadowsHQProperty ('Shq') have

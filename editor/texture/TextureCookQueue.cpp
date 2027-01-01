@@ -532,15 +532,33 @@ bool TextureCookQueue::settingsOf(const std::string& assetPath, TextureImportSet
 bool TextureCookQueue::processingFor(const std::string& assetPath, TextureProcessing& out){
     if (!project || !isCookableTexture(assetPath) || isEditorDerived(assetPath))
         return false;
+    const bool painted = isTerrainMapInEdit(assetPath);
     TextureImportSettings settings;
-    if (!settingsOf(assetPath, settings))
-        return false;
+    if (!settingsOf(assetPath, settings)){
+        if (!painted)
+            return false;
+        out = TextureProcessing();
+        out.maxSize = 0;
+        return true;
+    }
     TextureProjectSettings projectCopy;
     {
         std::lock_guard<std::mutex> lock(mutex);
         projectCopy = projectSettings;
     }
-    out = settings.resolve(getViewFamily(), projectCopy).processing();
+    const TextureProcessing resolved = settings.resolve(getViewFamily(), projectCopy).processing();
+    if (!painted){
+        out = resolved;
+        return true;
+    }
+    // A stroke edits these pixels and they are written back to the file: every texel of it, as it is. Max
+    // Size, the type and its channel are for the cook, which a build ships; here, only how it is sampled
+    out = TextureProcessing();
+    out.maxSize = 0;
+    out.srgb = resolved.srgb;
+    out.mipmaps = resolved.mipmaps;
+    out.mipFilter = resolved.mipFilter;
+    out.keepSourceChannels = resolved.keepSourceChannels;
     return true;
 }
 

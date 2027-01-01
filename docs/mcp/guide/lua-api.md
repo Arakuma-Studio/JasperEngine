@@ -980,13 +980,15 @@ if not ok then Log.warn("save failed: " .. err) end
 local state = Json.readFile("data://garden.json") or {coins = 0, plots = {}}
 ```
 
-Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; a prebuilt
-desktop player its working directory (`run_build`'s: the build's folder); desktop Compile
-builds a per-user folder named by Project Settings `player.saved_data.save_folder` (the first
-desktop build stores the identifier, else the project's name): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`), Windows
-`%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (`SaveGame` slots and
-`UserSettings.xml` of the game's prebuilt builds are copied over once; other files they
-wrote are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
+Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; a desktop
+game with Project Settings `player.saved_data.save_location` `user_folder` (new projects), and
+every desktop Compile build, a per-user folder; a prebuilt desktop player of a project that
+has not chosen, its working directory (`run_build`'s: the build's folder). The per-user folder
+is named by Project Settings `player.saved_data.save_folder` (the first desktop build stores
+the identifier, else the project's name): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`),
+Windows `%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (`SaveGame` slots and
+`UserSettings.xml` of the game's prebuilt builds are copied over once; other files they wrote
+are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
 
 Web: files persist in IndexedDB. `File.writeText`, `Json.writeFile` and `File.remove` store
 within half a second (and when the tab is hidden); `System.syncFileSystem()` stores now.
@@ -1319,7 +1321,8 @@ Component path fields (`AudioSource.filename`, `Model.filename`...) stay plain s
 `getSceneId(name)`, `getSceneName(id)`, `getSceneNames()`, `getScenePtr(id)`,
 `clearAll()`. Properties (ro unless noted): `sceneCount`, `currentSceneId`,
 `currentSceneName`, `loadPending`, `loadingSceneId`, `loading`, `loadingProgress`,
-`loadingDelay` (rw), `loadingTimeout` (rw), `persistentScene` (the DontDestroyOnLoad scene, nil
+`loadingDelay` (rw), `loadingTimeout` (rw), `shaderLoadingBar` (rw, the bar of a
+Windows game whose load compiles shaders), `persistentScene` (the DontDestroyOnLoad scene, nil
 until the first `DontDestroyOnLoad`). `moveGameObjectToScene(obj, scene)` (2.8.1).
 With a loading scene (Project Settings > Loading), it covers the game's start scene too: the start
 loads under it from the first frame, so the loading scene's scripts start first.
@@ -1514,7 +1517,8 @@ The other subsystems (from `self.scene:getActionSystem()`, `getMeshSystem()`, ..
 
 `AudioSystem` (static): `AudioSystem.stopAll()`, `pauseAll()` / `resumeAll()` (the mixer's Master
 bus holds, as in the app pause but apart from it; a source a script paused stays paused), `AudioSystem.globalVolume` (rw,
-= `AudioListener.volume`), `preload(path [, loadType])` (decode or open a clip ahead; held until
+= `AudioListener.volume`), `AudioSystem.otherApps` (rw, `AudioOtherApps.PlatformDefault`, `Mix`, `TakeOver`, `LowerOthers`: the player's
+music on Android and iOS, jasper://docs/audio), `preload(path [, loadType])` (decode or open a clip ahead; held until
 `unload` or the editor's Play stop), `unload(path [, loadType])` (Unity's UnloadAudioData: the preload pin goes and the cached
 copies nothing holds drop; returns how many; a held clip goes at its release), `getLoadState(path [,
 loadType])` (`AudioLoadState.*` of a clip in the cache: a preload turns Loaded or Failed by itself), `isOutputAvailable()` (false without an audio device: sounds still mix, meters still read),
@@ -1959,6 +1963,7 @@ for _, pass in ipairs(Profiler.frameStats().gpuPasses or {}) do Log.info(pass.na
 local garbage = Profiler.frameStats().gcAllocBytes -- while recording: the Lua memory the last frame allocated
 local load = Profiler.lastLoadTiming()       -- {kind, scene, firstFrameMs, totalMs?, mainStallMs?, settledMs?, phases?} or nil
 local r = scene:getRenderStats()             -- by pass: mainDrawCalls, shadowDrawCalls, mainTriangles, instancedDraws...
+                                             -- msaaRequested, msaaSamples: MSAA asked for, and what the device draws with
 ```
 
 - Samples nest. An `endSample` without its `beginSample` is ignored (logged once). An error in
@@ -4077,7 +4082,8 @@ previews), `randomStart` (each new run starts at a random point of one cycle, ov
 `startOffset`: copies of a looping tween or Animation stop moving in lockstep; the same every
 playthrough), `weight`; `setTarget(gameObjectOrEntity)`. A child of an Animation keeps its own
 offset across the Animation's loops; a Particle System's controller ignores both (its Start Delay
-and Prewarm do that).
+and Prewarm do that). A Sprite Animation with Loop off plays once in an Animation, and once in each
+turn of a looping one, then holds its last frame.
 `stop()` also cancels a `start()` asked for earlier in the same frame.
 
 Tween (Action): rw `duration`, `loop`, `pingPong` (forward and then back, in twice the
@@ -4750,6 +4756,7 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `AudioSourceState` | `Playing`, `Paused`, `Stopped` |
 | `AudioSourceAttenuation` | `NO_ATTENUATION`, `INVERSE_DISTANCE`, `LINEAR_DISTANCE`, `EXPONENTIAL_DISTANCE` |
 | `AudioLoadType` | `Auto`, `DecompressOnLoad`, `CompressedInMemory`, `Streaming` |
+| `AudioOtherApps` | `PlatformDefault`, `Mix`, `TakeOver`, `LowerOthers` |
 | `AudioLoadState` | `Unloaded`, `Loading`, `Loaded`, `Failed` |
 | `AnchorPreset` | `NONE`, `TOP_LEFT`, `TOP_RIGHT`, `BOTTOM_LEFT`, `BOTTOM_RIGHT`, `CENTER_LEFT`, `CENTER_TOP`, `CENTER_RIGHT`, `CENTER_BOTTOM`, `CENTER`, `LEFT_WIDE`, `TOP_WIDE`, `RIGHT_WIDE`, `BOTTOM_WIDE`, `VERTICAL_CENTER_WIDE`, `HORIZONTAL_CENTER_WIDE`, `FULL_LAYOUT` |
 | `PivotPreset` | `CENTER`, `TOP_CENTER`, `BOTTOM_CENTER`, `LEFT_CENTER`, `RIGHT_CENTER`, `TOP_LEFT`, `BOTTOM_LEFT`, `TOP_RIGHT`, `BOTTOM_RIGHT` |

@@ -8,6 +8,7 @@
 // (content-bundles R12), whatever else the build holds. A background save leaves its scene's cook
 // to the cook pass (#1431).
 
+#include "BackgroundSlots.h"
 #include "asset/FileOpsTestProject.h"
 
 #include <gtest/gtest.h>
@@ -32,6 +33,7 @@
 #include "subsystem/MeshSystem.h"
 #include "io/AtomicFile.h"
 #include "serialization/CookedScene.h"
+#include "support/JobsTestUtil.h"
 #include "support/PosixCompat.h"
 #include "support/QueuedEditorHost.h"
 #include "util/ParticleMigrationReport.h"
@@ -1944,6 +1946,8 @@ TEST_F(SceneSaveWhileEditingTest, AReadFromBeforeABackgroundSaveIsNotCooked) {
     // the job's slots held: the pass's first step leaves its read waiting, whatever its budget
     const OneNodeAStep budget;
     jobs::BackgroundGate& gate = jobs::system().getGate();
+    // (a job that just ended may not have given its slot back yet: it would leave one free below)
+    ASSERT_TRUE(jasperengine::test::waitForFreeBackgroundSlots(testsupport::hangGuardSeconds()));
     int held = 0;
     while (gate.tryAcquire(jobs::GateClass::Default)) held++;
     project->cook().updateGeneratedSources();

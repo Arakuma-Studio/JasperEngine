@@ -248,6 +248,11 @@ bool isPlayerData(const std::string& name){
     return name == SAVES || name == SETTINGS || name.rfind(".jasperengine-", 0) == 0;
 }
 
+std::string perUserId(const std::string& compiledId){
+    if (!compiledId.empty()) return compiledId;
+    return platformConfig().saveLocation == "user" ? platformConfig().userDataId : std::string();
+}
+
 std::string openForGame(const std::string& id, const std::string& folder, const std::string& gameFolder){
     // saves name the game that wrote them (SaveGameStore)
     platformConfig().userDataId = id;

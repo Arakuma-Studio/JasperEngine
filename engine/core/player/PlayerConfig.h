@@ -88,6 +88,8 @@ namespace jasperengine::player {
         // The id its saves carry on desktops, so that a Compile build of the game knows them (its per-user folder
         // has that name, Exporter::desktopDataIdentifier); "" in a game.json of an older editor
         std::string userDataId;
+        // Player > Saved Data > Save Location on desktops: "user"; "" not chosen
+        std::string saveLocation;
 
         // canvas
         unsigned int canvasWidth = 1000;
@@ -108,6 +110,7 @@ namespace jasperengine::player {
         float loadingDelay = 0.0f;
         float loadingTimeout = 5.0f;
         bool asyncLoading = false;
+        bool shaderLoadingBar = true;      // written only when off
 
         ThreadingSettings threading;
         uint32_t particleWorldBudget = 0;   // 0: the platform's default
@@ -156,6 +159,8 @@ namespace jasperengine::player {
         pixelart::TransitionDefaults transitions;
         // per ShadowTiers platform
         std::array<ShadowTier, ShadowTiers::PLATFORM_COUNT> shadowTiers{};
+        // MiB per ShadowTiers platform, 0 the tier's: "shadowMemoryMiB", written when one is set
+        std::array<int, ShadowTiers::PLATFORM_COUNT> shadowMemoryMiB{};
         // the build holds the High shadow filters for every backend it ships
         // (ShadowTiers::setHighFiltersCooked); written only when it does
         bool highShadowFilters = false;
@@ -207,6 +212,8 @@ namespace jasperengine::player {
         int audioSampleRate = 0;
         std::string audioOutputStage = "roundoff";
         std::string audioIosSession = "default";
+        // Audio > Audio With Other Apps (audio::otherAppsFromName)
+        std::string audioOtherApps = "platform";
         // the group music plays through when nothing names one ("" = Master)
         std::string audioMusicGroup;
         // MiB unused clips stay cached (SoundPool::setUnusedBudget)
