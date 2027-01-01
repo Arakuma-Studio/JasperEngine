@@ -280,6 +280,18 @@ struct DeviceComparePlan {
     }
 };
 
+std::optional<CostDevice> comparedPhone(const fs::path& internalDir, const std::string& device) {
+    const platform::DeviceRecords records = platform::DeviceRecords::load(internalDir);
+    const platform::DeviceRecords::LastGpu& last = records.lastGpu;
+    if (last.name.empty()) return std::nullopt;
+    if (!device.empty() && device != "auto") {
+        const platform::DeviceRecord* record = records.find(device);
+        if (!record || record->name != last.device) return std::nullopt;
+    }
+    DeviceTier tier = DeviceTier::Medium;
+    return DeviceNames::tierFromName(last.tier.c_str(), tier) ? CostDevice(last.name, tier) : CostDevice(last.name);
+}
+
 std::shared_ptr<const DeviceComparePlan> planDeviceCompare(Project* project, const std::string& shader, ShaderType type, const DeviceCompareRequest& request,
                                                            std::string& error) {
     auto plan = std::make_shared<DeviceComparePlan>();

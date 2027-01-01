@@ -147,6 +147,8 @@ namespace jasperengine{
         // device creation, or what setTextureFormatSupportOverride says (spec S14 R15)
         static bool isTextureFormatSupported(GpuTextureFormat format);
         static TextureFormatSupport getTextureFormatSupport();
+        // false while no format reads as supported because the view does not exist yet
+        static bool areTextureFormatsKnown();
         // tests fake a device ("no BPTC"), the editor's Game view simulates a platform; null
         // returns to the device's answer
         static void setTextureFormatSupportOverride(const TextureFormatSupport* support);
@@ -179,6 +181,8 @@ namespace jasperengine{
         // nothing on the other backends, whose releases wait for the GPU themselves
         static void waitGpuIdle();
         static void shutdown();
+        // before the last shutdown of a process: it does not wait for a shader that compiles (D3D11)
+        static void setProcessEnding();
 
         // logs "Frame stats (frame N): ..." with the GPU work of the last committed frame and
         // the live GPU resources, in the render thread's order (JASPERENGINE_FRAME_STATS=1;

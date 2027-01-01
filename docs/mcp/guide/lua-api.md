@@ -611,7 +611,7 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 | `setTextureQuality(q)`, `getTextureQuality()` | static fn | 0 (full) to 3 (an eighth): top mips dropped from streamable textures at load (Unity's Global Mipmap Limit); sprites and UI keep theirs. The export sets the platform's from Project Settings > Texture |
 | `setTextureMemoryBudget(mb)`, `getTextureMemoryBudget()`, `getTextureMemoryUsage()` | static fn | MB of resident textures (0 = unlimited); over it the largest streamable textures drop mips (each keeps 64 px). Usage is in bytes |
 | `setTextureLowMemoryFallback(bool)`, `isTextureLowMemoryFallback()` | static fn | RGB565 / RGBA4444 instead of RGBA8 when a GL device samples none of a texture's formats |
-| `isTextureFormatSupported(name)` | static fn | `"BC7"`, `"ASTC_6x6"`, `"ETC2_RGBA8"`...: the GPU samples it with filtering (`jasper://docs/textures`) |
+| `isTextureFormatSupported(name)` | static fn | `"BC7"`, `"ASTC_6x6"`, `"ETC2_RGBA8"`...: the GPU samples it with filtering (`jasper://docs/textures`). Ask in `start` or later: in the first scene's `init` the device is not known yet, and it answers false with a warning |
 | `useDegrees` | rw | default `true`: all engine angles are degrees |
 | `scene` | rw | main scene (also `Engine.getScene()`, `Engine.setScene(s)`) |
 | `getMainScene()`, `getLastScene()`, `addSceneLayer(s)`, `removeScene(s)`, `removeAllSceneLayers()`, `removeAllScenes()`, `isSceneRunning(s)`, `executeSceneOnce(s)`, `hasScenesToExecuteOnce()` | static fn | multi-scene control |
@@ -1183,6 +1183,9 @@ subfolder). Use it for shared helper modules.
 | `Device.onThermalStateChanged` | event | `function(state)` |
 | `Device.onLowMemory` | event | a low-memory warning was handled (caches cleared, streamed textures a mip lower) |
 | `Device.gpuQuirks`, `Device.gpuDriver` | ro | the names of the GPU quirks in effect (driver workarounds; no setter), and the driver's version |
+
+Read `Device.tier`, `tierReason`, `tierApplied`, `gpuName`, `gpuQuirks` and `gpuDriver` in `start` or later:
+in the first scene's `init` and `onEnable` the GPU is not known yet, and they answer with defaults and one warning.
 
 ```lua
 Device.onThermalStateChanged = function(state)
@@ -1975,7 +1978,8 @@ local r = scene:getRenderStats()             -- by pass: mainDrawCalls, shadowDr
   `get_gpu_passes`, `Profiler.gpuTiming` is true); GPU times arrive a few frames late.
 - `Profiler.gpuTiming = true` keeps GPU timing on until it is set false or the game stops; while it
   is on, `frameStats().gpuPasses` lists `{name, ms}` per pass of the newest timed frame (the names
-  `get_gpu_passes` gives). Where the backend has no GPU timer it stays false, with one warning.
+  `get_gpu_passes` gives). Where the backend has no GPU timer it stays false, with one warning;
+  so it does in the first scene's `init`: set it in `start` or later.
 - `frameStats().gcAllocBytes` and `gcAllocCalls` are there only while the profiler records: the
   Lua memory the last recorded frame allocated and its new allocations (GC Alloc).
 - `Profiler.lastLoadTiming()` is the last scene load (from `SceneManager.loadScene`) or startup
@@ -4256,6 +4260,8 @@ resolutions, `simulationRate`, `maxSubsteps`, `splatRadius`).
 | `reset()` | restarts at the next frame: zero fields, the seed, the start burst |
 | `applyPreset(id)` / `getPreset()` | `"default"`, `"mobile"`, `"smoke"`, `"ink"`, `"calm-water"`, `"psychedelic"`; sets the solver and look fields only (false: unknown id) |
 | `FluidSimulation.getPresetIds()` | static: the preset ids, in order |
+| `FluidSimulation.isSupported()` | static: false where the device cannot render to half floats (nothing is drawn). Ask in `start` or later: in the first scene's `init` the device is not known yet, and it answers true with a warning |
+| `fallbackObject` | a GameObject or nil: left inactive, the running game activates it where fluids are not supported |
 | `getStats()` | `FluidStats`: `steps`, `time`, `splats`, `simWidth`, `simHeight`, `dyeWidth`, `dyeHeight`, `gpuBytes`, `passesLastFrame`, `seed`, `shadingActive`, `bloomActive`, `sunraysActive`, `manualFiltering`, `compactFormats` (the device fallbacks in use), `outputWidth`, `outputHeight`, `targetFailures` (bloom or sunrays targets the device could not make: that feature is off, `getError()` says why), `drawn` (the last frame drew the output) |
 | `getTexture()` | the output `Texture` (RGBA8) |
 | `getFluidSimulationComponent()` | the raw component (no validation) |

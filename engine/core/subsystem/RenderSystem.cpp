@@ -86,6 +86,7 @@
 #include "component/TilemapComponent.h"
 #include "component/Transform.h"
 #include "component/VertexAnimatorComponent.h"
+#include "component/VolumetricCloudsComponent.h"
 #include "component/CanvasGroupComponent.h"
 #include "texture/Texture.h"
 #include "texture/TexturePrepare.h"
@@ -3309,6 +3310,12 @@ FogComponent* RenderSystem::viewFogLook(const Vector3& camera){
     return &fogLook->view.resolved;
 }
 
+const FogComponent* RenderSystem::currentFogLook() const{
+    if (fogLook && frameFog == &fogLook->frame.resolved)
+        return frameFog;
+    return scene->findComponentFromIndex<FogComponent>(0);
+}
+
 bool RenderSystem::loadAndProcessFog(){
 
     FogComponent* fog = scene->findComponentFromIndex<FogComponent>(0);
@@ -4204,14 +4211,27 @@ bool RenderSystem::isBuiltinLit(const std::string& shader){
     return shader.empty() || ShaderReference::getBase(shader) == ShaderReference::BUILTIN_LIT;
 }
 
+namespace {
+
+    // a feature of the built-in Lit ("builtin:lit#..." too) that a fork of it without a manifest takes
+    // by a define of its .frag
+    bool litTakes(const std::string& shader, bool ShaderManifest::* forkDefines){
+        if (RenderSystem::isBuiltinLit(shader))
+            return true;
+        if (ShaderReference::isLibrary(shader))
+            return false;
+        const std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get(shader);
+        return manifest && !manifest->present && (*manifest).*forkDefines;
+    }
+
+}
+
 bool RenderSystem::supportsStochasticTiling(const std::string& shader){
-    // the built-in Lit, its S11 lobe/quality variants ("builtin:lit#...") too
-    if (isBuiltinLit(shader))
-        return true;
-    if (ShaderReference::isLibrary(shader))
-        return false;
-    const std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get(shader);
-    return manifest && !manifest->present && manifest->litStochasticParams;
+    return litTakes(shader, &ShaderManifest::litStochasticParams);
+}
+
+bool RenderSystem::supportsDirectionalOnly(const std::string& shader){
+    return litTakes(shader, &ShaderManifest::litDirectionalVariant);
 }
 
 bool RenderSystem::checkPBRTextures(const MeshShaderEnvironment& environment, const SubmeshShaderInputs& inputs){
@@ -4280,6 +4300,35 @@ MeshShaderEnvironment RenderSystem::getMeshShaderEnvironment() const{
     environment.pixelSnap = pixelSnapVariants;
     environment.cavityNormals = cavityNormalPrograms;
     return environment;
+}
+
+MeshShaderEnvironment RenderSystem::resolveMeshShaderEnvironment() const{
+    MeshShaderEnvironment environment = getMeshShaderEnvironment();
+    // getMeshShaderEnvironment asks the tiers for the rest
+    const LightingVariants variants = resolveLightingVariants();
+    environment.tiledLights = variants.tiled;
+    environment.capsuleShadows = variants.capsules;
+    environment.contactShadows = variants.contact;
+    environment.shadowsHQ = usesHighShadowFilters(resolveShadowTier());
+    environment.postColor = resolvePostProcessingTiers().tailColor;
+    environment.fogSlices = AtmosphereRenderer::marchesFogSlices(atmosphere.volumetricFogQuality(currentFogLook()));
+    return environment;
+}
+
+std::vector<ShaderType> RenderSystem::resolveAtmospherePasses() const{
+    const FogComponent* look = currentFogLook();
+    const bool clouds = scene->getComponentArray<VolumetricCloudsComponent>()->size() > 0 && atmosphere.drawsClouds();
+    return AtmosphereRenderer::passShaderTypes(look && look->type == FogType::HEIGHT,
+                                               atmosphere.volumetricFogQuality(look) != AtmosphereQuality::OFF, clouds);
+}
+
+SubmeshShaderVariant RenderSystem::getLoadedSubmeshVariant(Entity entity, const MeshComponent& mesh, unsigned int index,
+                                                           const MeshShaderEnvironment& environment, bool extraPass) const{
+    const SubmeshShaderInputs inputs = getCurrentSubmeshInputs(entity, mesh, index, scene->findComponent<TerrainComponent>(entity),
+                                                               scene->findComponent<InstancedMeshComponent>(entity),
+                                                               scene->findComponent<MirrorComponent>(entity) != nullptr,
+                                                               scene->getDefaultCustomShader(ShaderType::MESH));
+    return getSubmeshShaderVariant(environment, extraPass ? getExtraPassShaderInputs(inputs, mesh.submeshes[index].material.extraPass) : inputs);
 }
 
 bool RenderSystem::isPixelArtDrawable(Entity entity) const{
@@ -4507,7 +4556,7 @@ SubmeshShaderInputs RenderSystem::getExtraPassShaderInputs(const SubmeshShaderIn
     SubmeshShaderInputs inputs = submeshInputs;
     inputs.manifest = findManifest(pass.shader);
     inputs.stochasticShader = supportsStochasticTiling(pass.shader);
-    inputs.builtinLit = isBuiltinLit(pass.shader) && !inputs.manifest;
+    inputs.directionalOnlyShader = supportsDirectionalOnly(pass.shader);
     inputs.features = inputs.manifest ? ShaderReference::getEnabledFeatures(pass.shader, pass.shaderFeatures) : std::vector<std::string>();
     // the pass has no lighting field: its shader's default mode
     inputs.lighting = MaterialLighting::AUTO;
@@ -4737,10 +4786,14 @@ RenderState RenderSystem::resolvePointsRenderState(const PointsComponent& points
     return state;
 }
 
-void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys){
+void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys, const MeshShaderEnvironment* target){
     // S105 R87: the scene's bake decides its receivers' variants, also before a frame loaded it
     if (!scene->getBakedLighting().path.empty())
         syncBakedLightingFile(true);
+    const MeshShaderEnvironment environment = target ? *target : getMeshShaderEnvironment();
+    auto postColor = [&environment](ShaderType type){
+        return environment.postColor ? ShaderPool::getPostColorProperty(type) : 0;
+    };
     auto addKey = [&keys](ShaderKey key){
         if (std::find(keys.begin(), keys.end(), key) == keys.end())
             keys.push_back(key);
@@ -4773,7 +4826,6 @@ void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys
             buffers.push_back(&mesh->eBuffers[i]);
 
         if (!buffers.empty()){
-            const MeshShaderEnvironment environment = getMeshShaderEnvironment();
             const std::string& sceneMeshShader = scene->getDefaultCustomShader(ShaderType::MESH);
             for (unsigned int s = 0; s < mesh->numSubmeshes; s++){
                 // a copy: scanning sets the submesh's attribute flags
@@ -4839,24 +4891,24 @@ void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys
             }
         }
         add(ShaderType::UI, ShaderPool::getUIProperties(hasTexture, hasFontAtlasTexture, false, vertexColorVec4, fontAtlasSdf) |
-                getTextMeshShaderProperties(scene->findComponent<TextMeshComponent>(entity), hasFog, postColorVariants, fogSliceVariants),
+                getTextMeshShaderProperties(scene->findComponent<TextMeshComponent>(entity), environment.fog, environment.postColor, environment.fogSlices),
             shaderId(ui->customShader, ShaderType::UI, ui->shaderFeatures, ui->blendMode));
     }
     if (PointsComponent* points = scene->findComponent<PointsComponent>(entity)){
         const bool hasTexture = !points->texture.empty();
-        add(ShaderType::POINTS, ShaderPool::getPointsProperties(hasTexture, false, true, hasTexture && points->hasTextureRect) | postColorProperty(ShaderType::POINTS),
+        add(ShaderType::POINTS, ShaderPool::getPointsProperties(hasTexture, false, true, hasTexture && points->hasTextureRect) | postColor(ShaderType::POINTS),
             shaderId(points->customShader, ShaderType::POINTS, points->shaderFeatures, points->blendMode));
     }
     if (LineRendererComponent* lines = scene->findComponent<LineRendererComponent>(entity)){
-        add(ShaderType::LINES, getLinesVariantProperties(scene, *lines) | postColorProperty(ShaderType::LINES),
+        add(ShaderType::LINES, getLinesVariantProperties(scene, *lines) | postColor(ShaderType::LINES),
             shaderId(lines->customShader, ShaderType::LINES, lines->shaderFeatures, lines->blendMode));
     }
     if (TrailRendererComponent* trail = scene->findComponent<TrailRendererComponent>(entity)){
-        add(ShaderType::LINES, getTrailVariantProperties(scene, *trail) | postColorProperty(ShaderType::LINES),
+        add(ShaderType::LINES, getTrailVariantProperties(scene, *trail) | postColor(ShaderType::LINES),
             shaderId(trail->customShader, ShaderType::LINES, trail->shaderFeatures, trail->blendMode));
     }
     if (SkyboxComponent* sky = scene->findComponent<SkyboxComponent>(entity)){
-        add(ShaderType::SKYBOX, postColorProperty(ShaderType::SKYBOX), shaderId(sky->customShader, ShaderType::SKYBOX, sky->shaderFeatures, MaterialBlendMode::AUTO));
+        add(ShaderType::SKYBOX, postColor(ShaderType::SKYBOX), shaderId(sky->customShader, ShaderType::SKYBOX, sky->shaderFeatures, MaterialBlendMode::AUTO));
     }
     // an HTML UI document: geometry, gradients and layer/filter passes (RmlRenderer)
     if (scene->findComponent<UIDocumentComponent>(entity)){
@@ -5047,7 +5099,7 @@ SubmeshShaderInputs RenderSystem::getSubmeshShaderInputs(const MeshComponent& me
     const std::string& shader = getSubmeshShader(mesh, submesh, sceneMeshShader);
     inputs.manifest = findManifest(shader);
     inputs.stochasticShader = supportsStochasticTiling(shader);
-    inputs.builtinLit = isBuiltinLit(shader) && !inputs.manifest;
+    inputs.directionalOnlyShader = supportsDirectionalOnly(shader);
     // the shader's own depth program (@depth), unless the mesh has a depth fork, which wins
     inputs.depthProgram = inputs.manifest && inputs.manifest->depth && !inputs.customDepthShader;
     if (inputs.manifest){
@@ -5391,9 +5443,9 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
         variant.properties |= ShaderPool::getLightingProperty(ShaderPool::LightingFeature::CAPSULE_SHADOWS);
     if (p_contactShadows)
         variant.properties |= ShaderPool::getLightingProperty(ShaderPool::LightingFeature::CONTACT_SHADOWS);
-    // 'Dlo': the engine's Lit in a scene of directional lights only (not with Tiled lights,
-    // whose tiles list the scene's lights as they come)
-    if (environment.directionalLightsOnly && inputs.builtinLit && !manifest && (p_punctual || p_vertexLights) && !p_tiledLights)
+    // 'Dlo': the engine's Lit, and a fork of it that takes it (LIT_DIRECTIONAL_VARIANT), in a scene of
+    // directional lights only (not with Tiled lights, whose tiles list the scene's lights as they come)
+    if (environment.directionalLightsOnly && inputs.directionalOnlyShader && !manifest && (p_punctual || p_vertexLights) && !p_tiledLights)
         variant.properties |= ShaderPool::getDirectionalOnlyProperty();
     // S78's Light Steps: each 2D light's term quantized (the count is a uniform, off is the
     // variant without the bit)
@@ -6099,6 +6151,16 @@ void RenderSystem::checkPostColorLutUploaded(const PostLutUpload& upload) const{
     assert(!upload.pending || upload.held);
 }
 
+PostProcessingTiers RenderSystem::resolvePostProcessingTiers() const{
+    // a UI camera's image is the UI: the device tier's render-scale cap, there to cut 3D fill,
+    // would only upscale its text and images through a linear filter (a Low tier's 0.5 blurs every
+    // edge, S51 R8); the scale its settings give still applies
+    const Entity mainCamera = scene->getFrameCamera();
+    const CameraComponent* mainCameraComponent = mainCamera != NULL_ENTITY ? scene->findComponent<CameraComponent>(mainCamera) : nullptr;
+    const bool uiImage = mainCameraComponent && mainCameraComponent->type == CameraType::CAMERA_UI;
+    return getPostProcessingTiers(postPassBase(), postLut.get(), !uiImage);
+}
+
 void RenderSystem::applyPostProcessing(){
     if (!postProcessingDirty || !Engine::isViewLoaded())
         return;
@@ -6107,14 +6169,7 @@ void RenderSystem::applyPostProcessing(){
     // the pass set's settings: the scene's, with what its Post-processing Volumes turn on (R3, D2)
     // and the user's LUT they load, read first (its stage gates the curve and the grade)
     refreshPostLut(postPassBase());
-    const PostProcessingSettings settings = postPassBase();
-    // a UI camera's image is the UI: the device tier's render-scale cap, there to cut 3D fill,
-    // would only upscale its text and images through a linear filter (a Low tier's 0.5 blurs every
-    // edge, S51 R8); the scale its settings give still applies
-    const Entity mainCamera = scene->getFrameCamera();
-    const CameraComponent* mainCameraComponent = mainCamera != NULL_ENTITY ? scene->findComponent<CameraComponent>(mainCamera) : nullptr;
-    const bool uiImage = mainCameraComponent && mainCameraComponent->type == CameraType::CAMERA_UI;
-    const PostProcessingTiers tiers = getPostProcessingTiers(settings, postLut.get(), !uiImage);
+    const PostProcessingTiers tiers = resolvePostProcessingTiers();
 
     // a new uber variant applies once it is built (or failed): until then the frame keeps the
     // tiers it draws with (its uber variant, its in-shader colour), instead of frames without

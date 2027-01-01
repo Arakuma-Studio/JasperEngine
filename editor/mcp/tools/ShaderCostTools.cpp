@@ -23,6 +23,7 @@
 #include "command/StepFiles.h"
 #include "pose/PoseImage.h"
 #include "pool/ShaderPool.h"
+#include "project/ProjectSettings.h"
 #include "project/ProjectShaders.h"
 #include "shader/ShaderManifest.h"
 #include "shadercost/DeviceCompare.h"
@@ -30,7 +31,9 @@
 #include "shadercost/ShaderCostFindings.h"
 #include "shadercost/ShaderCostFork.h"
 #include "shadercost/ShaderCostService.h"
+#include "shadercost/ShaderCostSettings.h"
 #include "shadercost/ShaderCostTargets.h"
+#include "shadercost/ShaderCostTier.h"
 #include "shadercost/ShaderCoverage.h"
 #include "shadercost/ShaderFrameCost.h"
 #include "shadercost/ShaderVersions.h"
@@ -65,6 +68,7 @@ constexpr int kMeshLoadMs = 10000;
 constexpr int kCoverageMs = 40000;
 constexpr size_t kUsersListed = 5;
 constexpr int kPictureSize = 512;
+constexpr size_t kMostListed = 100;
 
 // One variant asked for, as the answer names it
 struct CostRow {
@@ -235,8 +239,14 @@ void finishCosts(McpJob& job, const ShaderCostReport& report, const CostAnswer& 
     std::string snapshot;   // of the first
     const bool detail = order.size() == 1;
     Json shaders = Json::array();
-    std::string text = detail ? std::string() : std::to_string(order.size()) + " shader(s) of " + answer.what + " on " + report.mainGpu + (frame.counted ? ", the most work in the frame first:" : ", most expensive first:");
-    for (size_t position = 0; position < std::min(order.size(), answer.limit); position++) {
+    const size_t listed = std::min(order.size(), answer.limit);
+    const std::optional<CostTier>& tier = answer.targets.tier;
+    std::string text;
+    if (!detail) {
+        text = (listed < order.size() ? std::to_string(listed) + " of " : "") + std::to_string(order.size()) + " shader(s) of " + answer.what + " on " + report.mainGpu +
+               (tier ? ", " + tierText(*tier) : "") + (frame.counted ? ", the most work in the frame first:" : ", most expensive first:");
+    }
+    for (size_t position = 0; position < listed; position++) {
         const size_t index = order[position];
         const ShaderStageCost* main = mainCost(report, index);
         const FrameCostRow& share = frame.rows[position];
@@ -261,12 +271,26 @@ void finishCosts(McpJob& job, const ShaderCostReport& report, const CostAnswer& 
             text += "." + (biggest == findings.end() ? std::string() : " " + biggest->message);
         }
     }
+    if (listed < order.size()) {
+        text += "\nNot shown: " + std::to_string(order.size() - listed) + ". " +
+                (listed < kMostListed ? "Raise limit (at most " + std::to_string(kMostListed) + "), or give entity." : "Give entity for the ones of a GameObject.");
+    }
+    if (tier) {
+        if (detail) text += "\nMeasured " + tierText(*tier) + ".";
+        if (const std::string note = tierFrameText(answer.targets); !note.empty()) text += "\n" + note;
+    }
     const CostRow& top = answer.rows[first];
     CostedShader costed{top.shader, top.file, top.fork, mainCost(report, first), snapshot};
     const std::string next = costNext(costed);
 
     Json data = {{"main_gpu", report.mainGpu}, {"gpus", report.gpus}, {"unit", "estimated cycles per pixel (vertex: per vertex), not time"},
                  {"tool_version", report.tool ? report.tool->version : std::string()}, {"shaders", std::move(shaders)}, {"total", order.size()}, {"next", next}};
+    if (tier) {
+        data["device_tier"] = DeviceNames::tier(tier->tier);
+        data["device_tier_source"] = tierSourceName(tier->source);
+        if (frame.counted && answer.targets.renderScale < 1.0f) data["render_scale"] = costValue(static_cast<double>(answer.targets.renderScale));
+        if (!answer.targets.skippedPasses.empty()) data["passes_not_drawn"] = answer.targets.skippedPasses;
+    }
     if (!report.skippedGpus.empty()) data["skipped_gpus"] = report.skippedGpus;
     if (unknown > 0) {
         data["not_measured"] = unmeasured;
@@ -483,7 +507,7 @@ void finishCompare(McpJob& job, Project* project, const ShaderCompareReport& rep
     comparePicture(report.beforeImage, report.afterImage, "", images);
     if (report.device) comparePicture(report.device->beforeImage, report.device->afterImage, ", phone", images);
     if (!images.empty()) job.setImages(std::move(images));
-    const std::string text = verdictText(report) + "\nEstimated cycles, not time.\n" + data["next"].get<std::string>();
+    const std::string text = verdictText(report) + "\nEstimated cycles, not time" + (report.tier ? ", " + tierText(*report.tier) : "") + ".\n" + data["next"].get<std::string>();
     job.succeed(text, std::move(data));
 }
 
@@ -516,7 +540,19 @@ void comparePhone(const JobPtr& job, Project* project, const ShaderCompareReport
     }).detach();
 }
 
-void startCompare(const CallPtr& call, Project* project, const ShaderTargets& targets, uint32_t sceneId) {
+// What to measure for a comparison on a phone: its own core, then the project's GPUs; none (the project's) when it is
+// not a Mali the tool has
+std::vector<std::string> phoneFirst(Project* project, const std::string& phone) {
+    const std::vector<std::string> known = ShaderCostService::get().status()->gpus;
+    const std::string core = phoneGpu(phone, known).core;
+    if (core.empty()) return {};
+    std::vector<std::string> gpus = {core};
+    for (const TargetGpu& gpu : effectiveTargetGpus(project->settings().getShaderCostGpus()))
+        if (gpu.core != core && std::find(known.begin(), known.end(), gpu.core) != known.end()) gpus.push_back(gpu.core);
+    return gpus;
+}
+
+void startCompare(const CallPtr& call, Project* project, const ShaderTargets& targets, uint32_t sceneId, const CostDevice& drawnBy) {
     const Json& args = call->args();
     ShaderCompareRequest request;
     request.compareTo = args["compare_to"].get<std::string>();
@@ -529,6 +565,8 @@ void startCompare(const CallPtr& call, Project* project, const ShaderTargets& ta
         for (const Json& gpu : args["gpus"])
             if (gpu.is_string()) request.gpus.push_back(gpu.get<std::string>());
     }
+    request.tier = targets.tier;
+    if (request.gpus.empty() && !drawnBy.gpu.empty()) request.gpus = phoneFirst(project, drawnBy.gpu);
     // of a GameObject that draws with the engine's shaders too, the project's
     const bool anyFork = std::any_of(targets.shaders.begin(), targets.shaders.end(), [](const DrawnShader& drawn) { return sourceOf(drawn.key) == ShaderSource::Project; });
     for (const DrawnShader& drawn : targets.shaders)
@@ -625,11 +663,16 @@ void analyzeShaderTool(const CallPtr& call) {
         call->fail("input_script is what the phone replays: give device too.");
         return;
     }
+    // whose device tier the variants are of: the phone's they are compared on, else the first GPU's asked for
+    CostDevice drawnBy;
+    if (args.contains("gpus") && args["gpus"].is_array() && !args["gpus"].empty() && args["gpus"][0].is_string()) drawnBy = args["gpus"][0].get<std::string>();
+    if (args.contains("device"))
+        if (const std::optional<CostDevice> phone = comparedPhone(project->getProjectInternalPath(), args["device"].get<std::string>())) drawnBy = *phone;
     std::string error;
     if (!shader.empty()) {
-        const ShaderTargets targets = namedShaders(project, shader, error);
+        const ShaderTargets targets = namedShaders(project, shader, error, drawnBy);
         if (targets.shaders.empty()) call->fail(error);
-        else if (compare) startCompare(call, project, targets, 0);
+        else if (compare) startCompare(call, project, targets, 0, drawnBy);
         else startCosts(call, project, nullptr, targets, shader);
         return;
     }
@@ -659,7 +702,7 @@ void analyzeShaderTool(const CallPtr& call) {
     const uint32_t sceneId = sceneProject->id;
     if (entity == NULL_ENTITY) {
         // the whole scene: by the work each shader is in the Game camera's frame (R39)
-        const auto coverage = std::make_shared<ShaderCoverageRun>(project, sceneId);
+        const auto coverage = std::make_shared<ShaderCoverageRun>(project, sceneId, drawnBy.gpu);
         const auto started = std::chrono::steady_clock::now();
         App& app = call->ctx().app();
         call->waitUntil([coverage, &app]() {
@@ -686,14 +729,14 @@ void analyzeShaderTool(const CallPtr& call) {
         if (sceneLoaded(open->scene)) return true;
         open->needUpdateRender = true;
         return false;
-    }, kMeshLoadMs, [call, project, sceneId, entity, submesh, compare](bool) {
+    }, kMeshLoadMs, [call, project, sceneId, entity, submesh, compare, drawnBy](bool) {
         SceneProject* open = project->getScene(sceneId);
         if (!open || !open->scene) {
             call->fail("The scene was closed.");
             return;
         }
-        const ShaderTargets targets = entityShaders(project, open, entity, submesh);
-        if (compare && !targets.shaders.empty()) startCompare(call, project, targets, sceneId);
+        const ShaderTargets targets = entityShaders(project, open, entity, submesh, drawnBy);
+        if (compare && !targets.shaders.empty()) startCompare(call, project, targets, sceneId, drawnBy);
         else replySceneCosts(call, project, open, McpRefs::entityPath(open, entity), targets, kCostReplySeconds);
     });
 }
@@ -730,7 +773,7 @@ void registerShaderCostTools(McpRegistry& registry) {
         {"submesh", integer("", 0, 1024)},
         {"scene", sceneRef()},
         {"gpus", array(string(""), "Default: the project's. E.g. Mali-G57.")},
-        {"limit", withDefault(integer("", 1, 100), 10)},
+        {"limit", withDefault(integer("", 1, kMostListed), 10)},
         {"compare_to", string("A snapshot id of an earlier result, engine (what it was forked from) or committed.")},
         {"view", stringEnum("preview: a sphere and a quad; scene: the Game camera.", {"preview", "scene", "none"})},
         {"tolerance", withDefault(stringEnum("", {"identical", "similar"}), "identical")},
