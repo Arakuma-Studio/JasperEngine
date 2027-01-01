@@ -218,6 +218,7 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
     for (const reflect::ComponentDesc* desc : reflect::all()) {
         for (const bool filled : {false, true}) {
             SCOPED_TRACE(std::string(desc->key) + (filled ? ", filled" : ""));
+            const size_t takenBefore = taken;
             const Entity entity = make(desc->type);
             if (filled) fill(desc->body, desc->find(scene->scene, entity));
             std::vector<std::pair<std::string, Json>> properties;
@@ -243,12 +244,12 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
                 odd.push_back(std::string(desc->key) + "." + name + (filled ? " (filled)" : "") + ": " + (error.empty() ? "changed" : error.substr(0, 200)));
                 if (done) done->undo();
             }
+            EXPECT_GT(taken, takenBefore) << "nothing of it was set again";
         }
     }
     std::string all;
     for (const std::string& line : odd) all += "\n  " + line;
     EXPECT_EQ(all, "");
-    EXPECT_GE(taken, 1u);
     EXPECT_GE(lists, 1u);
     std::cout << "set again: " << taken << ", filled lists: " << lists << ", odd: " << odd.size() << std::endl;
 }
