@@ -2165,6 +2165,7 @@
 		48544D4C00000000000000BE /* ElementDocument.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 48544D4C00000000000000BD /* ElementDocument.cpp */; };
 		48544D4C00000000000000BF /* ElementDocument.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 48544D4C00000000000000BD /* ElementDocument.cpp */; };
 		48544D4C00000000000000C1 /* ElementEffects.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 48544D4C00000000000000C0 /* ElementEffects.cpp */; };
+		524D4C55FB648F39214A4A05 /* EventNesting.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 524D4C553ECD94AE8B4E2A8D /* EventNesting.cpp */; };
 		48544D4C00000000000000C2 /* ElementEffects.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 48544D4C00000000000000C0 /* ElementEffects.cpp */; };
 		48544D4C00000000000000C4 /* ElementHandle.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 48544D4C00000000000000C3 /* ElementHandle.cpp */; };
 		48544D4C00000000000000C5 /* ElementHandle.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 48544D4C00000000000000C3 /* ElementHandle.cpp */; };
@@ -3909,6 +3910,7 @@
 		56494445796A6F07EC3EFC8C /* filmgrain16_avx2.asm in Sources */ = {isa = PBXBuildFile; fileRef = 564944458341393596A21D74 /* filmgrain16_avx2.asm */; };
 		56494445D75ED2F990A31325 /* ipred16_avx2.asm in Sources */ = {isa = PBXBuildFile; fileRef = 564944456689871443AE7B1C /* ipred16_avx2.asm */; };
 		56494445CA0E5222ACE7D2DC /* itx16_avx2.asm in Sources */ = {isa = PBXBuildFile; fileRef = 564944450C1EC03127045ED7 /* itx16_avx2.asm */; };
+		524D4C5551D46DDB36A15AF7 /* EventNesting.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 524D4C553ECD94AE8B4E2A8D /* EventNesting.cpp */; };
 		56494445AFDAE43C6E936BCA /* loopfilter16_avx2.asm in Sources */ = {isa = PBXBuildFile; fileRef = 5649444534BCD46AD8D66D4B /* loopfilter16_avx2.asm */; };
 		56494445057B54D8E6652CF9 /* looprestoration16_avx2.asm in Sources */ = {isa = PBXBuildFile; fileRef = 56494445962F91F18FBA4A32 /* looprestoration16_avx2.asm */; };
 		56494445C3E3943030325A2F /* mc16_avx2.asm in Sources */ = {isa = PBXBuildFile; fileRef = 56494445E89409EB00B70EDE /* mc16_avx2.asm */; };
@@ -8169,6 +8171,7 @@
 		71C003D2D2E7A0100C91BA00 /* vfetchoptimizer.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = vfetchoptimizer.cpp; sourceTree = "<group>"; };
 		71C00402D2E7A0100C91BA00 /* meshoptimizer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = meshoptimizer.h; sourceTree = "<group>"; };
 		71C00432D2E7A0100C91BA00 /* libmeshoptimizer-ios.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libmeshoptimizer-ios.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		524D4C553ECD94AE8B4E2A8D /* EventNesting.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = EventNesting.cpp; sourceTree = "<group>"; };
 		71C00442D2E7A0100C91BA00 /* libmeshoptimizer-macos.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libmeshoptimizer-macos.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		7DC000162E7A0100C91BA0C0 /* args.cc */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = args.cc; path = src/args.cc; sourceTree = "<group>"; };
 		7DC000172E7A0100C91BA0C0 /* input.cc */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = input.cc; path = src/input.cc; sourceTree = "<group>"; };
@@ -16219,6 +16222,7 @@
 				48544D4C0000000000000099 /* DecoratorTiled.cpp */,
 				48544D4C000000000000009C /* DecoratorTiledBox.cpp */,
 				48544D4C000000000000009F /* DecoratorTiledHorizontal.cpp */,
+				524D4C553ECD94AE8B4E2A8D /* EventNesting.cpp */,
 				48544D4C00000000000000A2 /* DecoratorTiledImage.cpp */,
 				48544D4C00000000000000A5 /* DecoratorTiledVertical.cpp */,
 				48544D4C00000000000000A8 /* DecoratorUtilities.cpp */,
@@ -23693,6 +23697,7 @@
 				524D4C554044E87D2818FC4D /* LineClampEllipsis.cpp in Sources */,
 				524D4C551FF1B7571B423E99 /* TextJustification.cpp in Sources */,
 				524D4C55280D970116FCD657 /* PropertyIdSet.cpp in Sources */,
+				524D4C5551D46DDB36A15AF7 /* EventNesting.cpp in Sources */,
 				524D4C552958E4ECFBAF4FBD /* ElementStyleRegistered.cpp in Sources */,
 				524D4C55977FE4A6E8958740 /* WillChange.cpp in Sources */,
 				524D4C55E9E92CC63F397D9E /* ShorthandBorder.cpp in Sources */,
@@ -23921,6 +23926,7 @@
 				48544D4C000000000000018B /* StringUtilities.cpp in Sources */,
 				48544D4C000000000000018E /* StyleSheet.cpp in Sources */,
 				48544D4C0000000000000191 /* StyleSheetContainer.cpp in Sources */,
+				524D4C55FB648F39214A4A05 /* EventNesting.cpp in Sources */,
 				48544D4C0000000000000194 /* StyleSheetFactory.cpp in Sources */,
 				48544D4C0000000000000197 /* StyleSheetNode.cpp in Sources */,
 				48544D4C000000000000019A /* StyleSheetParser.cpp in Sources */,

@@ -17,6 +17,7 @@
 #include "ElementCascade.h"
 #include "ElementReleaseDeferral.h"
 #include "EventDispatcher.h"
+#include "EventNesting.h"
 #include "PluginRegistry.h"
 #include "PseudoElements.h"
 #include "ScrollController.h"
@@ -1140,6 +1141,10 @@ void Context::OnElementDetach(Element* element)
 bool Context::OnFocusChange(Element* new_focus, bool focus_visible)
 {
 	RMLUI_ASSERT(new_focus);
+
+	EventNesting nesting(new_focus, "focus");
+	if (nesting.IsRefused())
+		return false;
 
 	ElementSet old_chain;
 	ElementSet new_chain;

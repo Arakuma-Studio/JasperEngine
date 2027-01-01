@@ -25,6 +25,7 @@ class EventListener;
 class ElementBackgroundBorder;
 class ElementDefinition;
 class ElementDocument;
+class EventNesting;
 class ElementScroll;
 class ElementStyle;
 class LayoutEngine;
@@ -881,6 +882,7 @@ private:
 	// A layout boundary (fork P7-L, SetLayoutBoundary), and queued for a layout of its own by its document.
 	bool layout_boundary : 1;
 	bool layout_boundary_dirty : 1;
+	bool event_nesting_reported : 1; // It gave the warning of EventNesting (fork FX-NESTED).
 
 	OwnedElementList children;
 	int num_non_dom_children;
@@ -958,6 +960,7 @@ private:
 	friend class Rml::ElementCascade;
 	friend class Rml::LineClampAccess;
 	friend class Rml::ElementDocument;
+	friend class Rml::EventNesting;
 	friend class Rml::ElementEffects; // fork (P7-F2): a descendant's filters extend its ancestor's filter region
 	friend RMLUICORE_API void Rml::ReleaseFontResources();
 };
