@@ -221,7 +221,12 @@ editable `includes/` folder beside the fork.
   `directional_only`. The first point or spot light switches the scene to the general variant
   until it loads again; meshes still on `Dlo` meanwhile take that light in their ambient. Builds
   ship each `Dlo` variant with its general twin and, unless Light Mode is Per Object, its tiled
-  (`Til`) form. Forks and library shaders never get it.
+  (`Til`) form. A fork of Lit gets it when its `.frag` (the entry point, not an include) has the
+  line `#define LIT_DIRECTIONAL_VARIANT`, as every new fork has; `check_shader` compiles that
+  variant too. Remove the line from a fork whose own point or spot light code does not compile
+  with `DIRECTIONAL_LIGHTS_ONLY`; to an older fork that leaves lighting to
+  `includes/lights.glsl`, add it. Never define `DIRECTIONAL_LIGHTS_ONLY` itself: a point light
+  added later would not be drawn right. Library shaders and forks with manifest lines never get it.
 - A mesh played by a Vertex Animator compiles with `HAS_VAT` (variant bits `Vat`, Bones mode
   `Vab` with `HAS_VAT_BONES`), without skinning or morph targets: `mesh.vert` and `depth.vert`
   call `vatEvaluate()` first and read the rest attributes through `vatPosition(a_position)`,
@@ -323,6 +328,10 @@ A shader's cost on phones is measured with `analyze_shader` (tool group `profili
 per pixel on the project's Mali GPUs, from Arm's Mali Offline Compiler. Cycles are estimates, not
 milliseconds: say so when you report them.
 
+The variants are the ones a phone with the main GPU draws, by its `device_tier`: the first of `gpus`
+when you give it, or the tier Play simulates. The other GPUs are measured on the same variants.
+A stopped scene lists its own GameObjects; what scripts create and child scenes that are not open are listed in Play.
+
 1. **Rank.** `analyze_shader` with a `scene` (or no arguments: the selected one) lists every shader of
    the Game camera's frame by `frame_share_percent`: the pixels it shades times its cycles. Start
    with the first: a cheap shader over the whole screen can weigh more than an expensive one on a small
@@ -342,7 +351,8 @@ milliseconds: say so when you report them.
 
 **On a phone.** When an Android phone is connected, or the user asks for proof, add `device: "auto"` to the
 comparison, with `input_script` (a recording that shows the shader) and a Development Build of the project on it
-(`build_project` with `run_device`). It runs both versions there and answers two things apart:
+(`build_project` with `run_device`). The cycles are then of the variants that phone draws; the reason
+`cycles_of_another_phone` means they are not: compare again. It runs both versions there and answers two things apart:
 
 - `device.gpu_time`: report `before_ms`, `after_ms` and `noise_ms` as they are. `no_measurable_difference` is
   not a gain, even when the cycles fell; `measured: false` means no time was measured at all.

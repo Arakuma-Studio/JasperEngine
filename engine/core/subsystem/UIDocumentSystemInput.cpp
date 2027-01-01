@@ -497,11 +497,13 @@ bool UIDocumentSystem::eventOnKeyDown(int key, bool repeat, int mods){
             }
         }
 
+        // (read before the dispatch: a listener of the key may destroy the focused element)
+        const bool textControl = inputIsTextControl(focus, true);
         // false: propagation was stopped (a text field handling the key) or the default prevented
         const RmlKeyMap::Dispatch dispatch(key);
         const bool propagated = rmlContext->ProcessKeyDown(dispatch.rmlKey(), RmlKeyMap::toRmlModifiers(mods));
 
-        if (inputIsTextControl(focus, true)){
+        if (textControl){
             // a text field takes every key but Escape and the function keys. RmlUi's text
             // widget stops the propagation of every key it sees, so that cannot tell here
             consumed = key != D_KEY_ESCAPE && !(key >= D_KEY_F1 && key <= D_KEY_F25);
@@ -658,14 +660,18 @@ bool UIDocumentSystem::eventOnGamepadKeyDown(int gamepad, GamepadUIKey key, bool
         focus->SetPseudoClass("active", true);
 
     bool prevented = false;
+    const bool focused = focus != nullptr;
+    const Rml::ObserverPtr<Rml::Element> alive = focused ? focus->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
     const bool propagated = dispatchGamepadKey(target, Rml::EventId::Keydown, rmlKey, gamepad, key, repeat, &prevented);
-    if (press && prevented)
+    // null from here on when a listener of the key destroyed it (then the key is handled)
+    focus = alive.get();
+    if (press && prevented && focus)
         focus->SetPseudoClass("active", false);
 
     bool consumed = false;
-    if (focus){
-        // a listener stopped or prevented it, a control used it, or a listener moved the focus
-        const bool handled = !propagated || prevented || rmlContext->GetFocusElement() != focus;
+    if (focused){
+        // a listener stopped or prevented it, a control used it, or a listener moved or removed the focus
+        const bool handled = !focus || !propagated || prevented || rmlContext->GetFocusElement() != focus;
         consumed = handled;
 
         if (isGamepadDirection(key)){
@@ -681,7 +687,7 @@ bool UIDocumentSystem::eventOnGamepadKeyDown(int gamepad, GamepadUIKey key, bool
         }else if (key == GamepadUIKey::A){
             consumed = true;
             // a text field: the virtual keyboard (Android, iOS, Web), as a tap on it
-            if (!prevented && inputIsTextControl(focus, false))
+            if (focus && !prevented && inputIsTextControl(focus, false))
                 keys->getTextInputHandler().requestKeyboard();
         }else if (key == GamepadUIKey::B){
             // an open select closes, as on Escape in a browser
@@ -699,10 +705,12 @@ bool UIDocumentSystem::eventOnGamepadKeyDown(int gamepad, GamepadUIKey key, bool
                 break;
             }
         }
+        // (the move of the focus above sends events too)
+        focus = alive.get();
         HtmlUIInputState::GamepadKey held{gamepad, key, rmlKey, consumed, Rml::ObserverPtr<Rml::Element>(), Rml::ObserverPtr<Rml::Element>()};
         if (focus)
             held.focus = focus->GetObserverPtr();
-        if (press && !prevented)
+        if (press && !prevented && focus)
             held.active = focus->GetObserverPtr();
         state.gamepadKeys.push_back(held);
     }
@@ -800,12 +808,17 @@ bool UIDocumentSystem::dispatchBack(){
         focus = nullptr;
     Rml::Element* target = focus ? focus : document;
     bool prevented = false;
+    const Rml::ObserverPtr<Rml::Element> aliveDocument = document->GetObserverPtr();
+    const Rml::ObserverPtr<Rml::Element> aliveFocus = target->GetObserverPtr();
     target->DispatchEvent(Rml::RegisterEventType("back", true, true), Rml::Dictionary(), &prevented);
     if (prevented)
         return true;
+    // a listener loaded another document: nothing of this one is left to close
+    if (!aliveDocument)
+        return false;
 
     // the default action: an open select closes, else the topmost open modal dialog
-    if (focus && isOpenSelect(focus)){
+    if (focus && aliveFocus && isOpenSelect(focus)){
         rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(focus)->HideSelectBox();
         return true;
     }
@@ -816,9 +829,11 @@ bool UIDocumentSystem::dispatchBack(){
         if (!dialog || !dialog->isModal() || !dialog->isOpen())
             continue;
         // as Escape does: a cancelable `cancel`, then close
-        if (dialog->DispatchEvent("cancel", Rml::Dictionary(), true, false))
+        const Rml::ObserverPtr<Rml::Element> aliveDialog = dialog->GetObserverPtr();
+        if (dialog->DispatchEvent("cancel", Rml::Dictionary(), true, false) && aliveDialog)
             dialog->close();
-        return !dialog->isOpen();
+        // (one its own listener removed is closed too)
+        return !aliveDialog || !dialog->isOpen();
     }
     return false;
 }

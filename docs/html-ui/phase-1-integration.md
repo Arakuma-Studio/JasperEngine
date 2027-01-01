@@ -2558,9 +2558,11 @@ the one global `GetVersion`.
 px and the advance grows by the same amount; when italic is requested and only an upright
 face exists, quads are sheared by 12° (`x += (baseline - y) * tan 12°`, CSS
 `font-synthesis` default). Both are part of the glyph cache key. *As implemented:* the
-strength is `max(1, size/24)` **document** px (layout does not change with the raster scale);
-the bitmap dilation is that times the raster scale, rounded, at least 1 physical px, and
-spreads right and up (FreeType's `FT_Bitmap_Embolden` direction: baseline and left edge stay).
+strength is in **document** px (layout does not change with the raster scale) and is Chromium's
+(Skia's fake bold): 1/24 of the size up to 9 px, 1/32 from 36 px on, in proportion in between;
+the bitmap dilation is that times the raster scale, in 1/16 physical px, never rounded up to a
+whole one (small bold digits ran into each other), and spreads right and up (FreeType's
+`FT_Bitmap_Embolden` direction: baseline and left edge stay).
 Every glyph of an emboldened face with a non-zero advance grows by the strength, in
 `GetStringWidth` and `GenerateString` alike. *Changed in phase 3 (p3-integration):* the advances
 stay the regular face's, as Chromium's fake bold (Skia emboldens the outline, the advances are the

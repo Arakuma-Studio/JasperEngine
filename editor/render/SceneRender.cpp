@@ -787,16 +787,26 @@ void editor::SceneRender::activate(){
     engineLayersActive = true;
 }
 
+void editor::SceneRender::drawAsTheGame(Scene* gameScene){
+    RenderSystem* render = gameScene->getSystem<RenderSystem>().get();
+    // every setting of the Scene view that update() puts on its scene: the game shows no gizmo or icon
+    // living in its scene, and none of the view's Draw Mode, debug toggles and hidden effects
+    render->setDrawEditorOverlays(false);
+    render->setDisableFaceCulling(false);
+    render->setDrawMode(ViewDrawMode::SHADED);
+    render->setDisableFog(false);
+    render->setDisableClouds(false);
+    // the edit-mode Scene view leaves the post-processing off unless it shows it
+    render->setDisablePostProcessing(false);
+    // and always leaves out the Fixed Resolution, which a Game view beside it draws at too
+    render->setDisableFixedResolution(false);
+}
+
 void editor::SceneRender::activateGame(Framebuffer* target){
     Engine::setFramebuffer(target);
     Engine::setScene(scene);
-    // the game never shows the gizmos and icons living in its scene, nor the Scene view's
-    // debug toggles (update() may not run before this frame: the Scene view can be hidden)
-    scene->getSystem<RenderSystem>()->setDrawEditorOverlays(false);
-    scene->getSystem<RenderSystem>()->setDisableFaceCulling(false);
-    scene->getSystem<RenderSystem>()->setDisableFog(false);
-    // and draws its post-processing: the edit-mode Scene view leaves it off unless it shows it
-    scene->getSystem<RenderSystem>()->setDisablePostProcessing(false);
+    // (update() may not run before this frame: the Scene view can be hidden)
+    drawAsTheGame(scene);
 
     Engine::removeAllSceneLayers(false);
     engineLayersActive = false;
@@ -1128,7 +1138,7 @@ void editor::SceneRender::update(std::vector<Entity> selEntities, std::vector<En
     if (!isPlaying)
         scene->getSystem<RenderSystem>()->setPreviewAtmosphereQuality(-1);
 
-    // Fixed game resolution only applies while playing: edit-mode viewports stay
+    // The Fixed Resolution is the game's (drawAsTheGame): the edit-mode Scene view stays
     // at native resolution (gizmos and overlays would otherwise mismatch).
     scene->getSystem<RenderSystem>()->setDisableFixedResolution(!isPlaying);
     // The scene's post-processing (phase 4) is the game's: off in the edit-mode Scene view unless
@@ -3364,20 +3374,17 @@ void editor::SceneRender::beginGameViewPass(Entity cameraEntity, Framebuffer* ta
 
     Engine::setFramebuffer(target);
     Engine::setScene(scene);
-    scene->getSystem<RenderSystem>()->setDrawEditorOverlays(false);
-    // the Game view culls as the game does, whatever the Scene view shows
-    scene->getSystem<RenderSystem>()->setDisableFaceCulling(false);
-    // and draws the scene's post-processing
-    scene->getSystem<RenderSystem>()->setDisablePostProcessing(false);
+    drawAsTheGame(scene);
 
     // Only the game's own layers: no gizmo, overlay or view-gizmo scenes
     Engine::removeAllSceneLayers(false);
     engineLayersActive = false;
     engineLayerTools = -1;
     for (Scene* childScene : childSceneLayers) {
-        // the game's layers draw as the game draws them: without the editor overlays living
-        // in them (a frame drawing them is a Scene view frame: it also skips HTML UI documents)
-        childScene->getSystem<RenderSystem>()->setDrawEditorOverlays(false);
+        // the game's layers draw as the game draws them: without the editor overlays living in them
+        // (a frame drawing them is a Scene view frame: it also skips HTML UI documents), nor what
+        // their own Scene view tab shows
+        drawAsTheGame(childScene);
         Engine::addSceneLayer(childScene);
     }
 }
