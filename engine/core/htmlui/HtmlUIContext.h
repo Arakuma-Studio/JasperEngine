@@ -10,6 +10,8 @@
 #include <RmlUi/Core/Matrix4.h>
 #include <RmlUi/Core/ObserverPtr.h>
 
+#include "component/UIFirstDraw.h"
+#include "htmlui/HtmlUIImageCache.h"
 #include "htmlui/compat/CompatOptions.h"
 #include "math/Rect.h"
 #include "render/CameraRender.h"
@@ -129,6 +131,18 @@ namespace jasperengine {
         // renderer replays the recorded frame only when it differs from the one the target holds
         // (S92 R1). False when there is nothing to composite.
         bool render(const Rect& viewRect);
+        // #1365: a document drawn for the first time waits for the images that draw needs while the
+        // frame's upload budget puts them off, then draws whole. It is laid out, hit and scripted as
+        // ever. Before render(), the scene's part: RenderSystem's count of its draws, whether this is
+        // the scene's first, and since which draw UI components the scene started with wait
+        // (UIFirstDraw::NONE: none do). The documents of that first draw wait for them too; until one of
+        // them has all the images it showed up with, those it was drawn without because they were still
+        // decoding included, and while the scene lets it (`firstUIUploads`), its images load as
+        // SystemRender::FirstUIUploads
+        void setFirstDraws(uint64_t drawSerial, bool sceneStarts, uint64_t componentsWaitSince, bool firstUIUploads);
+        // the other way round: since which draw documents of the scene's first one wait for their own
+        // images (NONE: none do, or this frame did not render)
+        uint64_t getStartDocumentsWaitSince() const;
         // inside the camera pass; nothing when there is no rendered content. clipFromQuad maps
         // the quad (-1,1) top-left .. (1,-1) bottom-right (a world-space canvas); without it
         // the quad fills the viewport (flipped on Y for offscreen GL passes)
@@ -172,6 +186,23 @@ namespace jasperengine {
         float pixelRatio = 1.0f;
         float densityRatio = 1.0f;
         bool renderedOnce = false;
+        // the documents seen by render(): whether one was drawn, and what its first draw waits for
+        struct FirstDraw {
+            Rml::ObserverPtr<Rml::Element> document;
+            UIFirstDraw state;
+            std::vector<std::shared_ptr<HtmlUIImageCache::Reference>> images;   // it showed up without, until it has them
+            bool waits = false;
+        };
+        std::vector<FirstDraw> firstDraws;
+        uint64_t drawSerial = 0;
+        bool sceneStarts = false;
+        bool firstUIUploads = false;
+        uint64_t componentsWaitSince = UIFirstDraw::NONE;
+        uint64_t startDocumentsWaitSince = UIFirstDraw::NONE;
+        FirstDraw& firstDrawOf(Rml::Element* document);
+        void noteStartDocuments();
+        bool isFirstUI() const;
+        void holdFirstDraws();
         int sampleCountOverride = 0;   // S92 R19: 0 = the project's preferred count
         // the element a primary button press started on, until the release (RmlUi keeps it private)
         Rml::ObserverPtr<Rml::Element> activeElement;

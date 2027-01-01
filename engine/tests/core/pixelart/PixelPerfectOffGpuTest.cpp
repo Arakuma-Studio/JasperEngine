@@ -223,6 +223,7 @@ TEST_F(PixelPerfectOffGpu, ZeroCost){
     };
 
     // the baseline: this scene without a Pixel Perfect Camera, in this process
+    GpuEnvironment::drawRecorderTurn();
     ZeroCostFrame baseline;
     recordFrame(baseline);
     std::printf("[S41] zero cost, the baseline frame without the component:\n%s", serializeZeroCost(baseline).c_str());

@@ -21,6 +21,7 @@
 #include "shadercost/DeviceCompare.h"
 #include "shadercost/ImageCompare.h"
 #include "shadercost/ShaderCostService.h"
+#include "shadercost/ShaderCostTier.h"
 #include "shadercost/ShaderVersions.h"
 
 #include "json.hpp"
@@ -56,6 +57,7 @@ namespace jasperengine::editor::shadercost {
     struct ShaderCompareRequest {
         std::vector<ShaderKey> shaders;       // variants of one shader of the project, kCompareVariants at most
         std::vector<std::string> gpus;        // empty: the project's
+        std::optional<CostTier> tier;         // whose variants `shaders` are; not set: nobody asked
         std::string compareTo;                // a snapshot id, "engine" or "committed"
         std::optional<CompareView> view;      // not set: Preview for a mesh shader, Scene for another (it has no preview)
         uint32_t sceneId = 0;                 // of View Scene; 0: the open one
@@ -112,6 +114,7 @@ namespace jasperengine::editor::shadercost {
 
         std::string mainGpu;
         std::vector<std::string> gpus;
+        std::optional<CostTier> tier;         // the request's
         std::string toolVersion;
         std::vector<CompareCost> costs;       // by variant, GPU, then fragment before vertex
 

@@ -237,6 +237,9 @@ namespace jasperengine {
         void RenderToClipMaskShape(Rml::ClipMaskOperation operation, Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation,
                                    const Rml::ClipShape& shape) override;
         void SetTransform(const Rml::Matrix4f* transform) override;
+        // fork UB-1: the commands between them are the document's (getDocumentDrawings)
+        void BeginDocument(Rml::ElementDocument* document) override;
+        void EndDocument(Rml::ElementDocument* document) override;
         Rml::LayerHandle PushLayer() override;
         // fork P7-F2: a layer covering region (document px) beyond the viewport, a region layer of
         // RmlRenderTarget (an ordinary layer when it covers no more than the viewport: region is
@@ -504,6 +507,22 @@ namespace jasperengine {
         uint64_t signatureOf(size_t first, size_t end, Rml::Vector2i origin, uint32_t& live);
         // the commands recorded so far in this frame (a range's end)
         size_t getRecordedCommandCount() const { return commands.size(); }
+        // #1365: what the frame being recorded draws of each document, in paint order, and the images
+        // it could not draw yet (decoding, or waiting for the frame's upload budget)
+        struct DocumentDrawing {
+            Rml::ElementDocument* document;
+            size_t first, end;   // its commands
+        };
+        struct PendingDocumentImage {
+            size_t drawing;      // in getDocumentDrawings()
+            std::shared_ptr<HtmlUIImageCache::Reference> image;
+        };
+        const std::vector<DocumentDrawing>& getDocumentDrawings() const { return documentDrawings; }
+        const std::vector<PendingDocumentImage>& getPendingDocumentImages() const { return pendingDocumentImages; }
+        // Leaves the recorded commands [first, end) out of the image: what they draw into the base
+        // layer goes. The layers they draw stay, whose content RmlUi keeps (a box shadow's texture).
+        // The ranges after it move: from the last document to the first
+        void dropDrawing(size_t first, size_t end);
         // R1: a recorded frame whose signature equals the last drawn frame's, with no live source,
         // into the same target, is not replayed (stats.framesKept 1, nothing drawn or uploaded):
         // the target keeps its image and its composite tiles. Tests: false draws every frame (not a
@@ -1090,6 +1109,9 @@ namespace jasperengine {
         // decodes and cache hits of LoadTexture calls outside a frame (added to the next one)
         std::unordered_set<HtmlUITexture*> pendingImages;
         uint32_t decodingImageCount() const;
+        std::vector<DocumentDrawing> documentDrawings;
+        std::vector<PendingDocumentImage> pendingDocumentImages;
+        bool inDocument = false;             // between BeginDocument and EndDocument of the last drawing
         uint32_t imagesDecodedBetweenFrames = 0;
         uint32_t imageCacheHitsBetweenFrames = 0;
 

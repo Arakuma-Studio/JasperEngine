@@ -5,6 +5,7 @@
 // phone's runs would bring, and what is decided from them. The runs themselves, through a fake adb, are
 // tools/mcp/tests/test_device_run.py's.
 
+#include "platform/DeviceRecords.h"
 #include "shadercost/DeviceCompare.h"
 #include "shadercost/ShaderCompare.h"
 #include "shadercost/ShaderCostSettings.h"
@@ -27,6 +28,7 @@ namespace DeviceCompareTest_cpp {
 
 using namespace jasperengine;
 using namespace jasperengine::editor::shadercost;
+namespace platform = jasperengine::editor::platform;
 using nlohmann::json;
 using Version = ComparePhone::Version;
 
@@ -250,6 +252,52 @@ TEST(DeviceCompare, APhoneThatIsNoMaliProvesNothingAboutOne) {
     EXPECT_EQ(report.verdict, CompareVerdict::Review) << verdictText(report);
     EXPECT_NE(verdictText(report).find("Adreno (TM) 740"), std::string::npos) << "and it is named";
     EXPECT_EQ(toJson(report)["device"]["gpu"]["core"], nullptr);
+}
+
+// the cycles are of the variants the phone draws: the last game there told its GPU and tier
+TEST(DeviceCompare, ThePhoneSaysWhoseVariantsAreMeasured) {
+    jasperengine::test::TempDir dir;
+    EXPECT_FALSE(comparedPhone(dir.path(), "auto")) << "no game ran yet";
+    const auto told = [&dir](const char* gpu, const char* tier) {
+        std::string error;
+        EXPECT_TRUE(platform::DeviceRecords::update(dir.path(), [&](platform::DeviceRecords& records) {
+            records.devices["serial-7"].name = "Pixel 7";
+            records.devices["serial-8"].name = "Pixel 8";
+            records.lastGpu = {"Pixel 7", gpu, tier};
+        }, error)) << error;
+    };
+    told("Mali-G57 MC2", "high");
+    for (const char* device : {"auto", "", "serial-7"}) {
+        const std::optional<CostDevice> phone = comparedPhone(dir.path(), device);
+        ASSERT_TRUE(phone) << device;
+        EXPECT_EQ(phone->gpu, "Mali-G57 MC2");
+        EXPECT_EQ(phone->tier, DeviceTier::High) << "what it plays at, not what its GPU would get";
+    }
+    EXPECT_FALSE(comparedPhone(dir.path(), "serial-8")) << "another phone";
+    EXPECT_FALSE(comparedPhone(dir.path(), "serial-9"));
+    told("Mali-G57 MC2", "");
+    ASSERT_TRUE(comparedPhone(dir.path(), "auto"));
+    EXPECT_FALSE(comparedPhone(dir.path(), "auto")->tier) << "an older player says no tier: its GPU's";
+}
+
+// one answer never mixes one phone's cycles with another's time unsaid
+TEST(DeviceCompare, CyclesOfAnotherPhoneAreSaid) {
+    using Source = CostTier::Source;
+    struct Case {
+        CostTier tier;
+        CompareVerdict verdict;
+    };
+    // the fake phone is a Mali-G57 MC2 that plays at low
+    for (const Case& test : {Case{{DeviceTier::Low, Source::Device, "Mali-G57 MC2"}, CompareVerdict::Keep}, Case{{DeviceTier::Low, Source::Gpu, "Mali-G57"}, CompareVerdict::Keep},
+                             Case{{DeviceTier::High, Source::Gpu, "Immortalis-G925"}, CompareVerdict::Review}, Case{{DeviceTier::Low, Source::Device, "Mali-G52"}, CompareVerdict::Review}}) {
+        FakePhone phone;
+        ShaderCompareReport report = estimate();
+        report.tier = test.tier;
+        addDevice(report, onPhone(phone));
+        EXPECT_EQ(report.verdict, test.verdict) << verdictText(report);
+        EXPECT_EQ(reason(report, "cycles_of_another_phone") != nullptr, test.verdict == CompareVerdict::Review) << verdictText(report);
+        EXPECT_EQ(toJson(report)["device_tier"], DeviceNames::tier(test.tier.tier));
+    }
 }
 
 TEST(DeviceCompare, WhatAPhoneCanSay) {
