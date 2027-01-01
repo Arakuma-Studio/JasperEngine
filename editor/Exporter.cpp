@@ -1044,15 +1044,32 @@ bool editor::Exporter::writeWebFavicon(const fs::path& target) {
         setError("Cannot copy the web favicon: " + error);
         return false;
     }
-    std::error_code ec;
-    fs::path icon = settings->settings().getWindowIcon();
-    if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
-    std::string extension = FileUtils::pathToUtf8(icon.extension());
-    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (!icon.empty() && extension == ".png" && fs::is_regular_file(icon, ec)) return copyOrFail(icon, target);
+    if (const std::string icon = windowIconPng(); !icon.empty()) return writeOrFail(target, icon);
     // a page without one makes the browser ask for /favicon.ico (a 404 in the console), as Unity's
     // template ships its own
     return writeOrFail(target, std::string(reinterpret_cast<const char*>(jasperengine_logo_png), jasperengine_logo_png_len));
+}
+
+std::string editor::Exporter::windowIconPng() const {
+    fs::path icon = settings->settings().getWindowIcon();
+    if (icon.empty()) return std::string();
+    if (icon.is_relative()) icon = project->getProjectPath() / icon;
+    std::string bytes;
+    if (!assetio::readFile(icon, bytes)) return std::string();
+    int width = 0, height = 0, channels = 0;
+    unsigned char* pixels = stbi_load_from_memory(reinterpret_cast<const unsigned char*>(bytes.data()), static_cast<int>(bytes.size()),
+                                                  &width, &height, &channels, 4);
+    if (!pixels) return std::string();
+    std::string png;
+    if (bytes.compare(0, 8, "\x89PNG\r\n\x1a\n") == 0) {
+        png = std::move(bytes);
+    } else {
+        stbi_write_png_to_func([](void* context, void* data, int length) {
+            static_cast<std::string*>(context)->append(static_cast<const char*>(data), static_cast<size_t>(length));
+        }, &png, width, height, 4, pixels, width * 4);
+    }
+    stbi_image_free(pixels);
+    return png;
 }
 
 bool editor::Exporter::removeStale(const fs::path& path) {
