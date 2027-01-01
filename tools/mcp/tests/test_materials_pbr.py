@@ -894,6 +894,8 @@ def _make_khronos_test(model: str, lobes: list[str]) -> None:
         source = model_file(model)
         dest = ed.project / "models" / model
         shutil.copytree(source.parent, dest, dirs_exist_ok=True)
+        # the goldens' Shadow Tier: a new project's is Medium, whose shadows end 60 m from the camera
+        await ed.call("set_project_settings", values={f"graphics.shadow_tier.{platform}": "high" for platform in ("windows", "linux", "macos")})
         await new_scene(ed, f"Khronos{model}")
         await ed.console_since("last", limit=1000)  # (moves the cursor past what came before)
         await studio_sky(ed)
