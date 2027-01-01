@@ -166,6 +166,7 @@ async def test_an_edit_on_an_assigned_blend_image_keeps_its_layers(ed: Editor):
         "brush": ("sculpt_terrain", {"space": "local", "strokes": [
             {"mode": "paint_layer", "layer": 2, "size": 8, "strength": 1, "seconds_per_point": 1, "points": [[0, 0]] * 4}]}),
     }
+    await ed.call("sync_files")   # the first call makes the project
     (ed.project / "assets").mkdir(exist_ok=True)
     for form in ("gpu_only", "rgba8"):
         for name, (tool, args) in edits.items():
