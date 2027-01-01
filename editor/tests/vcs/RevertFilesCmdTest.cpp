@@ -434,6 +434,32 @@ TEST_F(RevertFilesTest, ARevertThatFailsPutsAFileBackInPlaceOfALink) {
     EXPECT_EQ(readFile(other), "another file") << "written through the link";
 }
 
+// A link put in place of a reverted file is changed by another program, also one that reads as the file did
+TEST_F(RevertFilesTest, ALinkPutThereSinceStopsUndoAndRedo) {
+    editTwoFiles();
+    ASSERT_TRUE(revert({first}).ok);
+    CommandHistory* history = project->getProjectCommandHistory();
+    const fs::path file = dir / first;
+    fs::create_directory(dir / "assets/folder");
+    const auto expectRefused = [&](const std::string& bytes, const std::function<bool()>& step) {
+        writeFile(dir / "assets/c.txt", bytes);
+        for (const char* target : {"nothing", "folder", "c.txt"}) {
+            fs::remove(file);
+            fs::create_symlink(target, file);
+            EXPECT_FALSE(step()) << target;
+            EXPECT_NE(history->lastRefusal().find(first), std::string::npos) << target << ": " << history->lastRefusal();
+            EXPECT_TRUE(fs::is_symlink(file) && fs::read_symlink(file) == target) << target << ": the link is gone";
+        }
+        fs::remove(file);
+        writeFile(file, bytes);
+        EXPECT_TRUE(step()) << history->lastRefusal();
+    };
+    expectRefused("HEAD of " + first, [&]() { return history->undo(); });
+    EXPECT_EQ(readFile(file), edit(first));
+    expectRefused(edit(first), [&]() { return history->redo(); });
+    EXPECT_EQ(readFile(file), "HEAD of " + first);
+}
+
 // The user's own link cannot be kept, so it is not reverted
 TEST_F(RevertFilesTest, ALinkIsNotReverted) {
     editTwoFiles();

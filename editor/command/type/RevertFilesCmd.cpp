@@ -291,14 +291,18 @@ std::vector<editor::StepFile> editor::RevertFilesCmd::stepFiles(bool undo) const
     const std::vector<RevertBackup::File>& files = backup.getFiles();
     for (size_t i = 0; i < files.size(); i++) {
         std::error_code ec;
-        if (!fs::is_regular_file(files[i].path, ec)) continue;
-        const bool left = undo ? files[i].after : files[i].before;
-        const bool next = undo ? files[i].before : files[i].after;
-        if (left && holdsCopy(files[i].path, backup.copyPath(undo, i))) continue;
-        if (next && holdsCopy(files[i].path, backup.copyPath(!undo, i))) continue;
-        const auto sha1Of = [&](bool exists, bool after) { return exists ? DocumentFiles::fileSha1(backup.copyPath(after, i)) : std::string(); };
-        const std::string now = DocumentFiles::fileSha1(files[i].path);
-        if (assetio::madeByOwnWrites(now, sha1Of(left, undo)) || assetio::madeByOwnWrites(now, sha1Of(next, !undo))) continue;
+        const fs::file_type type = typeOf(files[i].path, ec);
+        if (type == fs::file_type::not_found) continue;
+        // (a link there, whatever it points to, came since: neither side ever has one)
+        if (type == fs::file_type::regular) {
+            const bool left = undo ? files[i].after : files[i].before;
+            const bool next = undo ? files[i].before : files[i].after;
+            if (left && holdsCopy(files[i].path, backup.copyPath(undo, i))) continue;
+            if (next && holdsCopy(files[i].path, backup.copyPath(!undo, i))) continue;
+            const auto sha1Of = [&](bool exists, bool after) { return exists ? DocumentFiles::fileSha1(backup.copyPath(after, i)) : std::string(); };
+            const std::string now = DocumentFiles::fileSha1(files[i].path);
+            if (assetio::madeByOwnWrites(now, sha1Of(left, undo)) || assetio::madeByOwnWrites(now, sha1Of(next, !undo))) continue;
+        }
         StepFile file;
         file.path = files[i].path;
         file.changed = true;
