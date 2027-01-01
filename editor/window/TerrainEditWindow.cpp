@@ -1502,7 +1502,8 @@ bool editor::TerrainEditWindow::convertHeightMapTo16Bit(uint32_t sceneId, Entity
         error = "The heightmap is 16-bit already.";
         return false;
     }
-    // the same heights, each 8-bit level at its 16-bit equal (v * 257), in the same file
+    // the same heights, each 8-bit level at its 16-bit equal (v * 257), in the same file when it is the
+    // terrain's own: an image it was assigned, or another terrain's map, stays as it is
     TerrainMapSnapshot after = before;
     after.colorFormat = ColorFormat::RED16;
     after.channels = 1;
@@ -1510,7 +1511,7 @@ bool editor::TerrainEditWindow::convertHeightMapTo16Bit(uint32_t sceneId, Entity
     for (size_t texel = 0; texel < static_cast<size_t>(before.width) * static_cast<size_t>(before.height); texel++){
         TerrainMapUtils::encodeHeightTexel(after.pixels.data(), texel, 2, terraincore::heightTexelAt(before.pixels.data(), texel, before.channels, 1));
     }
-    if (after.path.empty()){
+    if (!TerrainMapUtils::isOwnedEditableTexturePath(after.path, sceneId, entity, ref)){
         after.path = TerrainMapUtils::makeEditableTexturePath(project, sceneId, entity, ref);
         after.id = after.path;
     }

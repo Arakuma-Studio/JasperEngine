@@ -30,7 +30,8 @@ unit and MCP tests that can see it; the full gate is CI's (the merge queue and t
    changed file (a changed Foo.cpp through its Foo.h too) to the test translation units that
    include it; their gtest suites run (--gtest_filter), in the core and the editor binary. A
    changed test file always runs. A change the database cannot see (CMake, no tree yet) runs all;
-   a shader runs the core tests' *Gpu suites.
+   a shader runs the core tests' *Gpu suites, and one of engine/shaderlib the check of the list
+   generated from it (SHADER_LIST_TEST).
 4. MCP tests, from a coverage map (tools/mcp/coverage_map.py: which source files, headers included,
    each test file's editors executed a function of, recorded by a full run of a coverage-instrumented
    editor): the files that executed the functions the diff's hunks touch (the whole file when a changed
@@ -160,6 +161,9 @@ CRASH_TEST_SOURCES = "engine/tests/crash/"
 CRASH_GTESTS = "engine/tests/core/diag"
 # the shader lint, with its own tests, when an engine shader changes (.claude/rules/rendering.md)
 SHADER_LINT_TEST = "tools/ci/test_check_shader_lod.py"
+# the core test that fails when mesh.vert or an include of it changed without tools/gen_engine_vertex_sources.py:
+# it reads the library when it runs, so no dependency names it, and it draws nothing
+SHADER_LIST_TEST = "ForkVertexStage.TheListHasTodaysSources"
 # an MCP test file, or what classifies it, changes: every file must stay classified for the CI suite
 CI_SUITE_GUARD = "tools/ci/check-mcp-ci-suite.py"
 CI_SUITE_GUARD_TRIGGERS = ("tools/mcp/tests/test_*.py", "tools/mcp/run_tests.py", CI_SUITE_GUARD)
@@ -518,7 +522,7 @@ class Plan:
     builds: list[str] = field(default_factory=list)          # linux, unit-tests, web, android, navigation-off
     reasons: dict[str, str] = field(default_factory=dict)
     unit_all: bool = False
-    unit_core: list[str] = field(default_factory=list)       # gtest suites
+    unit_core: list[str] = field(default_factory=list)       # gtest suites, and single tests ("Suite.Test")
     unit_editor: list[str] = field(default_factory=list)
     unit_htmlui: list[str] = field(default_factory=list)
     htmlui_all: bool = False
@@ -688,8 +692,9 @@ def gtest_suites(source_text: str) -> list[str]:
 
 
 def suite_filter(suites: list[str]) -> str:
-    """--gtest_filter for whole suites, value- and type-parameterised ones too (Prefix/Suite.x/0)."""
-    return ":".join(f"{s}.*:*/{s}.*:{s}/*.*" for s in suites)
+    """--gtest_filter for whole suites, value- and type-parameterised ones too (Prefix/Suite.x/0), and
+    for single tests, named Suite.Test."""
+    return ":".join(s if "." in s else f"{s}.*:*/{s}.*:{s}/*.*" for s in suites)
 
 
 def select_units(changed: list[str], deps: dict[str, list[str]], read=lambda p: (ROOT / p).read_text(errors="replace"),
@@ -920,6 +925,9 @@ def plan_units(changes: Changes, plan: Plan, deps_core: str | None, deps_editor:
         plan.unit_core = sorted(set(plan.unit_core) | set(drawing))
         plan.add_suites("core", drawing, "policy", "a shader changed: the suites that draw (*Gpu)")
         plan.unit_notes.append(f"a shader changed: the {len(drawing)} *Gpu suites of the core tests")
+    if [f for f in changes.files if f.startswith("engine/shaderlib/")] and SHADER_LIST_TEST.split(".")[0] not in plan.unit_core:
+        plan.unit_core = sorted([*plan.unit_core, SHADER_LIST_TEST])
+        plan.add_suites("core", [SHADER_LIST_TEST], "policy", "the shader library changed: the list generated from it")
     new = [f for f in cxx if f.endswith(CXX) and not f.startswith(("engine/tests/", "editor/tests/"))
            and f not in changes.deleted and not any(f in p for p in (deps_core, deps_editor))]
     if new:

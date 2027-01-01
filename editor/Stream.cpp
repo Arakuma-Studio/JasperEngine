@@ -3722,6 +3722,8 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         // would lose its players' saves, without the location show the old ones
         if (!project->settings().getSaveFolderId().empty()) root["saveFolder"] = project->settings().getSaveFolderId();
         if (project->settings().isSaveFolderFromName()) root["saveFolderFromName"] = true;
+        if (!project->settings().getWebSaveFolder().empty()) root["webSaveFolder"] = project->settings().getWebSaveFolder();
+        if (!project->settings().getWebSaveFolderBefore().empty()) root["webSaveFolderBefore"] = project->settings().getWebSaveFolderBefore();
         if (project->settings().getSaveGameSettings().location == SaveLocation::UserFolder) root["saveLocation"] = "user_folder";
         if (project->settings().isCompiledGameBuilt()) root["compiledGameBuilt"] = true;
     }
@@ -5062,6 +5064,12 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             saveFolder.clear();
         }
         project->settings().setSaveFolderId(saveFolder, node["saveFolderFromName"] && node["saveFolderFromName"].as<bool>(false));
+        std::string webSaveFolder = node["webSaveFolder"] ? node["webSaveFolder"].as<std::string>("") : std::string();
+        if (!webSaveFolder.empty() && !isSaveFolderId(webSaveFolder)) {
+            Out::warning("project.yaml: webSaveFolder \"%s\" is no such name (letters, digits, . - _) and is not used: the next web build names one", webSaveFolder.c_str());
+            webSaveFolder.clear();
+        }
+        project->settings().setWebSaveFolder(webSaveFolder, node["webSaveFolderBefore"] ? node["webSaveFolderBefore"].as<std::string>("") : std::string());
         project->settings().setCompiledGameBuilt(node["compiledGameBuilt"] && node["compiledGameBuilt"].as<bool>(false));
     }
 

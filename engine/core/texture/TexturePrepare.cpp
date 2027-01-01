@@ -128,19 +128,10 @@ namespace {
         return options;
     }
 
-    void prepResizeLevel(MipLevel& level, int width, int height, const MipChainOptions& options, MipFilter filter){
-        if (level.width == width && level.height == height)
-            return;
+    // the texels x, y, w, h of `source` resized to width x height, tightly packed into `out`
+    bool prepResizeRect(const void* source, int sourceWidth, int sourceHeight, int width, int height, int x, int y, int w, int h,
+                        const MipChainOptions& options, MipFilter filter, uint8_t* out){
         const size_t texel = MipChain::texelBytes(options);
-        MipLevel out;
-        out.width = width;
-        out.height = height;
-        out.pixels.resize((size_t)width * (size_t)height * texel);
-        if (filter == MipFilter::Nearest){
-            nearestResize(level.pixels.data(), level.width, level.height, out.pixels.data(), width, height, texel);
-            level = std::move(out);
-            return;
-        }
         stbir_pixel_layout layout = STBIR_4CHANNEL;
         if (options.channels == 1) layout = STBIR_1CHANNEL;
         else if (options.channels == 2) layout = STBIR_2CHANNEL;
@@ -153,9 +144,29 @@ namespace {
         if (filter == MipFilter::Box) stbFilter = STBIR_FILTER_BOX;
         else if (filter == MipFilter::Triangle) stbFilter = STBIR_FILTER_TRIANGLE;
         else if (filter == MipFilter::CatmullRom) stbFilter = STBIR_FILTER_CATMULLROM;
-        stbir_resize(level.pixels.data(), level.width, level.height, (int)(level.width * texel),
-                     out.pixels.data(), width, height, (int)(width * texel),
-                     layout, type, options.wrap ? STBIR_EDGE_WRAP : STBIR_EDGE_CLAMP, stbFilter);
+        const stbir_edge edge = options.wrap ? STBIR_EDGE_WRAP : STBIR_EDGE_CLAMP;
+        // stb addresses the whole output: its first texel is that far before the rectangle's
+        const size_t before = ((size_t)y * (size_t)w + (size_t)x) * texel;
+        STBIR_RESIZE resize;
+        stbir_resize_init(&resize, source, sourceWidth, sourceHeight, (int)(sourceWidth * texel),
+                          reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(out) - before), width, height, (int)(w * texel), layout, type);
+        stbir_set_edgemodes(&resize, edge, edge);
+        stbir_set_filters(&resize, stbFilter, stbFilter);
+        return stbir_set_pixel_subrect(&resize, x, y, w, h) && stbir_resize_extended(&resize);
+    }
+
+    void prepResizeLevel(MipLevel& level, int width, int height, const MipChainOptions& options, MipFilter filter){
+        if (level.width == width && level.height == height)
+            return;
+        const size_t texel = MipChain::texelBytes(options);
+        MipLevel out;
+        out.width = width;
+        out.height = height;
+        out.pixels.resize((size_t)width * (size_t)height * texel);
+        if (filter == MipFilter::Nearest)
+            nearestResize(level.pixels.data(), level.width, level.height, out.pixels.data(), width, height, texel);
+        else
+            prepResizeRect(level.pixels.data(), level.width, level.height, width, height, 0, 0, width, height, options, filter, out.pixels.data());
         level = std::move(out);
     }
 
@@ -253,6 +264,19 @@ void TexturePrepare::targetSize(int width, int height, const TextureProcessing& 
     }
     outWidth = w;
     outHeight = h;
+}
+
+bool TexturePrepare::shrinkRect(const TextureData& source, const TextureProcessing& processing, int width, int height,
+                                int x, int y, int w, int h, std::vector<uint8_t>& out){
+    TextureData& data = const_cast<TextureData&>(source);
+    const ColorFormat format = data.getColorFormat();
+    if (!data.getData() || processing.resizeFilter == MipFilter::Nearest || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > width || y + h > height ||
+        (format != ColorFormat::RED && format != ColorFormat::RED16 && format != ColorFormat::RGBA))
+        return false;
+    const MipChainOptions options = prepChainOptions(format == ColorFormat::RED ? PreparedTexture::Layout::R8 : format == ColorFormat::RED16
+                                                     ? PreparedTexture::Layout::R16 : PreparedTexture::Layout::RGBA8, processing);
+    out.resize((size_t)w * (size_t)h * MipChain::texelBytes(options));
+    return prepResizeRect(data.getData(), data.getWidth(), data.getHeight(), width, height, x, y, w, h, options, processing.resizeFilter, out.data());
 }
 
 bool TexturePrepare::prepare(const std::vector<const TextureData*>& faces, const TextureProcessing& processing,
@@ -369,6 +393,13 @@ bool TexturePrepare::prepare(const std::vector<const TextureData*>& faces, const
                 break;
             }
             case Layout::R16:
+                // (a height map: shrunk from the source's own texels, a phone may not have room for a copy)
+                if (processing.strategy == TextureSizeStrategy::None && (targetWidth < base.width || targetHeight < base.height) &&
+                    shrinkRect(data, processing, targetWidth, targetHeight, 0, 0, targetWidth, targetHeight, base.pixels)){
+                    base.width = targetWidth;
+                    base.height = targetHeight;
+                    break;
+                }
                 base.pixels.assign((const uint8_t*)data.getData(), (const uint8_t*)data.getData() + texels * 2);
                 break;
             case Layout::RGBAF: {

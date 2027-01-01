@@ -7175,7 +7175,9 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      filter them (heightRead in u_vs_terrainParams), under their existing keys.
     // v87: the atmosphere's RGBA8 targets hold a square root and are dithered (atmospherePack,
     //      heightFogSlice), under the existing keys of the passes that write and read them.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v87";
+    // v88: every points variant draws instanced quads (includes/point_quad.glsl), a project's fork too: an older
+    //      cache draws point primitives, 1 pixel wide on Direct3D 11.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v88";
 }
 
 void editor::App::pushTabNotificationStyle(){

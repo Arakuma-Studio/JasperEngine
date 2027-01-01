@@ -49,7 +49,8 @@ async def test_prebuilt_lite_player_draws_foliage(ed: Editor):
     ed.check_eq((job["result"]["method_used"], job["result"]["player_id"]), ("prebuilt", runtime.name), f"{job}")
     ed.check(list(out.rglob("*.jetrees")) or list(out.rglob("*.jpak")), "the tree file ships")
 
-    raw = await ed.call_raw("run_build", {"after_ready": True, "fixed_fps": 60, "quit_after": 120, "args": ["--log-level", "trace"]})
+    # (30 frames: the grass stands still, and software rendering takes most of a second for each)
+    raw = await ed.call_raw("run_build", {"after_ready": True, "fixed_fps": 60, "quit_after": 30, "args": ["--log-level", "trace"]})
     ed.check(not raw.is_error, raw.text)
     ed.check(not raw.value["crashed"], f"the player crashed: {raw.value}")
     # (the full player is the one the run builds: it has the compiler, and says what it had to compile)

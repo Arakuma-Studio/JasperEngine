@@ -88,7 +88,7 @@ namespace {
             dir.write("game/project.yaml", "name: rows\nassetsDir: assets\n");
             project.setSkipProjectLock(true);
             ASSERT_TRUE(project.loadProject(dir.path() / "game", false));
-            service = std::make_unique<ShaderCostService>(std::make_unique<RowProvider>(tool), [this](ShaderKey, Project*) {
+            service = std::make_unique<ShaderCostService>(std::make_unique<RowProvider>(tool), [this](ShaderKey, Project*, const SpirvLoopReader&) {
                 ShaderData data;
                 for (ShaderStageType type : {ShaderStageType::VERTEX, ShaderStageType::FRAGMENT}) {
                     ShaderStage stage;

@@ -896,7 +896,7 @@ the last second on desktop):
 | Desktop exports | `UserSettings.xml` in the user data folder (`data://`, below) | a second after a change, on `save()`, app pause, quit |
 | Android | SharedPreferences `UserSettings` | at once in the background; `save()` waits for it |
 | iOS / macOS app | NSUserDefaults | by the system; `save()` synchronizes |
-| Web | localStorage, keys `<identifier>/<key>` | at once |
+| Web | localStorage, keys `<webSaveFolder of project.yaml>/<key>` | at once |
 
 ### 2.4.1 Json (static)
 
@@ -4176,7 +4176,8 @@ steps])` makes it a Palette Ramp of that system (a MinMaxGradient value has `set
 `ramp`, `rampSteps`, `rampReverse`, `rampBias`). rw `ps.simulationMode` (`ParticleSimulationMode.Simulated`
 / `Analytic`; a change restarts the system); `ps:getAnalyticParticle(slot, time)` is the CPU twin of an
 Analytic particle (`alive`, `index`, `age`, `life`, `position`, `velocity`, `rotation`, `size`,
-`color`, `rampStep`; nil for a Simulated system). An Analytic system raises no `onParticleDeath`,
+`color`, `rampStep`; nil for a Simulated system). After `ps:stop()`, `ps:play()` starts an Analytic
+system again once its last particle has died. It raises no `onParticleDeath`,
 `onCollision` or sub-emitter events (adding a listener warns `analytic_no_events`).
 
 ```lua
