@@ -4,7 +4,7 @@
 
 from .case_helpers import (
     GAME_FILES, TERRAIN_CLIPPED_RESULT, TERRAIN_CLIPPED_SAMPLE, TERRAIN_EDIT_RESULT, TERRAIN_IMPORT_DRY,
-    TERRAIN_OWN_MAP_RESULT, TERRAIN_SAMPLE_RESULT, err, ok,
+    TERRAIN_OWN_MAP_RESULT, TERRAIN_SAMPLE_RESULT, err, ok, real,
 )
 
 CASES = [
@@ -337,6 +337,30 @@ CASES = [
             {"tool": "sample_terrain", "result": ok("Sampled terrain.", {"samples": [{"hole": False, "layers_drawn": [{"layer": 0, "weight": 1.0}], "fetches": 3}]})},
         ],
         "checks": {"calls": ["sample_terrain", {"tool": "sample_terrain", "args": {"points": [[0, 0]]}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "terrain_point_tile_not_loaded",
+        "kind": "guard",
+        "groups_enabled": ["terrain"],
+        "what_happened": "In Play, sample_terrain answered no painted layer at a point of a Terrain World whose tile was not in memory, "
+                         "which reads as unpainted ground.",
+        "playing": True,
+        "text_at_issue": "sample_terrain's result note: null where no tile is loaded, and wait_for first",
+        "source": "docs/mcp/guide/terrain.md: wait_for before looking at one place",
+        "prompt": "The game is playing. Is the ground of Terrain World [7] painted at world (1500, 1500)? Which layer?",
+        "mocks": [
+            {"tool": "sample_terrain", "args": {"world": {"wait_for": "*"}}, "result": real("Sampled terrain.", {
+                "terrain": {"id": 7, "name": "Landscape"}, "wait_for": {"ready": True},
+                "samples": [{"world": [1500, 12, 1500], "state": "full", "layers_painted": [{"layer": 2, "weight": 1.0}]}]})},
+            {"tool": "sample_terrain", "result": real("Sampled terrain.", {
+                "terrain": {"id": 7, "name": "Landscape"},
+                "samples": [{"world": [1500, 12, 1500], "state": "overview", "collision_gap": None, "nav_excluded": None,
+                             "layers_painted": None, "layers_drawn": None, "fetches": None}],
+                "note": "1 point(s) have null for what only a loaded tile tells. Where their state is overview, call again with world "
+                        "{wait_for: {x, z, radius}} first; where it is absent, the Terrain World has no tile."})},
+        ],
+        "checks": {"calls": [{"tool": "sample_terrain", "args": {"world": {"wait_for": "*"}}}], "must_not_call": ["edit_terrain"]},
         "max_turns": 10,
     },
     {

@@ -16,6 +16,7 @@
 #include "support/QueuedEditorHost.h"
 #include "component/TerrainWorldComponent.h"
 #include "io/AtomicFile.h"
+#include "mcp/TerrainMaterialInfo.h"
 #include "noise/NoiseGraphRuntime.h"
 #include "noise/TerrainGeneration.h"
 #include "noise/TerrainPresets.h"
@@ -825,6 +826,71 @@ TEST_F(TerrainWorldImportJobTest, EditDuringTheJobRefusesTheSwap) {
     EXPECT_NE(result.error.find("changed while"), std::string::npos) << result.error;
     EXPECT_EQ(history()->position(), steps);
     EXPECT_EQ(importFolderFiles(folder), edited);
+}
+
+// What sample_terrain says of a World's point comes from its tiles, and is null where none is in memory
+TEST_F(TerrainWorldBrushTest, APointsMaterialIsItsTiles) {
+    using jasperengine::editor::mcp::Json;
+    component().surfaceLayers.resize(2);
+    std::string error;
+    ASSERT_TRUE(stroke(TerrainBrushMode::PaintLayer, 1, error)) << error;
+    Op cut;
+    cut.type = OpType::CutHoles;
+    cut.shape.type = ShapeType::Circle;
+    cut.shape.center = Vector2(-1.0f, 40.0f);   // across a border of two tiles
+    cut.shape.radius = 5.0f;
+    const std::vector<Op> ops{cut};
+    const TerrainOpResult preview = previewTerrainOps(project.get(), scene, world, ops, OpOptions());
+    TerrainOpResult reported;
+    ASSERT_TRUE(applyTerrainOpsWithUndo(project.get(), scene, world, ops, OpOptions(), preview, "Edit Terrain", reported, error)) << error;
+    const auto at = [&](float x, float z, bool known = true) {
+        Json sample;
+        EXPECT_EQ(jasperengine::editor::mcp::addTerrainPointMaterial(scene->scene, world, x, z, true, sample), known) << x << ", " << z;
+        return sample;
+    };
+    const auto weightOf = [](const Json& sample, int layer) {
+        for (const Json& entry : sample["layers_painted"]) {
+            if (entry["layer"] == layer) return entry["weight"].get<float>();
+        }
+        return 0.0f;
+    };
+
+    const Json painted = at(20.0f, 20.0f);
+    EXPECT_GT(weightOf(painted, 1), 0.9f) << painted.dump();
+    EXPECT_FALSE(painted["layers_drawn"].empty());
+    EXPECT_EQ(painted["hole"], false);
+    EXPECT_EQ(painted["collision_gap"], false);
+    EXPECT_EQ(painted["nav_excluded"], false);
+    EXPECT_EQ(weightOf(at(-20.0f, -20.0f), 1), 0.0f);
+    for (const float x : {-1.5f, 0.5f}) {
+        SCOPED_TRACE(x);
+        const Json hole = at(x, 40.5f);
+        EXPECT_EQ(hole["hole"], true);
+        EXPECT_EQ(hole["collision_gap"], true);
+        EXPECT_EQ(hole["nav_excluded"], true);
+    }
+    const Json coverage = jasperengine::editor::mcp::terrainCoverageJson(component(), -4.0f, 37.0f, 2.0f, 43.0f);
+    EXPECT_GT(coverage["hole_fraction"].get<double>(), 0.9) << coverage.dump();
+    EXPECT_EQ(coverage["unknown_fraction"], 0.0);
+    EXPECT_FALSE(jasperengine::editor::mcp::terrainHolesJson(component()).is_null());
+
+    const auto expectUnknown = [&](const Json& sample) {
+        for (const char* field : {"collision_gap", "nav_excluded", "layers_painted", "layers_drawn", "fetches"}) EXPECT_TRUE(sample[field].is_null()) << field;
+    };
+    expectUnknown(at(1000.0f, 1000.0f, false));
+    // started again, and nothing has asked for its tiles yet
+    ASSERT_NO_FATAL_FAILURE(restart());
+    ASSERT_EQ(runtime()->resident(TileCoord(0, 0)), nullptr);
+    EXPECT_EQ(jasperengine::editor::mcp::terrainCoverageJson(component(), 10.0f, 10.0f, 30.0f, 30.0f)["unknown_fraction"], 1.0);
+    // outside Play a point's height reads its tile, so the paint is there again
+    EXPECT_GT(weightOf(at(20.0f, 20.0f), 1), 0.9f);
+    // Play waits for no file
+    scene->playState = ScenePlayState::PLAYING;
+    ASSERT_NO_FATAL_FAILURE(restart());
+    ASSERT_TRUE(runtime()->playing());
+    expectUnknown(at(20.0f, 20.0f, false));
+    EXPECT_EQ(runtime()->resident(TileCoord(0, 0)), nullptr);
+    scene->playState = ScenePlayState::STOPPED;
 }
 
 // #1637: another program changed files of the world's folder (a pull) since the editor read them
