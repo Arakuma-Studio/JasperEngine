@@ -427,3 +427,14 @@ Marked `JasperEngine: region updates (PATCHES.md)`.
 
 Status: local; upstream may want a call for a part of an image. Every sokol update re-applies the two marked lines and
 checks `sgj_update_image_regions` against the backends' internals.
+
+## Untouched pools
+
+The engine sets up large pools (`Engine::GpuResourceLimits`), 20 MB of slots on GL. `_sg_malloc_clear` cleared them
+with a `memset`, which made the system back every page. Without an allocator of the application's it now asks
+`calloc`, whose large blocks are zero pages the system backs on the first write: a slot costs memory once a resource
+uses it.
+
+Marked `JasperEngine: untouched pools (PATCHES.md)`.
+
+Status: local; upstream may want it. Every sokol update re-applies it.
