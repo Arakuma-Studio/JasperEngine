@@ -3099,7 +3099,7 @@ bool editor::TerrainEditWindow::beginStroke(Scene* scene, const Ray& ray){
     // release, altPick)
     const TerrainPick pick = pickTarget;
     if (pick != TerrainPick::None){
-        const TerrainPickValues values = pickValues(scene, entity, localPoint.x, localPoint.z);
+        const TerrainPickValues values = pickValues(project, sceneProject->id, scene, entity, localPoint.x, localPoint.z);
         switch (pick){
             case TerrainPick::Height:
                 flattenHeight = values.height;
@@ -3581,7 +3581,7 @@ bool editor::TerrainEditWindow::altPick(Scene* scene, const Ray& ray){
         foliagePanel->pickPrototype(sceneProject, entity, localPoint, std::max(brushSize, 1.0f));
         return true;
     }
-    const TerrainPickValues values = pickValues(scene, entity, localPoint.x, localPoint.z);
+    const TerrainPickValues values = pickValues(project, sceneProject->id, scene, entity, localPoint.x, localPoint.z);
     if (toolCategory == TerrainToolCategory::Texture){
         if (values.layer >= 0){
             selectedTextureLayer = values.layer;
@@ -3596,7 +3596,7 @@ bool editor::TerrainEditWindow::altPick(Scene* scene, const Ray& ray){
     return true;
 }
 
-editor::TerrainPickValues editor::TerrainEditWindow::pickValues(Scene* scene, Entity entity, float localX, float localZ){
+editor::TerrainPickValues editor::TerrainEditWindow::pickValues(Project* project, uint32_t sceneId, Scene* scene, Entity entity, float localX, float localZ){
     TerrainPickValues values;
     TerrainComponent& terrain = scene->getComponent<TerrainComponent>(entity);
     float height = 0.0f;
@@ -3605,7 +3605,7 @@ editor::TerrainPickValues editor::TerrainEditWindow::pickValues(Scene* scene, En
     values.height = std::abs(terrain.maxHeight) > std::numeric_limits<float>::epsilon() ? std::clamp(height / terrain.maxHeight, 0.0f, 1.0f) : 0.0f;
     values.slope = Angle::radToDefault(std::acos(std::clamp(normal.y, -1.0f, 1.0f)));
     // the strongest layer as the blend maps weigh it, the base where they leave most
-    TerrainComponentStore store(scene, entity, terrain);
+    EditorTerrainStore store(project, sceneId, scene, entity, terrain);
     float best = 0.0f, total = 0.0f;
     std::vector<float> texel(4);
     for (int l = 0; l < static_cast<int>(terrain.surfaceLayers.size()); l++){
