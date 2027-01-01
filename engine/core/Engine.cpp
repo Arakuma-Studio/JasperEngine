@@ -538,6 +538,11 @@ std::vector<Scene*> Engine::getSceneLayers(){
     return getScenesSnapshot();
 }
 
+void Engine::getSceneLayers(std::vector<Scene*>& out){
+    std::lock_guard<std::mutex> lock(sceneListMutex());
+    out.assign(sceneList().begin(), sceneList().end());
+}
+
 void Engine::addSceneLayer(Scene* scene){
     if (Engine::isAsyncThread())
         drawSemaphore.acquire();
@@ -568,6 +573,9 @@ void Engine::executeSceneOnce(Scene* scene) {
 
 #ifdef JASPERENGINE_EDITOR
 void Engine::executePreviewOnce(Scene* scene) {
+    // the project's Fixed Resolution is the game's
+    if (scene)
+        scene->getSystem<RenderSystem>()->setDisableFixedResolution(true);
     addOneTimeScene(scene, true);
 }
 #endif
@@ -5918,7 +5926,8 @@ bool Engine::isPauseOnFocusLoss(){
 }
 
 void Engine::getUINavigationWants(bool& gamepad, bool& keyboard){
-    const std::vector<Scene*> scenes = getScenesSnapshot();
+    static thread_local std::vector<Scene*> scenes;   // asked every frame
+    getSceneLayers(scenes);
     // a selected Button (the component UI's menu, or one its history gives back); no callbacks here
     keyboard = false;
     for (Scene* scene : scenes){
@@ -5944,7 +5953,9 @@ bool Engine::wantsKeyboardNavigation(){
 }
 
 bool Engine::isTextInputFocused(){
-    for (Scene* scene : getInputScenes(false)){
+    static thread_local std::vector<Scene*> scenes;   // asked every frame
+    getInputScenesTopFirst(scenes);
+    for (Scene* scene : scenes){
         if (canSendUIEvents(scene) && scene->getSystem<UISystem>()->isInputFieldFocused())
             return true;
         if (canSendDocumentEvents(scene) && scene->getSystem<UIDocumentSystem>()->hasFocusedTextInput())

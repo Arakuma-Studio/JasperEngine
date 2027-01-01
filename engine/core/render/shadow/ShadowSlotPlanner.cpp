@@ -32,18 +32,15 @@ unsigned int ShadowSlotPlanner::powerOfTwoResolution(unsigned int resolution, un
 }
 
 namespace {
-    struct Block {
-        int x, y;
-        unsigned int size;
-    };
+    using Block = ShadowPackScratch::Block;
 
     // Buddy allocation of power-of-two squares sorted largest first into blocks of the largest
     // size laid in rows of `columns`: a block splits into four quadrants, the lowest free one is
     // taken first, so the atlas grows upwards only as much as it must. Returns the height.
     unsigned int buddyPack(const std::vector<std::pair<unsigned int, int>>& items, unsigned int columns,
-                           std::vector<ShadowRect>* rects){
+                           std::vector<ShadowRect>* rects, std::vector<Block>& freeBlocks){
         const unsigned int largest = items.front().first;
-        std::vector<Block> freeBlocks;
+        freeBlocks.clear();
         unsigned int blocks = 0;
         unsigned int height = 0;
         for (const auto& item : items){
@@ -86,11 +83,17 @@ namespace {
 }
 
 bool ShadowSlotPlanner::pack(const std::vector<unsigned int>& sizes, unsigned int maxSide, ShadowAtlasLayout& layout){
+    ShadowPackScratch scratch;
+    return pack(sizes, maxSide, layout, scratch);
+}
+
+bool ShadowSlotPlanner::pack(const std::vector<unsigned int>& sizes, unsigned int maxSide, ShadowAtlasLayout& layout, ShadowPackScratch& scratch){
     layout.width = 0;
     layout.height = 0;
     layout.rects.assign(sizes.size(), ShadowRect());
 
-    std::vector<std::pair<unsigned int, int>> items;
+    std::vector<std::pair<unsigned int, int>>& items = scratch.items;
+    items.clear();
     for (int i = 0; i < (int)sizes.size(); i++){
         if (sizes[i] > 0)
             items.push_back({sizes[i], i});
@@ -111,7 +114,7 @@ bool ShadowSlotPlanner::pack(const std::vector<unsigned int>& sizes, unsigned in
     unsigned int bestSkew = std::numeric_limits<unsigned int>::max();
     for (unsigned int columns = 1; columns * largest <= maxSide; columns++){
         const unsigned int width = columns * largest;
-        const unsigned int height = buddyPack(items, columns, nullptr);
+        const unsigned int height = buddyPack(items, columns, nullptr, scratch.freeBlocks);
         if (height > maxSide)
             continue;
         const uint64_t area = (uint64_t)width * (uint64_t)height;
@@ -129,7 +132,7 @@ bool ShadowSlotPlanner::pack(const std::vector<unsigned int>& sizes, unsigned in
         return false;
 
     layout.width = bestColumns * largest;
-    layout.height = buddyPack(items, bestColumns, &layout.rects);
+    layout.height = buddyPack(items, bestColumns, &layout.rects, scratch.freeBlocks);
     // used columns only: a row of fewer blocks than columns leaves nothing on its right
     unsigned int usedWidth = 0;
     for (const ShadowRect& rect : layout.rects){
@@ -143,6 +146,7 @@ bool ShadowSlotPlanner::pack(const std::vector<unsigned int>& sizes, unsigned in
 void ShadowSlotPlanner::reset(){
     holders.clear();
     current = ShadowPlan();
+    settled = false;
 }
 
 namespace {
@@ -188,16 +192,26 @@ ShadowSlotPlanner::MemoryFit ShadowSlotPlanner::memoryFit(std::vector<ShadowLigh
 }
 
 const ShadowPlan& ShadowSlotPlanner::plan(const std::vector<ShadowLightRequest>& requests, const Limits& limits, uint64_t frame){
-    // no light asks, as in the last plan: a plan without lights depends on the slot counts alone
-    if (requests.empty() && current.lights.empty() && !current.projective.rects.empty() &&
-            (int)current.projective.rects.size() == limits.projectiveSlots && (int)current.point.rects.size() == limits.pointSlots)
+    // Asked the same again, and every light has its slots: nothing waits for a holder's cooldown, so
+    // the frame number changes nothing and the plan stands
+    if (settled && requests == plannedRequests && limits == plannedLimits)
         return current;
 
-    ShadowPlan next;
+    ShadowPlan& next = scratch.next;
     next.lights.assign(requests.size(), ShadowLightAssignment());
+    for (ShadowAtlasLayout* layout : {&next.projectiveStatic, &next.pointStatic}){
+        layout->width = 0;
+        layout->height = 0;
+        layout->rects.clear();
+    }
+    next.memoryBytes = 0;
+    next.neededBytes = 0;
+    next.reducedResolution = false;
+    next.shortOfMemory = false;
 
     // priority: directional lights first (the sun), then importance, then a stable id order
-    std::vector<int> order(requests.size());
+    std::vector<int>& order = scratch.order;
+    order.resize(requests.size());
     for (int i = 0; i < (int)requests.size(); i++){
         order[i] = i;
     }
@@ -214,15 +228,19 @@ const ShadowPlan& ShadowSlotPlanner::plan(const std::vector<ShadowLightRequest>&
     };
     std::sort(order.begin(), order.end(), ahead);
 
-    std::vector<bool> usedProjective(std::max(limits.projectiveSlots, 0), false);
-    std::vector<bool> usedPoint(std::max(limits.pointSlots, 0), false);
+    std::vector<bool>& usedProjective = scratch.usedProjective;
+    std::vector<bool>& usedPoint = scratch.usedPoint;
+    usedProjective.assign(std::max(limits.projectiveSlots, 0), false);
+    usedPoint.assign(std::max(limits.pointSlots, 0), false);
     auto usedOf = [&](ShadowLightKind kind) -> std::vector<bool>& {
         return projectiveKind(kind) ? usedProjective : usedPoint;
     };
 
     // holders that still ask for the same slots keep them
-    std::vector<Holder> kept;
-    std::vector<int> holderOf(requests.size(), -1);
+    std::vector<Holder>& kept = scratch.kept;
+    std::vector<int>& holderOf = scratch.holderOf;
+    kept.clear();
+    holderOf.assign(requests.size(), -1);
     for (const Holder& holder : holders){
         for (int i = 0; i < (int)requests.size(); i++){
             const ShadowLightRequest& request = requests[i];
@@ -258,7 +276,8 @@ const ShadowPlan& ShadowSlotPlanner::plan(const std::vector<ShadowLightRequest>&
 
         if (start < 0){
             // challenge the weakest holders of the same atlas
-            std::vector<int> candidates;
+            std::vector<int>& candidates = scratch.candidates;
+            candidates.clear();
             for (int h = 0; h < (int)kept.size(); h++){
                 const Holder& holder = kept[h];
                 if (holder.firstSlot < 0 || projectiveKind(holder.kind) != projectiveKind(request.kind))
@@ -276,7 +295,8 @@ const ShadowPlan& ShadowSlotPlanner::plan(const std::vector<ShadowLightRequest>&
             std::sort(candidates.begin(), candidates.end(), [&](int a, int b){
                 return ahead(importanceOf(b), importanceOf(a));
             });
-            std::vector<int> evicted;
+            std::vector<int>& evicted = scratch.evicted;
+            evicted.clear();
             for (int h : candidates){
                 mark(used, kept[h].firstSlot, kept[h].slots, false);
                 evicted.push_back(h);
@@ -304,17 +324,14 @@ const ShadowPlan& ShadowSlotPlanner::plan(const std::vector<ShadowLightRequest>&
             for (bool u : used)
                 free += u ? 0 : 1;
             if (free >= (int)request.slots){
-                std::vector<int> projectiveHolders;
-                for (int h = 0; h < (int)kept.size(); h++){
-                    if (kept[h].firstSlot >= 0 && projectiveKind(kept[h].kind))
-                        projectiveHolders.push_back(h);
-                }
                 std::fill(used.begin(), used.end(), false);
                 int cursor = 0;
-                for (int h : projectiveHolders){
-                    kept[h].firstSlot = cursor;
-                    mark(used, cursor, kept[h].slots, true);
-                    cursor += (int)kept[h].slots;
+                for (Holder& holder : kept){
+                    if (holder.firstSlot < 0 || !projectiveKind(holder.kind))
+                        continue;
+                    holder.firstSlot = cursor;
+                    mark(used, cursor, holder.slots, true);
+                    cursor += (int)holder.slots;
                 }
                 start = findRun(used, (int)request.slots, 1);
             }
@@ -347,8 +364,10 @@ const ShadowPlan& ShadowSlotPlanner::plan(const std::vector<ShadowLightRequest>&
 
     // resolutions within the texture size and the memory budget
     const unsigned int minResolution = powerOfTwoResolution(limits.minResolution, 1, limits.maxResolution);
-    std::vector<unsigned int> projectiveSizes(usedProjective.size(), 0);
-    std::vector<unsigned int> pointSizes(usedPoint.size(), 0);
+    std::vector<unsigned int>& projectiveSizes = scratch.projectiveSizes;
+    std::vector<unsigned int>& pointSizes = scratch.pointSizes;
+    projectiveSizes.assign(usedProjective.size(), 0u);
+    pointSizes.assign(usedPoint.size(), 0u);
     auto fillSizes = [&](){
         std::fill(projectiveSizes.begin(), projectiveSizes.end(), 0u);
         std::fill(pointSizes.begin(), pointSizes.end(), 0u);
@@ -392,8 +411,8 @@ const ShadowPlan& ShadowSlotPlanner::plan(const std::vector<ShadowLightRequest>&
     bool packed = false;
     while (true){
         fillSizes();
-        const bool fits = pack(projectiveSizes, limits.maxTextureSize, next.projective) &&
-                          pack(pointSizes, limits.maxTextureSize, next.point);
+        const bool fits = pack(projectiveSizes, limits.maxTextureSize, next.projective, scratch.pack) &&
+                          pack(pointSizes, limits.maxTextureSize, next.point, scratch.pack);
         const uint64_t bytes = next.projective.bytes() + next.point.bytes();
         if (fits && !packed){
             packed = true;
@@ -421,8 +440,10 @@ const ShadowPlan& ShadowSlotPlanner::plan(const std::vector<ShadowLightRequest>&
     }
 
     // static layers, most important first, while they fit
-    std::vector<unsigned int> projectiveStatic(usedProjective.size(), 0);
-    std::vector<unsigned int> pointStatic(usedPoint.size(), 0);
+    std::vector<unsigned int>& projectiveStatic = projectiveSizes;
+    std::vector<unsigned int>& pointStatic = pointSizes;
+    std::fill(projectiveStatic.begin(), projectiveStatic.end(), 0u);
+    std::fill(pointStatic.begin(), pointStatic.end(), 0u);
     const uint64_t atlasBytes = next.projective.bytes() + next.point.bytes();
     for (int index : order){
         ShadowLightAssignment& light = next.lights[index];
@@ -432,9 +453,10 @@ const ShadowPlan& ShadowSlotPlanner::plan(const std::vector<ShadowLightRequest>&
         for (unsigned int s = 0; s < requests[index].slots && s < SHADOW_LIGHT_MAX_SLOTS; s++){
             sizes[light.firstSlot + s] = light.resolution[s];
         }
-        ShadowAtlasLayout projectiveLayout, pointLayout;
-        const bool fits = pack(projectiveStatic, limits.maxTextureSize, projectiveLayout) &&
-                          pack(pointStatic, limits.maxTextureSize, pointLayout);
+        ShadowAtlasLayout& projectiveLayout = scratch.projectiveLayout;
+        ShadowAtlasLayout& pointLayout = scratch.pointLayout;
+        const bool fits = pack(projectiveStatic, limits.maxTextureSize, projectiveLayout, scratch.pack) &&
+                          pack(pointStatic, limits.maxTextureSize, pointLayout, scratch.pack);
         const uint64_t bytes = atlasBytes + projectiveLayout.bytes() + pointLayout.bytes();
         if (fits && (limits.memoryBytes == 0 || bytes <= limits.memoryBytes)){
             light.staticLayer = true;
@@ -452,6 +474,12 @@ const ShadowPlan& ShadowSlotPlanner::plan(const std::vector<ShadowLightRequest>&
         next.pointStatic.rects.assign(usedPoint.size(), ShadowRect());
 
     next.memoryBytes = next.projective.bytes() + next.point.bytes() + next.projectiveStatic.bytes() + next.pointStatic.bytes();
-    current = next;
+    std::swap(current, next);
+
+    settled = std::all_of(current.lights.begin(), current.lights.end(), [](const ShadowLightAssignment& light){
+        return light.firstSlot >= 0;
+    });
+    plannedRequests = requests;
+    plannedLimits = limits;
     return current;
 }

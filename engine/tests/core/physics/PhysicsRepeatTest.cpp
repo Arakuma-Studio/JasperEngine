@@ -25,9 +25,11 @@
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "../ecs/EcsTestUtil.h"
+#include "support/AllocationCounter.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -286,6 +288,24 @@ TEST(PhysicsRepeat, TheSameInputsEndInTheSameStateOnEveryRunThreadCountAndProces
         if (part < WHEELS) {
             EXPECT_EQ(jobs[part], REPEAT_EXPECTED[part]) << REPEAT_NAMES[part] << ": not where other processors end";
         }
+    }
+}
+
+// every body of a step writes its pose back; the set of those written keeps its storage. What is
+// left is the physics library's: two lists while it rebuilds the tree of the bodies that moved
+TEST(PhysicsRepeat, AStepAllocatesNothingPerBody) {
+    RepeatScene world(true);
+    world.crates();
+    for (int i = 0; i < REPEAT_STEPS; i++)
+        world.scene->fixedUpdate(REPEAT_DT);
+    uint64_t least = UINT64_MAX;
+    for (int i = 0; i < 20; i++) {
+        testsupport::ThreadAllocationCount allocations;
+        world.scene->fixedUpdate(REPEAT_DT);
+        least = std::min(least, allocations.count());
+    }
+    if (testsupport::countsAllocations()) {
+        EXPECT_LE(least, 2u);
     }
 }
 

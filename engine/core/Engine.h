@@ -670,6 +670,8 @@ namespace jasperengine {
         static Scene* getLastScene();
         // every running scene: the main scene and its layers (child scenes), bottom first
         static std::vector<Scene*> getSceneLayers();
+        // the same into out, reusing its storage (what asks every frame)
+        static void getSceneLayers(std::vector<Scene*>& out);
 
         // also ends a game time hold: edit mode and Play's start and stop hold no game time
         static void pauseGameEvents(bool pause);
