@@ -149,7 +149,7 @@ if args[:1] == ["logcat"]:
         print("11-20 10:00:00.050  4242  4250 I JasperEngine: Remote console: listening on 127.0.0.1:" + port, flush=True)
     gpu = open(os.path.join(state, "gpu")).read().strip() if flag("gpu") else "Mali-G57 MC2"
     print("11-20 10:00:00.060  4242  4250 I JasperEngine: Graphics: gles3; OpenGL ES 3.2 v1.r32p1; " + gpu, flush=True)
-    print("11-20 10:00:00.070  4242  4250 I JasperEngine: Device tier: " + gpu + ", rule family (x), tier Low (gles3)", flush=True)
+    print("11-20 10:00:00.070  4242  4250 I JasperEngine: Device tier: " + gpu + ", rule family (x), tier " + (open(os.path.join(state, "tier")).read().strip() if flag("tier") else "Low") + " (gles3)", flush=True)
     print("11-20 10:00:00.100  4242  4250 I JasperEngine: Engine ready: every scene loaded and no shader build pending (frame 3)", flush=True)
     print("11-20 10:00:00.200  4242  4250 W JasperEngine: a warning of the game", flush=True)
     if "je-compare.png" in " ".join(words):
@@ -596,6 +596,10 @@ async def test_shader_versions_on_the_phone(ed: Editor):
     snapshot = (await ed.call("analyze_shader", shader="shaders/Wave"))["shaders"][0]["snapshot"]
     asked = {"shader": "shaders/Wave", "compare_to": snapshot, "device": DEVICE}
     await ed.check_error("analyze_shader", {"shader": "shaders/Wave", "device": DEVICE}, contains="compare_to")
+    # not the project's main GPU (Mali-G57, Low): the cycles are to be of this phone's variants too
+    phone, tier = ADB_DIR / "gpu", ADB_DIR / "tier"
+    phone.write_text("Mali-G925-Immortalis MC12")
+    tier.write_text("High")
     await build_and_run(ed)
     built = on_the_phone()
     ed.check(any("shaders_Wave" in name for name in built) or not built, f"the build has the fork: {sorted(built)}")
@@ -603,14 +607,21 @@ async def test_shader_versions_on_the_phone(ed: Editor):
     played = ADB_DIR / "played.json"
     played.unlink(missing_ok=True)
 
-    kept = await compare(ed, **asked)
+    try:
+        kept = await compare(ed, **asked)
+    finally:
+        phone.unlink()
+        tier.unlink()
     ed.check(played.exists(), f"it ran: {kept}")
+    ed.check_eq((kept["main_gpu"], kept["device_tier"], kept["device_tier_source"], kept["device"]["gpu"]["tier"]), ("Immortalis-G925", "high", "device", "high"),
+                "the cycles are of what the phone draws, not of the project's main GPU's")
+    ed.check("cycles_of_another_phone" not in why(kept), f"{kept['reasons']}")
     order = json.loads(played.read_text())
     ed.check_eq([order.index(shader) for shader in order], [0, 1, 1, 0, 4], "before, after, after, before, hidden")
     sources = [(ADB_DIR / f"played-{run}.frag").read_text() for run in range(1, 6)]
     ed.check_eq(sources, [stripes(source) for source in (LONG_WAVE, WAVE, WAVE, LONG_WAVE, LONG_WAVE)], "each with its own source, where the game reads its parameters")
     ed.check_eq((kept["verdict"], kept["precision"]), ("keep", "device"), f"{kept}")
-    ed.check_eq((kept["device"]["gpu"]["core"], kept["device"]["gpu_time"]["result"]), ("Mali-G57", "faster"), f"{kept['device']}")
+    ed.check_eq((kept["device"]["gpu"]["core"], kept["device"]["gpu_time"]["result"]), ("Immortalis-G925", "faster"), f"{kept['device']}")
     ed.check("faster_on_device" in why(kept), f"{kept['reasons']}")
     ed.check_eq(on_the_phone(), built, "the phone has the build's own files again")
     ed.check(not list((ADB_DIR / "app" / "files").glob("je-compare*")) and not (ADB_DIR / "device_args").exists(), "and nothing of the comparison")

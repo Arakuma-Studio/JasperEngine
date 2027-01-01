@@ -8,6 +8,7 @@
 
 #include "Project.h"
 #include "TempDir.h"
+#include "device/DeviceSettings.h"
 #include "project/ProjectSettings.h"
 #include "shadercost/ShaderCompareChoices.h"
 #include "support/EditorTestSupport.h"
@@ -143,6 +144,19 @@ TEST_F(ShaderCostListTest, OneAnalysisHoweverManyFrames) {
     EXPECT_TRUE(list->running());
     EXPECT_EQ(list->state(), ShaderCostList::State::Ready);
     EXPECT_EQ(settled(), ShaderCostList::State::Ready);
+}
+
+// Another tier has other variants: the list asks for them again, and the ones measured are not measured twice
+TEST_F(ShaderCostListTest, AnotherTierIsAskedAgain) {
+    ASSERT_EQ(settled(), ShaderCostList::State::Ready);
+    const int runs = tool.runs;
+    DeviceSettings settings = project.settings().getDeviceSettings();
+    settings.forcedTier[static_cast<size_t>(DevicePlatformGroup::Mobile)] = DeviceTier::High;
+    project.settings().setDeviceSettings(settings);
+    list->update(&project, query, revision);
+    EXPECT_TRUE(list->running());
+    EXPECT_EQ(settled(), ShaderCostList::State::Ready);
+    EXPECT_EQ(tool.runs, runs) << "mesh:Uv1 is the same shader on every tier";
 }
 
 // R19: another GPU is measured too, and the project's own list stays as it is

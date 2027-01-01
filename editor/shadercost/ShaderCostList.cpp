@@ -61,6 +61,11 @@ void ShaderCostList::update(Project* project, const ShaderCostQuery& asked, uint
     const std::vector<TargetGpu>& target = effectiveTargetGpus(project->settings().getShaderCostGpus());
     const bool other = !(asked.scope == query.scope && asked.sceneId == query.sceneId && asked.shader == query.shader);
     if (other) clear();
+    if (const CostTier now = costTier(project); !(now == tier)) {
+        // another main GPU, a Forced Tier, Play's simulated device: other variants
+        tier = now;
+        stale = true;
+    }
     if (other || asked.gpu != query.gpu || gpus != target || tool != status->detection.install->version || revision != sourceRevision) {
         // the pixels stay the same on another GPU, and so do the cycles of one already measured
         const bool sameShaders = !other && tool == status->detection.install->version && revision == sourceRevision;
