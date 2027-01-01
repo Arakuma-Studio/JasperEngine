@@ -313,6 +313,9 @@ namespace jasperengine::editor{
         void applyNewProjectTerrainDefaults();
         // Save Location of a project made now, unless its template chose one (SaveGameSettings::newProjectLocation)
         void applyNewProjectSaveLocation();
+        // The web game of a project made now gets a place of its own, which no other game of its site has
+        // (getWebSaveFolder): the project's name, for who looks into the storage, and eight random digits
+        void applyNewProjectWebSaveFolder(const std::string& projectName);
 
         // lower-case platform names of the setting: macos, ios, web, android, linux, windows
         static const char* getShadowTierPlatformName(int platform);
@@ -610,8 +613,9 @@ namespace jasperengine::editor{
         // game of that name has the same folder (Exporter::saveFolderNotice)
         bool isSaveFolderFromName() const;
         void setSaveFolderId(const std::string& id, bool fromName = false);
-        // The name the game's web builds save under, kept from the first one on, and the names earlier ones may
-        // have had, with commas (Exporter::webSaveNames). "": no web build yet
+        // The name the game's web builds save under, and the names earlier ones may have had, with commas
+        // (Exporter::webSaveNames). A project made now has its name from the start (applyNewProjectWebSaveFolder), an
+        // older one from its first web build on. "": none yet
         const std::string& getWebSaveFolder() const;
         const std::string& getWebSaveFolderBefore() const;
         void setWebSaveFolder(const std::string& id, const std::string& before = std::string());

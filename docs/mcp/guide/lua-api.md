@@ -989,7 +989,8 @@ is named by Project Settings `player.saved_data.save_folder` (the first desktop 
 the identifier, else the project's name): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`),
 Windows `%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (`SaveGame` slots and
 `UserSettings.xml` of the game's prebuilt builds are copied over once; other files they wrote
-are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
+are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB; all games
+of a site share it unless project.yaml's `webSaveFolder` ends in `._web`, as a new project's does).
 
 Web: files persist in IndexedDB. `File.writeText`, `Json.writeFile` and `File.remove` store
 within half a second (and when the tab is hidden); `System.syncFileSystem()` stores now.
