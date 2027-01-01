@@ -10,7 +10,8 @@
 // materials sample this frame's fluid), lends MATERIAL outputs to the entity's Sprite, Image or
 // Mesh at draw time (getMaterialTexture: the component data keeps its own texture, so nothing
 // of it is saved or becomes a prefab override), draws SCREEN outputs in the main camera's
-// pass (over the scene, under the HTML UI documents), and frees the GPU side on removal. An existing component.simulator (made by the
+// pass (over the scene, under the HTML UI documents), activates the Fallback Object of a fluid
+// this device cannot run, and frees the GPU side on removal. An existing component.simulator (made by the
 // GameObject wrapper or a texture link first) is the one used.
 
 #include "ecs/SubSystem.h"
