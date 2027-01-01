@@ -23,6 +23,8 @@ EDITOR = {"create": True, "name": "Terrain Materials"}
 CI = True
 # test_players_draw_cooked_layers
 PREBUILT_PLAYERS = ["glcore-release"]
+# it opens an editor of its own, so the games it builds and runs count
+TIMEOUT = 1800
 
 MATERIAL_KEYS = {"quality", "quality_source", "limit_layers_per_pixel", "layers", "blend_maps_read", "fetches", "texture_slots", "detail_array", "features"}
 
@@ -324,13 +326,10 @@ async def test_players_draw_cooked_layers():
 
         async with settings(ed, graphics__compress_terrain_layers=False):
             await player("raw")
-        await player("open-referenced")
-        async with settings(ed, player__asset_stripping="ship_all"):
-            await player("open-all")
+        # (Ship All ships the same slices: test_every_export_cooks_terrain_layers)
+        await player("open")
         await close_scenes(ed)
-        await player("closed-referenced")
-        async with settings(ed, player__asset_stripping="ship_all"):
-            await player("closed-all")
+        await player("closed")
 
         # the terrain's scene is only in a bundle, which the build holds
         start = (await ed.call("create_scene", name="Start", type="3d", path="assets/Start.scene", in_build=True))["scene"]["id"]
