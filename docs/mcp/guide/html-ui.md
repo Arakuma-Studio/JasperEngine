@@ -2118,7 +2118,8 @@ Enter on a field with `enterkeyhint` does the same (as Chrome on Android with a 
 keyboard); without one, it submits as before. Moving between fields keeps the keyboard open and
 changes it; the field's value stays the truth: text it rejects (`maxlength`, a number filter, a
 script setting `value`) is sent back to the Android and iOS keyboards. `inspect_ui` reports the
-focused field's keyboard as `focus`; the Game view shows it in a chip during Play. Composition shows inside the field on Windows, macOS, iOS, Android and
+focused field's keyboard as `focus`; the Game view shows it in a chip during Play. Where the keyboard would cover the field, Project
+Settings > UI > Keyboard Avoidance moves the image (jasper://docs/safe-area). Composition shows inside the field on Windows, macOS, iOS, Android and
 Web; on Linux the input method draws it, and in the editor's Game view composed text arrives
 committed. Ctrl/Cmd + C/X/V/A copy, cut, paste and select all. `System.setClipboardText` /
 `System.getClipboardText` reach the system clipboard (asynchronous on Web).

@@ -233,6 +233,10 @@ TerrainWorldRuntime* jasperengine::editor::terrainWorldRuntimeOf(Scene* scene, E
         error = "This editor was built without Terrain Worlds.";
         return nullptr;
     }
+    if (!scene->getComponent<TerrainWorldComponent>(entity).enabled) {
+        error = "The Terrain World " + name + " did not start: its Terrain World component is off. Turn it on, then try again.";
+        return nullptr;
+    }
     std::string why;
     TerrainWorldRuntime* runtime = system->ensureRuntime(entity, &why);
     if (!runtime || !runtime->started()) {
@@ -241,4 +245,8 @@ TerrainWorldRuntime* jasperengine::editor::terrainWorldRuntimeOf(Scene* scene, E
         return nullptr;
     }
     return runtime;
+}
+
+bool jasperengine::editor::terrainMapsAreLive(Scene* scene, Entity entity, std::string& error) {
+    return !scene->findComponent<TerrainWorldComponent>(entity) || terrainWorldRuntimeOf(scene, entity, error);
 }

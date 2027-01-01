@@ -3,6 +3,7 @@ name: 2D
 canvasWidth: 1280
 canvasHeight: 720
 scalingMode: letterbox
+uiKeyboardAvoidance: true
 textureStrategy: none
 vsync: true
 foliageQuality:
@@ -39,7 +40,9 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 4084880806
+startSceneId: 3212703221
+loading:
+  asyncLoading: true
 saveLocation: user_folder
 texture:
   platforms:
@@ -56,4 +59,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: e9db8fb831b68acda66d8ad330990ecb
+    filepathGuid: 47ae0bf6bb81e95d942455d9ddb0f7ec

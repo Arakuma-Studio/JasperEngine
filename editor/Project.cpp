@@ -198,6 +198,7 @@
 #include "command/CommandHandle.h"
 #include "command/PlayChangeReview.h"
 #include "command/UndoTimeline.h"
+#include "command/type/RevertFilesCmd.h"
 #include "command/type/SelectionCmd.h"
 #include "command/type/CreateEntityCmd.h"
 #include "command/type/MoveEntityOrderCmd.h"
@@ -4145,8 +4146,7 @@ std::filesystem::path editor::Project::getVcsBackupDir() const{
 
 void editor::Project::removeVcsBackups(){
     if (impl->projectPath.empty()) return;
-    std::error_code ec;
-    std::filesystem::remove_all(getVcsBackupDir(), ec);
+    RevertBackup::removeSettled(getVcsBackupDir());
 }
 
 void editor::ProjectSettings::setVersionControlMetadata(bool enabled){
@@ -4724,6 +4724,13 @@ void editor::ProjectSettings::applyNewProjectSaveLocation(){
     SaveGameSettings settings = impl->saveGameSettings;
     if (settings.location == SaveLocation::NotChosen) settings.location = SaveGameSettings::newProjectLocation;
     setSaveGameSettings(settings);
+}
+
+void editor::ProjectSettings::applyNewProjectWebSaveFolder(const std::string& projectName){
+    std::random_device random;
+    char digits[9];
+    std::snprintf(digits, sizeof(digits), "%08x", static_cast<unsigned int>(random()));
+    setWebSaveFolder(toIdentifier(projectName) + "-" + digits + WEB_OWN_PLACE_END);
 }
 
 const std::string& editor::ProjectSettings::getSaveFolderId() const{
@@ -6165,6 +6172,7 @@ void editor::Project::Impl::cleanupPlaySession(const std::shared_ptr<PlaySession
     if (!session) {
         return;
     }
+    if (Engine::isAsyncLoadingOutsideGame()) endPlayLoading();
 
     std::vector<PlayRuntimeScene> runtimeScenes;
     {
@@ -7913,6 +7921,21 @@ void editor::Project::deleteSceneProject(SceneProject* sceneProject){
     sceneProject->missingPrefabs.clear();
 }
 
+// Project Settings > Player > Async Loading as the exported game starts with it (GameRunner), so a
+// load that stalls the game stalls Play too. What the editor loads meanwhile stays in the background
+void editor::Project::Impl::beginPlayLoading() {
+    // a host that loads in the call (a test) keeps doing so
+    if (!Engine::isAsyncLoading()) return;
+    Engine::setAsyncLoadingOutsideGame(true);
+    Engine::setAsyncLoading(loadingSettings.asyncLoading);
+}
+
+void editor::Project::Impl::endPlayLoading() {
+    // a game may have turned it off
+    Engine::setAsyncLoading(true);
+    Engine::setAsyncLoadingOutsideGame(false);
+}
+
 void editor::Project::Impl::resetEngineConfigs(bool executeViewChanged) {
     Engine::setScalingMode(Scaling::NATIVE);
     Engine::setDefaultTextureFilter(TextureFilter::LINEAR);
@@ -7935,8 +7958,7 @@ void editor::Project::Impl::resetEngineConfigs(bool executeViewChanged) {
     // a game's VisualEffect.reduceFlashing lasts as long as its Play
     VisualEffect::setReduceFlashing(ProjectSettings::defaultVfxReduceFlashing);
     Engine::setSimulationHeld(false);
-    // a game may have turned it off
-    Engine::setAsyncLoading(true);
+    endPlayLoading();
     // T5 R21, R66: a game's choice lasts as long as its Play
     Engine::resetFoliageQuality();
     Engine::resetFoliageDistanceScale();
@@ -8086,6 +8108,7 @@ void editor::Project::Impl::resetConfigs() {
     facade().settings().setPixelsPerUnit(ProjectSettings::defaultPixelsPerUnit);
     facade().settings().setBitmapTextCacheMiB(0);
     facade().settings().setUIDefaultFont("");
+    uiKeyboardAvoidance.reset();
     facade().settings().setHtmlUiRenderSettings(HtmlUiRenderSettings());
     facade().settings().setDrawSubmissionSettings(DrawSubmissionSettings());
     facade().settings().setTransitionDefaults(jasperengine::pixelart::TransitionDefaults());
@@ -8967,6 +8990,7 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
         // and project()) is populated. Without this a freshly created temp
         // project has an empty name, producing an invalid CMakeLists.txt.
         facade().setName(projectName);
+        facade().settings().applyNewProjectWebSaveFolder(projectName);
 
         if (deleteIfExists && fs::exists(projectPath)) {
             fs::remove_all(projectPath);
@@ -9038,6 +9062,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
             // and its scenes sweep fast bodies against chains and against each other (owner decision
             // 2026-12-05): every scene it makes, the first one below included
             facade().settings().setPhysics2DNewSceneSettings({true, true});
+            // ... and moves the image so the on-screen keyboard does not cover the field being typed in
+            facade().settings().setUIKeyboardAvoidance(true);
             // ... and places a model of many clips without an Animation entity per clip (S77 R38)
             modelSettings.animationEntities = AnimationEntitiesMode::Auto;
             // ... and keeps the node hierarchy of the models placed in it (S94 F44)
@@ -9056,6 +9082,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
                     Out::warning("%s", audioError.c_str());
                 }
             }
+            // ... and loads assets in the background, in Play and exported (off without the key)
+            loadingSettings.asyncLoading = loadingSettings.asyncLoadingChosen = true;
             facade().openAssetDatabase();
             if (watchFiles) HotReloadService::get().startWatching(facade());
             startProjectFileList();
@@ -9538,8 +9566,12 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
         }
         if (const std::string name = settings().getWebSaveFolder(); !name.empty()) {
             settings().setWebSaveFolder("");
-            Out::info("The copy's first web build names the place of its players' saves anew. If it is still the same game, add the line "
-                      "webSaveFolder: \"%s\" to its project.yaml.", name.c_str());
+            const bool ownPlace = isWebOwnPlace(name);
+            if (ownPlace) settings().applyNewProjectWebSaveFolder(getName());
+            if (!wasTemp)
+                Out::info("%s. If it is still the same game, %s webSaveFolder: \"%s\" %s its project.yaml.",
+                          ownPlace ? "The copy's web builds keep their players' saves in a new place" : "The copy's first web build names the place of its players' saves anew",
+                          ownPlace ? "write" : "add the line", name.c_str(), ownPlace ? "in" : "to");
         }
         // the copy's project.yaml, which this session has not read
         impl->projectFileSha1.clear();
@@ -14168,6 +14200,7 @@ void editor::Project::Impl::runPlayStartup(const std::shared_ptr<PlaySession>& s
                 Engine::setMaxDeltatime(static_cast<float>(maximumDeltaTime));
                 Engine::setSmoothStartFrames(smoothStartFrames);
                 Engine::setCallTouchInMouseEvent(simulateTouchFromMouse);
+                Screen::setKeyboardAvoidance(uiKeyboardAvoidance.value_or(false));
                 Input::dragThreshold = dragThreshold.value_or(0.0f);
                 // Visual Effects > Reduce Flashing, as a game's start sets it (VFX R35)
                 VisualEffect::setReduceFlashing(vfxReduceFlashing);
@@ -14178,7 +14211,7 @@ void editor::Project::Impl::runPlayStartup(const std::shared_ptr<PlaySession>& s
                 Engine::setTextureStrategy(textureStrategy);
                 Engine::systemViewChanged();
 
-                // asyncLoading is only for exports, the editor always loads asynchronously
+                beginPlayLoading();
                 if (facade().getScene(loadingSettings.sceneId)) {
                     SceneManager::setLoadingScene(loadingSettings.sceneId);
                 }

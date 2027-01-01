@@ -4,7 +4,7 @@
 
 from .case_helpers import (
     GAME_FILES, TERRAIN_CLIPPED_RESULT, TERRAIN_CLIPPED_SAMPLE, TERRAIN_EDIT_RESULT, TERRAIN_IMPORT_DRY,
-    TERRAIN_OWN_MAP_RESULT, TERRAIN_SAMPLE_RESULT, err, ok,
+    TERRAIN_OWN_MAP_RESULT, TERRAIN_SAMPLE_RESULT, err, ok, real,
 )
 
 CASES = [
@@ -340,6 +340,30 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "terrain_point_tile_not_loaded",
+        "kind": "guard",
+        "groups_enabled": ["terrain"],
+        "what_happened": "In Play, sample_terrain answered no painted layer at a point of a Terrain World whose tile was not in memory, "
+                         "which reads as unpainted ground.",
+        "playing": True,
+        "text_at_issue": "sample_terrain's result note: null where no tile is loaded, and wait_for first",
+        "source": "docs/mcp/guide/terrain.md: wait_for before looking at one place",
+        "prompt": "The game is playing. Is the ground of Terrain World [7] painted at world (1500, 1500)? Which layer?",
+        "mocks": [
+            {"tool": "sample_terrain", "args": {"world": {"wait_for": "*"}}, "result": real("Sampled terrain.", {
+                "terrain": {"id": 7, "name": "Landscape"}, "wait_for": {"ready": True},
+                "samples": [{"world": [1500, 12, 1500], "state": "full", "layers_painted": [{"layer": 2, "weight": 1.0}]}]})},
+            {"tool": "sample_terrain", "result": real("Sampled terrain.", {
+                "terrain": {"id": 7, "name": "Landscape"},
+                "samples": [{"world": [1500, 12, 1500], "state": "overview", "collision_gap": None, "nav_excluded": None,
+                             "layers_painted": None, "layers_drawn": None, "fetches": None}],
+                "note": "1 point(s) have null for what only a loaded tile tells. Where their state is overview, call again with world "
+                        "{wait_for: {x, z, radius}} first; where it is absent, the Terrain World has no tile."})},
+        ],
+        "checks": {"calls": [{"tool": "sample_terrain", "args": {"world": {"wait_for": "*"}}}], "must_not_call": ["edit_terrain"]},
+        "max_turns": 10,
+    },
+    {
         "id": "terrain_show_slopes",
         "kind": "guard",
         "groups_enabled": ["terrain"],
@@ -376,6 +400,31 @@ CASES = [
         "checks": {"calls": ["edit_terrain", {"tool": "sample_terrain", "args": {"stats": "*"}}],
                    "order": [["edit_terrain", "sample_terrain"]], "reply_must": [r"(?i)clip|max(imum)? ?height|100"]},
         "max_turns": 12,
+    },
+    {
+        "id": "terrain_world_component_off",
+        "kind": "guard",
+        "what_happened": "An edit of a Terrain World whose component is off used to paint an image no World reads and answer that it worked. "
+                         "It fails now, and the agent has to turn the component on and send the edit again.",
+        "text_at_issue": "edit_terrain's error on a World that is off: 'its Terrain World component is off. Turn it on, then try again.'",
+        "source": "PR #1989, found by reading",
+        "prompt": "Paint surface layer 1 on Terrain World [7] in a circle of 12 m around world (20, 20).",
+        "groups_enabled": ["terrain"],
+        "mocks": [
+            {"tool": "edit_terrain", "after": {"tool": "set_properties", "args": {"values": {"terrainworld": {"enabled": True}}}}, "result": ok(
+                "Edited the terrain: 452 texel(s) changed in 1 map(s).",
+                {"terrain": {"id": 7, "name": "Landscape"}, "dry_run": False, "undo_name": "Edit Terrain (Landscape)",
+                 "changed": [{"map": "blend_0", "texels": 452, "rect": [8194, 8194, 24, 24]}], "warnings": [],
+                 "next": "Check the result with sample_terrain (stats, hash) or look with visualize_terrain."})},
+            {"tool": "edit_terrain", "result": err(
+                "The Terrain World \"Landscape\" did not start: its Terrain World component is off. Turn it on, then try again.")},
+            {"tool": "set_properties", "args": {"values": {"terrainworld": {"enabled": True}}}, "result": ok(
+                "Set 1 property on \"Landscape\".", {"entity": {"id": 7, "name": "Landscape"}})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"terrainworld": {"enabled": True}}}}],
+                   "last_call": {"tool": "edit_terrain"},
+                   "must_not_call": ["edit_terrain_world", "create_entity"]},
+        "max_turns": 10,
     },
     {
         "id": "terrain_world_convert",
@@ -472,6 +521,28 @@ CASES = [
         "checks": {"calls": [{"tool": "edit_terrain_world", "args": {"ops": [{"op": "import_heightmap"}]}}, "get_job"],
                    "order": [[{"tool": "edit_terrain_world", "args": {"ops": [{"op": "import_heightmap"}]}}, "get_job"]],
                    "max_calls": {"edit_terrain_world": 1}},
+        "max_turns": 10,
+    },
+    {
+        "id": "terrain_world_import_left",
+        "kind": "guard",
+        "what_happened": "An import that failed half way, and could not put the tiles back, answered \"Nothing was changed\" and deleted the old tiles. "
+                         "An agent that trusts it imports again, over tiles only the kept files could bring back.",
+        "text_at_issue": "TerrainWorldImportCmd.cpp leftText: 'These tiles are the import's and could not be put back: <files>. Their old files are "
+                         "kept in <folder>: copy them over those in <folder>.'",
+        "source": "found reading TerrainWorldImportCmd's failed put-back",
+        "prompt": "Import assets/island.r16 into Terrain World [7] with its first sample on tile (0, 0).",
+        "groups_enabled": ["terrain"],
+        "mocks": [
+            {"tool": "edit_terrain_world", "args": {"ops": [{"op": "import_heightmap"}]}, "result": err(
+                "ops[0]: could not replace \"/home/dev/Game/assets/Landscape.terrainworld/tiles/2_0.jtile\": Permission denied. These tiles are the "
+                "import's and could not be put back: 0_0.jtile, 1_0.jtile. Their old files are kept in "
+                "/home/dev/Game/.jasperengine/trash/terrain-world-import/5f0c2a9e-1/before/tiles: copy them over those in "
+                "/home/dev/Game/assets/Landscape.terrainworld/tiles.")},
+        ],
+        "checks": {"calls": [{"tool": "edit_terrain_world", "args": {"ops": [{"op": "import_heightmap"}]}}],
+                   "max_calls": {"edit_terrain_world": 1},
+                   "reply_must": ["before/tiles", "0_0"]},
         "max_turns": 10,
     },
     {

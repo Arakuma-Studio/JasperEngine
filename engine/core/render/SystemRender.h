@@ -57,6 +57,12 @@ namespace jasperengine{
         static void setup();
         // a new id each setup: a GPU handle made before means nothing after it
         static uint64_t getContextId();
+        // What the passes that draw into the window draw is moved up by that many pixels (Screen's
+        // Keyboard Avoidance): their viewports and scissors, from the next pass on. Offscreen passes
+        // are not; a shader that reads gl_FragCoord in a window pass takes it into account
+        // (RenderSystem::windowViewport)
+        static void setWindowShift(int pixelsUp);
+        static int getWindowShift();
         // the counter getContextId reads (isCurrentRenderContext reads it inline)
         static const std::atomic<uint64_t>& getContextCounter();
 

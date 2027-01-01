@@ -7,6 +7,7 @@
 
 #include "Engine.h"
 #include "Input.h"
+#include "Screen.h"
 #include "input/InputScheme.h"
 
 #include <string>
@@ -120,6 +121,8 @@ namespace {
     // Hardware keys held, and those whose down went to a composition instead
     bool _keysDown[D_KEY_LAST + 1];
     bool _imeKeys[D_KEY_LAST + 1];
+    // the keyboard's last frame, CGRectNull while it is hidden
+    CGRect _keyboardFrame;
 }
 
 static UITouch* touches[MAX_TOUCHES];
@@ -168,10 +171,48 @@ static UITouch* touches[MAX_TOUCHES];
                                              selector:@selector(textFieldTextDidChange:)
                                                  name:UITextFieldTextDidChangeNotification
                                                object:_textField];
+    _keyboardFrame = CGRectNull;
+    // shown, hidden, another height (emoji, suggestions) and a rotation all change the frame
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(keyboardFrameWillChange:)
+                                                 name:UIKeyboardWillChangeFrameNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(keyboardDidHide:)
+                                                 name:UIKeyboardDidHideNotification
+                                               object:nil];
 }
 
 - (void)dealloc{
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+// The keyboard's own frame, in the screen's coordinates: UIKit does not send it again when only this
+// view changes, and around a rotation it comes while the view still has its old size
+- (void)keyboardFrameWillChange:(NSNotification *)notification{
+    _keyboardFrame = [notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    [self updateKeyboardArea];
+}
+
+// a hidden keyboard's frame lies below the screen, and in the view once a rotation made that taller
+- (void)keyboardDidHide:(NSNotification *)notification{
+    _keyboardFrame = CGRectNull;
+    [self updateKeyboardArea];
+}
+
+// The part of this view the keyboard will cover, in the engine's pixels. One that floats or is split
+// (iPad) covers no edge
+- (void)updateKeyboardArea{
+    jasperengine::Rect area(0, 0, 0, 0);
+    if (self.window && !CGRectIsNull(_keyboardFrame)){
+        const CGRect frame = [self convertRect:[self.window convertRect:_keyboardFrame fromWindow:nil] fromView:nil];
+        const CGRect covered = CGRectIntersection(frame, self.bounds);
+        const CGFloat scale = self.contentScaleFactor;
+        if (!CGRectIsEmpty(covered) && CGRectGetMaxY(frame) >= CGRectGetMaxY(self.bounds) - 1.0)
+            area = jasperengine::Rect((float)(covered.origin.x * scale), (float)(covered.origin.y * scale),
+                                      (float)(covered.size.width * scale), (float)(covered.size.height * scale));
+    }
+    jasperengine::Screen::setPlatformKeyboardArea(area);
 }
 
 // Not a UIKeyInput, so holding the focus shows no keyboard; it brings the hardware

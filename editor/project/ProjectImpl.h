@@ -176,6 +176,9 @@ namespace jasperengine::editor{
         int bitmapTextCacheMiB = 0;
         // uiDefaultFont (#984): Project Settings > UI > Default Font, assets-relative, "" none
         std::string uiDefaultFont;
+        // uiKeyboardAvoidance: Project Settings > UI > Keyboard Avoidance; empty in a project from before
+        // it, which plays as it did (off) and is told of it at an Android or iOS export
+        std::optional<bool> uiKeyboardAvoidance;
         HtmlUiRenderSettings htmlUiRender;
         // graphics.gpu_instancing, quality.shadow_lod_bias (spec S55)
         DrawSubmissionSettings drawSubmission;
@@ -754,6 +757,8 @@ namespace jasperengine::editor{
         void resetEngineConfigs(bool executeViewChanged);
         // Play: the project's texture and voxel settings of the platform whose quality is in effect
         void applyPlatformSettings();
+        void beginPlayLoading();
+        void endPlayLoading();
         void resetConfigs();
         // The Prefab Mode stages and the scenes, each with its Scene and SceneRender
         void deleteScenes();

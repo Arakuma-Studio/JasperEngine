@@ -8,6 +8,7 @@
 // Every template's start scene draws through a camera of its own (no-camera spec): a new project's
 // Game view shows its world, not "No cameras rendering".
 
+#include "Generator.h"
 #include "Project.h"
 #include "Stream.h"
 #include "Workspace.h"
@@ -46,11 +47,13 @@ TEST(NewProjectShadowLodBias, TemplatesAndOldProjectsReadOne) {
         Project project;
         Stream::decodeProject(&project, YAML::LoadFile((made / "project.yaml").string()), Workspace());
         EXPECT_FLOAT_EQ(project.settings().getDeviceSettings().shadowLodBias, 1.0f) << id;
+        EXPECT_TRUE(project.settings().getLoadingSettings().asyncLoading) << id << ": a new project loads in the background";
     }
     // a project.yaml from before: no device block
     Project old;
     Stream::decodeProject(&old, YAML::Load("name: Old\nvsync: true\n"), Workspace());
     EXPECT_FLOAT_EQ(old.settings().getDeviceSettings().shadowLodBias, 1.0f);
+    EXPECT_FALSE(old.settings().getLoadingSettings().asyncLoading) << "an older project loads as it did";
 }
 
 // The web's Low-Memory Fallback cuts textures to 16-bit colour: no new project does it by itself, an

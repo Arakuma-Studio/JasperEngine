@@ -18,14 +18,11 @@ namespace {
 
 }
 
-const mcp::Json& LuaApiData::json(){
-    static const mcp::Json api = []() {
-        mcp::Json value = mcp::Json::parse(joined(luaapi::jsonParts, luaapi::jsonPartCount), nullptr, false);
-        if (value.is_discarded() || !value.is_object()) value = mcp::Json::object();
-        value["engineVersion"] = JASPERENGINE_EDITOR_VERSION;
-        return value;
-    }();
-    return api;
+mcp::Json LuaApiData::json(){
+    mcp::Json value = mcp::Json::parse(joined(luaapi::jsonParts, luaapi::jsonPartCount), nullptr, false);
+    if (value.is_discarded() || !value.is_object()) value = mcp::Json::object();
+    value["engineVersion"] = JASPERENGINE_EDITOR_VERSION;
+    return value;
 }
 
 std::string LuaApiData::jsonText(){
@@ -38,7 +35,7 @@ const std::string& LuaApiData::markdown(){
 }
 
 mcp::Json LuaApiData::findClass(const std::string& name){
-    const mcp::Json& api = json();
+    const mcp::Json api = json();
     if (!api.contains("classes")) return nullptr;
     for (const mcp::Json& cls : api["classes"]) {
         if (cls.value("name", std::string()) == name) return cls;

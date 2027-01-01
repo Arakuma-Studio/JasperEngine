@@ -16,6 +16,7 @@
 #include "../../../Include/RmlUi/Core/TextInputContext.h"
 #include "../../../Include/RmlUi/Core/TextInputHandler.h"
 #include "../Clock.h"
+#include "../ElementReleaseDeferral.h"
 #include "../ElementStyle.h"
 #include "../TextJustification.h"
 #include "ElementTextSelection.h"
@@ -353,8 +354,12 @@ void WidgetTextInput::SetSelectionRange(int selection_start, int selection_end)
 		selection_changed = UpdateSelection(false);
 	}
 
+	// (a script may call this outside of any event, and its scroll listener destroy the field)
+	const ElementReleaseDeferral deferral(parent->GetContext());
 	UpdateCursorPosition(true);
 	MoveToCursor();
+	if (!parent->GetContext())
+		return;
 	ShowCursor(true);
 
 	if (selection_changed)
@@ -1293,19 +1298,21 @@ void WidgetTextInput::ShowCursor(bool show)
 void WidgetTextInput::MoveToCursor()
 {
 	const float minimum_scroll_top = Math::Min((cursor_position.y + cursor_size.y) - GetAvailableHeight(), cursor_position.y);
-	if (parent->GetScrollTop() < minimum_scroll_top)
-		parent->SetScrollTop(minimum_scroll_top);
-	else if (parent->GetScrollTop() > cursor_position.y)
-		parent->SetScrollTop(cursor_position.y);
+	Vector2f scroll = {parent->GetScrollLeft(), parent->GetScrollTop()};
+	if (scroll.y < minimum_scroll_top)
+		scroll.y = minimum_scroll_top;
+	else if (scroll.y > cursor_position.y)
+		scroll.y = cursor_position.y;
 
 	const bool word_wrap = parent->GetComputedValues().white_space() == Style::WhiteSpace::Prewrap;
 	float minimum_scroll_left = Math::Min((cursor_position.x + cursor_size.x) - GetAvailableWidth(), cursor_position.x);
 	if (word_wrap)
-		parent->SetScrollLeft(0.f);
-	else if (parent->GetScrollLeft() < minimum_scroll_left)
-		parent->SetScrollLeft(minimum_scroll_left);
-	else if (parent->GetScrollLeft() > cursor_position.x)
-		parent->SetScrollLeft(cursor_position.x);
+		scroll.x = 0.f;
+	else if (scroll.x < minimum_scroll_left)
+		scroll.x = minimum_scroll_left;
+	else if (scroll.x > cursor_position.x)
+		scroll.x = cursor_position.x;
+	parent->SetScrollOffset(scroll);
 }
 
 void WidgetTextInput::FormatElement()

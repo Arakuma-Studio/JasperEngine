@@ -559,6 +559,7 @@ bool AppSettings::applySettings(const YAML::Node& node) {
                 }
                 if (gameNode["device_overlay"]) gameViewSettings.deviceOverlay = gameNode["device_overlay"].as<bool>();
                 if (gameNode["safe_area_outline"]) gameViewSettings.safeAreaOutline = gameNode["safe_area_outline"].as<bool>();
+                if (gameNode["on_screen_keyboard"]) gameViewSettings.onScreenKeyboard = gameNode["on_screen_keyboard"].as<bool>();
                 if (const YAML::Node customNode = gameNode["custom_device"]; customNode && customNode.IsMap()) {
                     CustomDeviceSettings& custom = gameViewSettings.custom;
                     if (customNode["width"]) custom.width = customNode["width"].as<int>();
@@ -922,6 +923,7 @@ bool AppSettings::saveSettings() {
         }
         if (!gameViewSettings.deviceOverlay) gameNode["device_overlay"] = false;
         if (gameViewSettings.safeAreaOutline) gameNode["safe_area_outline"] = true;
+        if (gameViewSettings.onScreenKeyboard) gameNode["on_screen_keyboard"] = true;
         if (gameViewSettings.custom != CustomDeviceSettings{}) {
             const CustomDeviceSettings& custom = gameViewSettings.custom;
             YAML::Node customNode;
