@@ -14,6 +14,7 @@
 #include "component/Rigidbody2DComponent.h"
 #include "component/RigidbodyComponent.h"
 #include "component/Transform.h"
+#include "math/PortableMath.h"
 #include "physics/AttachedColliders.h"
 #include "subsystem/PhysicsSystem.h"
 
@@ -35,6 +36,13 @@ namespace {
 #ifdef JASPERENGINE_PHYSICS_2D
     // the 2D effectors' angles only (a 3D-only player has no user of it)
     constexpr float VOLUME_DEGREES_TO_RADIANS = 0.017453292519943295f;
+
+    // The engine's own sines: a C library's differ in the last digits, and so would the pushed body's path
+    Vector3 angleDirection(float radians){
+        double sine, cosine;
+        portablemath::sincos(radians, sine, cosine);
+        return Vector3(static_cast<float>(cosine), static_cast<float>(sine), 0.0f);
+    }
 #endif
 
     // a GameObject's world pose up to date (its Transform may have been written since the last frame)
@@ -1076,7 +1084,7 @@ void PhysicsVolumes::effectors2D(float dt){
         }
         const Transform* transform = physicsVolumeTransform(scene, physics, entity);
         const float angle = area.forceAngle * VOLUME_DEGREES_TO_RADIANS;
-        Vector3 direction(std::cos(angle), std::sin(angle), 0.0f);
+        Vector3 direction = angleDirection(angle);
         if (!area.useGlobalAngle && transform){
             direction = transform->worldRotation * direction;
             direction.z = 0.0f;
@@ -1217,7 +1225,7 @@ void PhysicsVolumes::characters2D(float dt){
                 if (area && volumeActive(scene, owner, *area) && (!area->useColliderMask || layerIn(area->colliderMask, layer))){
                     const Transform* transform = physicsVolumeTransform(scene, physics, owner);
                     const float angle = area->forceAngle * VOLUME_DEGREES_TO_RADIANS;
-                    Vector3 direction(std::cos(angle), std::sin(angle), 0.0f);
+                    Vector3 direction = angleDirection(angle);
                     if (!area->useGlobalAngle && transform){
                         direction = transform->worldRotation * direction;
                     }

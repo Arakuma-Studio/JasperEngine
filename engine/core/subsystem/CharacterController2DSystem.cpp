@@ -11,6 +11,7 @@
 #include "Scene.h"
 #include "component/Rigidbody2DComponent.h"
 #include "component/Transform.h"
+#include "math/PortableMath.h"
 #include "physics/PhysicsVolumes.h"
 #include "registry/PhysicsLayers.h"
 #include "subsystem/PhysicsSystem.h"
@@ -150,7 +151,7 @@ bool CharacterController2DSystem::makeCapsule(Entity entity, const CharacterCont
     capsule.halfSegment = std::max(MIN_HALF_SEGMENT, height * 0.5f - radius);
     capsule.skin = std::max(LINEAR_SLOP, controller.skinWidth / s);
     const float slope = std::clamp(controller.slopeLimit, 0.0f, 90.0f) * 0.017453292519943295f;
-    capsule.cosSlope = std::cos(slope);
+    capsule.cosSlope = static_cast<float>(portablemath::cos(slope));
     capsule.stepOffset = std::max(0.0f, controller.stepOffset) / s;
     capsule.minMoveDistance = std::max(0.0f, controller.minMoveDistance) / s;
     capsule.layer = scene->getEntityLayer(entity);
