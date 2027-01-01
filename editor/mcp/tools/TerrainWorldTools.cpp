@@ -589,7 +589,7 @@ void convertFromTerrainJob(const CallPtr& call, Project* project, uint32_t scene
             return;
         }
         if (result.entity == NULL_ENTITY) {
-            job->fail("create.from_terrain: " + result.error + ". Nothing was changed.");
+            job->fail("create.from_terrain: " + result.failure());
             return;
         }
         SceneProject* sceneProject = project->getScene(sceneId);
@@ -740,7 +740,7 @@ void editTerrainWorldTool(const CallPtr& call) {
         TerrainConvertResult converted = convertTerrainNow(project, sceneProject->id, source, convert);
         entity = converted.entity;
         if (entity == NULL_ENTITY) {
-            call->fail("create.from_terrain: " + converted.error + ". Nothing was changed.");
+            call->fail("create.from_terrain: " + converted.failure());
             return;
         }
         made = std::move(converted.folder);

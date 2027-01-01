@@ -59,8 +59,8 @@ namespace jasperengine::editor {
                               NewWorldFolder* made = nullptr);
 
     // Takes a create back that failed after its folder was written: the steps since `start`, which redo
-    // does not bring back, then the folder. Returns `error`, with what is left to do by hand if any
-    std::string undoTerrainWorldCreate(CommandHistory& history, size_t start, NewWorldFolder& made, std::string error);
+    // does not bring back, then the folder. Returns `error`, with what is left to do by hand if any (`left`)
+    std::string undoTerrainWorldCreate(CommandHistory& history, size_t start, NewWorldFolder& made, std::string error, bool* left = nullptr);
 
     // R30: while it lives, an undo or redo replaying a World's bytes makes no tile (the store's own
     // hook puts back the tiles a step made); nothing for a plain Terrain

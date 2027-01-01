@@ -147,12 +147,27 @@ uint64_t jasperengine::editor::predictTerrainWorldBytes(const TerrainWorldSettin
     return perTile * std::min<uint64_t>(tiles, static_cast<uint64_t>(terrainWorldPlatformBudget().poolSize));
 }
 
-std::string jasperengine::editor::undoTerrainWorldCreate(CommandHistory& history, size_t start, NewWorldFolder& made, std::string error) {
+std::string jasperengine::editor::undoTerrainWorldCreate(CommandHistory& history, size_t start, NewWorldFolder& made, std::string error, bool* left) {
     while (history.position() > start && history.canUndo() && history.undo()) {}
-    // (a step that could not be undone still uses the world)
-    if (history.position() > start) return error;
-    history.dropRedo();
-    return made.takeBack(std::move(error));
+    const std::string nothing = " Nothing was changed.";
+    const bool saysNothing = error.ends_with(nothing);
+    if (saysNothing) error.resize(error.size() - nothing.size());
+    const fs::path folder = made.path();
+    bool stays = history.position() > start;
+    if (stays) {
+        // (a step that could not be undone still uses the world)
+        while (error.ends_with('.')) error.pop_back();
+        const Command* step = history.undoCommand();
+        error += "; taking it back failed too, so \"" + (step ? step->describe() : std::string()) + "\" is still done";
+        error += folder.empty() ? std::string(": undo it") : " and its folder " + folder.string() + " is there: undo that step, then delete the folder";
+    } else {
+        history.dropRedo();
+        error = made.takeBack(std::move(error));
+        std::error_code ec;
+        stays = !folder.empty() && fs::exists(folder, ec);
+    }
+    if (left) *left = stays;
+    return saysNothing && !stays ? error + nothing : error;
 }
 
 Entity jasperengine::editor::createTerrainWorld(Project* project, uint32_t sceneId, Entity parent, const TerrainWorldSettings& s, std::string& error,

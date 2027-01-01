@@ -241,7 +241,7 @@ namespace {
         const auto readOrSay = [&](terraincore::MapId map, ConvertMap& read) {
             const Texture* texture = terrainMapTexture(terrain, map);
             if (readConvertMap(store, map, read) || !texture || texture->empty()) return true;
-            error = "the Terrain's map " + texture->getPath(0) + " could not be read; nothing was changed";
+            error = "the Terrain's map " + texture->getPath(0) + " could not be read";
             return false;
         };
         if (!readOrSay(terraincore::MapId{terraincore::MapKind::Hole, 0}, out.holes)) return false;
@@ -279,14 +279,19 @@ namespace {
         SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
         Scene* scene = sceneProject ? sceneProject->scene : nullptr;
         if (!scene || !scene->isEntityCreated(source) || !scene->findComponent<TerrainComponent>(source)) {
-            result.error = "the Terrain was removed while it converted; nothing was changed";
+            result.error = "the Terrain was removed while it converted";
             return result;
         }
         terraincore::WorldManifest manifest;
         manifest.lattice = latticeOf(plan.world);
         manifest.maps = mapsOf(data);
         const fs::path folder = project->resolveAssetPath(FileUtils::pathFromUtf8(plan.world.assetPath));
-        if (!writeWorldFolder(folder, manifest, output.tiles, output.trees, result.error, &result.folder)) return result;
+        std::error_code ec;
+        const bool taken = fs::exists(folder, ec);
+        if (!writeWorldFolder(folder, manifest, output.tiles, output.trees, result.error, &result.folder)) {
+            result.left = !taken && fs::exists(folder, ec);
+            return result;
+        }
         FileUtils::reportWritten(folder);
 
         // copies: the commands below add entities and components, which move the arrays
@@ -299,7 +304,7 @@ namespace {
         CommandHistory* history = CommandHandle::get(sceneId);
         const size_t start = history->mark();
         auto fail = [&](const std::string& why) {
-            result.error = undoTerrainWorldCreate(*history, start, result.folder, why);
+            result.error = undoTerrainWorldCreate(*history, start, result.folder, why, &result.left);
             result.entity = NULL_ENTITY;
             return result;
         };
@@ -450,7 +455,7 @@ std::function<void()> jasperengine::editor::convertTerrainLater(Project* project
             TerrainConvertResult result;
             if (cancel->load() || output->cancelled) {
                 result.cancelled = true;
-                result.error = "the conversion was cancelled; nothing was changed";
+                result.error = "the conversion was cancelled";
             } else {
                 result = finishConversion(project, sceneId, source, *plan, *data, *output);
             }

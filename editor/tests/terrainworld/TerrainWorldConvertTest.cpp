@@ -308,11 +308,36 @@ TEST_F(TerrainWorldConvertTest, AFailedConversionLeavesNoFolder) {
     ASSERT_TRUE(refused) << "the conversion did not reach the step after its folder";
     EXPECT_EQ(failed.entity, NULL_ENTITY);
     EXPECT_FALSE(fs::exists(folder)) << failed.error;
+    EXPECT_NE(failed.failure().find(". Nothing was changed."), std::string::npos) << failed.failure();
     EXPECT_EQ(history()->position(), steps);
     EXPECT_TRUE(scene->scene->isEntityActive(terrainEntity));
 
     const TerrainConvertResult again = convertTerrainNow(project.get(), scene->id, terrainEntity, options);
     EXPECT_NE(again.entity, NULL_ENTITY) << again.error;
+}
+
+// The answer says "Nothing was changed" only when that is so: here the undo is refused with the step that failed
+TEST_F(TerrainWorldConvertTest, AFailedConversionThatCannotBeTakenBackSaysWhatIsLeft) {
+    giveSurface();
+    TerrainConvertOptions options;
+    options.assetPath = "Failing.terrainworld";
+    const fs::path folder = project->resolveAssetPath(options.assetPath);
+    const size_t steps = history()->position();
+    const auto previous = CommandHistory::beforeMutation;
+    CommandHistory::beforeMutation = [&](std::string&) { return history()->position() == steps; };
+    const TerrainConvertResult failed = convertTerrainNow(project.get(), scene->id, terrainEntity, options);
+    CommandHistory::beforeMutation = previous;
+    EXPECT_EQ(failed.entity, NULL_ENTITY);
+    ASSERT_EQ(history()->position(), steps + 1);
+    ASSERT_TRUE(fs::exists(folder));
+    const std::string answer = failed.failure();
+    EXPECT_EQ(answer.find("Nothing was changed"), std::string::npos) << answer;
+    EXPECT_NE(answer.find(history()->undoCommand()->describe()), std::string::npos) << answer;
+    EXPECT_NE(answer.find(folder.string()), std::string::npos) << answer;
+    // what it says to do works
+    ASSERT_TRUE(history()->undo());
+    fs::remove_all(folder);
+    EXPECT_NE(convertTerrainNow(project.get(), scene->id, terrainEntity, options).entity, NULL_ENTITY);
 }
 
 }  // namespace TerrainWorldConvertTest_cpp
