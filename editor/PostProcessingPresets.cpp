@@ -8,6 +8,7 @@
 
 #include "Log.h"
 #include "Project.h"
+#include "render/RenderScale.h"
 #include "command/CommandGroup.h"
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
@@ -1086,7 +1087,7 @@ PostProcessingCost estimatePostProcessingCost(const PostProcessingSettings& sett
         cost.notes.push_back("The .cube LUT is baked into the colour LUT on the CPU (URP's Color Lookup): no pass and no GPU cost.");
     }
     if (tiers.dynamicResolution) {
-        const float minScale = std::min(std::max(settings.dynamicResolutionMinScale, 0.5f), tiers.renderScale);
+        const float minScale = std::min(std::max(settings.dynamicResolutionMinScale, MIN_RENDER_SCALE), tiers.renderScale);
         char text[200];
         std::snprintf(text, sizeof(text), "Dynamic resolution: scene shading varies between min^2 and max^2 of native (%.0f%% to %.0f%%) "
                       "with the frame cost, in the game only.", minScale * minScale * 100.0f, tiers.renderScale * tiers.renderScale * 100.0f);

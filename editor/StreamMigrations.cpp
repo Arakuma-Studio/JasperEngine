@@ -54,6 +54,20 @@ namespace {
         }
     }
 
+    // Render scales went no lower than 0.5 until scene 14 / project 4, and go to MIN_RENDER_SCALE now
+    constexpr float OLD_MIN_RENDER_SCALE = 0.5f;
+
+    // True where the stored number was under the old minimum, which it is raised to
+    bool raiseToOldRenderScale(YAML::Node map, const char* key){
+        if (!map || !map.IsMap() || !map[key])
+            return false;
+        float value = 0.0f;
+        if (!YAML::convert<float>::decode(map[key], value) || !(value < OLD_MIN_RENDER_SCALE))
+            return false;
+        map[key] = OLD_MIN_RENDER_SCALE;
+        return true;
+    }
+
     // Project 2 -> 3: Device Tiers, the Thermal Response and a memory warning cut nothing by default;
     // until now a key left out meant cuts (Low's and Medium's cells, a response on Mobile, a mip). What
     // a project wrote keeps its meaning (a null cell and a false response are the defaults now), and
@@ -62,6 +76,25 @@ namespace {
     void projectV2ToV3(YAML::Node&, MigrationLog& log){
         log.info("automatic quality cuts on weak, hot and low-memory devices are off where this project set none "
                  "(Project Settings > Quality > Device Tiers)");
+    }
+
+    // Project 3 -> 4: a Device Tiers render_scale under 0.5 was an error, and the whole device block took
+    // its defaults with it. It is a scale now: raised to the lowest one that was, so the block is read
+    void projectV3ToV4(YAML::Node& root, MigrationLog& log){
+        const YAML::Node device = root["device"];
+        const YAML::Node platforms = device && device.IsMap() ? device["tiers"] : YAML::Node();
+        if (!platforms || !platforms.IsMap())
+            return;
+        for (const auto& platform : platforms){
+            if (!platform.second.IsMap())
+                continue;
+            for (const auto& tier : platform.second){
+                if (raiseToOldRenderScale(tier.second, "render_scale"))
+                    log.info("Device Tiers, " + platform.first.Scalar() + " " + tier.first.Scalar() + ": Render Scale raised to 0.5. A lower one "
+                             "was an error, so none of this project's device settings were used; they all count from now on "
+                             "(Project Settings > Quality)");
+            }
+        }
     }
 
     // Every light component below node (scenes nest entities in children; prefabs list their
@@ -1193,6 +1226,26 @@ namespace {
         logStickKnobs(unclipStickKnobsOf(root["entities"]), log);
     }
 
+    // Scene 13 -> 14: a render scale under 0.5 (only a hand edit could write one) was read as 0.5, and is
+    // what it says now; a Fixed Resolution 0 wide (the same) was off, and follows the view's aspect now.
+    // The scene keeps the picture it had
+    void sceneV13ToV14(YAML::Node& root, MigrationLog& log){
+        const YAML::Node scene = root["scene"];
+        const YAML::Node settings = scene && scene.IsMap() ? scene["postProcessing"] : YAML::Node();
+        if (raiseToOldRenderScale(settings, "renderScale"))
+            log.info("Render Scale: 0.5, as this scene drew (a lower one was not used before)");
+        if (raiseToOldRenderScale(settings, "dynamicResolutionMinScale"))
+            log.info("Dynamic Resolution's Min Scale: 0.5, as this scene drew (a lower one was not used before)");
+        bool fixedResolution = false;
+        int width = -1;
+        if (scene && scene.IsMap() && scene["fixedResolutionEnabled"] && scene["fixedResolutionWidth"] &&
+            YAML::convert<bool>::decode(scene["fixedResolutionEnabled"], fixedResolution) && fixedResolution &&
+            YAML::convert<int>::decode(scene["fixedResolutionWidth"], width) && width == 0){
+            root["scene"]["fixedResolutionHeight"] = 0;
+            log.info("Fixed Resolution: Off, as this scene drew (a width of 0 turned it off before, and follows the view now)");
+        }
+    }
+
     // Prefab 11 -> 12: the same for its members (and the instances nested in them)
     void prefabV11ToV12(YAML::Node& root, MigrationLog& log){
         nameRotationsBelow(root["members"]);
@@ -1219,8 +1272,8 @@ const char* StreamMigrations::versionKey(DocumentKind kind){
 
 int StreamMigrations::currentVersion(DocumentKind kind){
     switch (kind){
-        case DocumentKind::Scene: return 13;
-        case DocumentKind::Project: return 3;
+        case DocumentKind::Scene: return 14;
+        case DocumentKind::Project: return 4;
         case DocumentKind::Material: return 1;
         // Prefab::FILE_VERSION
         case DocumentKind::Prefab: return 12;
@@ -1269,11 +1322,13 @@ const std::vector<Migration>& StreamMigrations::table(DocumentKind kind){
         {10, 11, "Text pivots to Text Anchor; Animators keep their root drift", sceneTextAnchorAndRootDrift},
         {11, 12, "a 2D scene without a camera gets a Main Camera (the default camera it drew through)", sceneMain2DCamera},
         {12, 13, "rotations by name {x, y, z, w} (were [w, x, y, z]); On-Screen Stick knobs no longer clipped", sceneV12ToV13},
+        {13, 14, "render scales under 0.5 to the 0.5 they were read as", sceneV13ToV14},
     };
     static const std::vector<Migration> project = {
         {0, 1, "stamp the project format version", projectV0ToV1},
         {1, 2, "Transparency Sort Mode Perspective and FBX Submesh Order Used Materials for a project without them", projectV1ToV2},
         {2, 3, "automatic quality cuts off where the project set none", projectV2ToV3},
+        {3, 4, "Device Tiers render scales under 0.5 to 0.5", projectV3ToV4},
     };
     static const std::vector<Migration> material = {
         {0, 1, "stamp the material format version", materialV0ToV1},

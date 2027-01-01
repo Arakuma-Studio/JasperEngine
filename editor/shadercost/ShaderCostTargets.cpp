@@ -57,6 +57,8 @@ namespace {
 
         // the scene of the entities added from here on (DrawnShader::sceneId)
         void useScene(uint32_t id) { sceneId = id; }
+        // of what draws from here on (DrawnShader::directionalLights)
+        void useLights(bool onlyDirectional) { directionalLights = onlyDirectional; }
         DrawnShader* find(ShaderKey key) {
             const auto it = index.find(phoneVariant(key));
             return it != index.end() ? &targets.shaders[it->second] : nullptr;
@@ -68,8 +70,10 @@ namespace {
             if (inserted) {
                 targets.shaders.push_back({key, pass, {}, submesh, material});
                 targets.shaders.back().sceneId = sceneId;
+                targets.shaders.back().directionalLights = directionalLights;
             }
             DrawnShader& row = targets.shaders[it->second];
+            row.directionalLights = row.directionalLights && directionalLights;
             std::vector<Entity>& entities = row.entities;
             // an id names a GameObject of one scene
             if (row.sceneId != sceneId) return;
@@ -83,6 +87,7 @@ namespace {
         ShaderTargets& targets;
         std::map<ShaderKey, size_t> index;
         uint32_t sceneId = 0;
+        bool directionalLights = false;
     };
 
     // The variant of a mesh without what one draw of it adds: batched instances, a level's fade, the transparency mode
@@ -175,6 +180,7 @@ namespace {
     }
 
     void addMesh(TargetList& list, const PhoneScene& view, Entity entity, Entity owner, int only) {
+        list.useLights(view.phone.directionalLightsOnly);
         const MeshComponent& mesh = view.scene->getComponent<MeshComponent>(entity);
         const bool loaded = meshSettled(mesh);
         // chunks are made for the tier that draws here
@@ -278,7 +284,11 @@ namespace {
             phone = scenePasses(view, view.phone);
             if (!targets.tier) {
                 targets.tier = view.tier;
-                targets.renderScale = view.renderer->resolvePostProcessingTiers().renderScale;
+                // a Fixed Resolution, the scene's or the project's, draws at its own size and takes no scale
+                unsigned int width = 0, height = 0;
+                TextureFilter filter = TextureFilter::NEAREST;
+                if (!view.scene->resolveFixedResolution(width, height, filter))
+                    targets.renderScale = view.renderer->resolvePostProcessingTiers().renderScale;
             }
         }
         for (const ShaderKey& key : phone) list.add(key, ShaderPool::getShaderTypeName(ShaderPool::getShaderTypeFromKey(key), true));
@@ -510,6 +520,7 @@ ShaderTargets frameShaders(Project* project, const std::vector<SceneProject*>& s
             continue;
         }
         list.useScene(sceneId);
+        list.useLights(false);
         list.add(key, shader->fullScreen ? ShaderPool::getShaderTypeName(ShaderPool::getShaderTypeFromKey(key), true) : "color", entity);
         cover(*list.find(key), *shader);
     }
@@ -543,6 +554,7 @@ ShaderTargets projectShaders(Project* project, const CostDevice& device) {
         addPasses(list, view, targets);
     }
     list.useScene(0);
+    list.useLights(false);
     const std::string assets = FileUtils::pathToUtf8(project->settings().getAssetsDir().lexically_normal()) + "/";
     for (ProjectChecks::ShaderUse& use : ProjectChecks::shaderForksInProject(project)) {
         // by the name a material would give it: a fork nobody uses is named by its path in the project
@@ -612,8 +624,11 @@ ShaderTargets namedShaders(Project* project, const std::string& shader, std::str
     // as the open scenes draw it: a fork has a variant for each kind of mesh and light
     if (!library || ShaderReference::getFeatures(shader).empty()) {
         TargetList list(targets);
-        for (const DrawnShader& drawn : openScenesShaders(project, device))
-            if (shaderBase(drawn.key) == ShaderReference::getBase(base)) list.add(drawn.key, drawn.pass);
+        for (const DrawnShader& drawn : openScenesShaders(project, device)) {
+            if (shaderBase(drawn.key) != ShaderReference::getBase(base)) continue;
+            list.useLights(drawn.directionalLights);
+            list.add(drawn.key, drawn.pass);
+        }
         if (!targets.shaders.empty()) {
             targets.tier = costTier(project, device);
             return targets;

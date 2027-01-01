@@ -4,16 +4,20 @@
 #pragma once
 
 // Copying a listed shader into the project to change it: what fork_shader takes for a row of analyze_shader, and the
-// Shader Cost window's Fork, one undo step for every GameObject that draws with the shader.
+// Shader Cost window's Fork, one undo step for every GameObject that draws with the shader. And what an older copy of Lit
+// does not have yet.
 
 #include "ecs/Entity.h"
 #include "render/Render.h"
+#include "shadercost/ShaderCostFindings.h"
 #include "shadercost/ShaderCostTargets.h"
+#include "shadercost/ShaderVersions.h"
 
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -52,5 +56,13 @@ namespace jasperengine::editor::shadercost {
     std::unique_ptr<ForkShaderCmd> forkCommand(Project* project, SceneProject* scene, const ForkTarget& target, const std::filesystem::path& directory,
                                                const std::string& name, bool forkIncludes,
                                                const std::function<void(const ForkTarget::Use&)>& materialChanged = nullptr);
+
+    // ---- Lit's variant without point and spot light code, for a scene of directional lights alone. A fork takes it by a
+    // line of its .frag (RenderSystem::supportsDirectionalOnly), which the forks made before it do not have.
+
+    // The variant `version` draws with in such a scene, where the project's files draw with `key`
+    ShaderKey directionalVariant(ShaderKey key, const ShaderVersion& version);
+    // What a row of the list gains from that line; nullopt when it has the line, has no use for it or is no copy of Lit
+    std::optional<CostFinding> directionalVariantMissing(const DrawnShader& drawn, const ShaderVersion& version);
 
 }

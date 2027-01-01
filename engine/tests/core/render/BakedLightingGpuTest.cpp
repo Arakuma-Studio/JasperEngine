@@ -327,7 +327,9 @@ namespace {
         bool render(){
             Scene* current = &scene;
             return GpuEnvironment::runFrames([current](){
-                return current->getSystem<RenderSystem>()->isAllLoaded();
+                // (the baked Draw Modes draw with a variant of their own)
+                const auto system = current->getSystem<RenderSystem>();
+                return system->isAllLoaded() && !system->isViewVariantPending();
             });
         }
 

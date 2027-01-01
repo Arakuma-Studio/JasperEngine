@@ -8,6 +8,7 @@
 #include "../../../Include/RmlUi/Core/FontMetrics.h"
 #include "../../../Include/RmlUi/Core/Math.h"
 #include "../../../Include/RmlUi/Core/StringUtilities.h"
+#include "../ElementReleaseDeferral.h"
 #include "WidgetDropDown.h"
 #include <algorithm>
 
@@ -25,6 +26,9 @@ ElementFormControlSelect::~ElementFormControlSelect()
 	delete widget;
 }
 
+// Fork (FX-OPTIONS): the select takes its options in at the first use, and a selected one sends 'change' then, whose
+// listeners may destroy the select: it lives until the call is over.
+
 String ElementFormControlSelect::GetValue() const
 {
 	return GetAttribute("value", String());
@@ -32,6 +36,7 @@ String ElementFormControlSelect::GetValue() const
 
 void ElementFormControlSelect::SetValue(const String& value)
 {
+	const ElementReleaseDeferral deferral(GetContext());
 	MoveChildren();
 
 	SetAttribute("value", value);
@@ -39,6 +44,7 @@ void ElementFormControlSelect::SetValue(const String& value)
 
 void ElementFormControlSelect::SetSelection(int selection)
 {
+	const ElementReleaseDeferral deferral(GetContext());
 	MoveChildren();
 
 	widget->SetSelection(widget->GetOption(selection));
@@ -51,6 +57,7 @@ int ElementFormControlSelect::GetSelection() const
 
 Element* ElementFormControlSelect::GetOption(int index)
 {
+	const ElementReleaseDeferral deferral(GetContext());
 	MoveChildren();
 
 	return widget->GetOption(index);
@@ -58,6 +65,7 @@ Element* ElementFormControlSelect::GetOption(int index)
 
 int ElementFormControlSelect::GetNumOptions()
 {
+	const ElementReleaseDeferral deferral(GetContext());
 	MoveChildren();
 
 	return widget->GetNumOptions();
@@ -65,6 +73,7 @@ int ElementFormControlSelect::GetNumOptions()
 
 int ElementFormControlSelect::Add(const String& rml, const String& value, int before, bool selectable)
 {
+	const ElementReleaseDeferral deferral(GetContext());
 	MoveChildren();
 
 	return widget->AddOption(rml, value, before, false, selectable);
@@ -72,6 +81,7 @@ int ElementFormControlSelect::Add(const String& rml, const String& value, int be
 
 int ElementFormControlSelect::Add(ElementPtr element, int before)
 {
+	const ElementReleaseDeferral deferral(GetContext());
 	MoveChildren();
 
 	return widget->AddOption(std::move(element), before);
@@ -79,6 +89,7 @@ int ElementFormControlSelect::Add(ElementPtr element, int before)
 
 void ElementFormControlSelect::Remove(int index)
 {
+	const ElementReleaseDeferral deferral(GetContext());
 	MoveChildren();
 
 	widget->RemoveOption(index);
@@ -86,6 +97,7 @@ void ElementFormControlSelect::Remove(int index)
 
 void ElementFormControlSelect::RemoveAll()
 {
+	const ElementReleaseDeferral deferral(GetContext());
 	MoveChildren();
 
 	widget->ClearOptions();
@@ -165,11 +177,13 @@ bool ElementFormControlSelect::GetIntrinsicDimensions(Vector2f& intrinsic_dimens
 	// As wide as its widest option's text plus the arrow and the value's horizontal edges, as browsers size a select (128
 	// dp without options).
 	float widest = -1.f;
-	const int num_options = GetNumOptions();
-	for (int i = 0; i < num_options; i++)
+	// (fork, FX-OPTIONS: those it has not taken in yet as well; taking them in may send 'change', and this is the layout)
+	const int num_options = widget->GetNumOptions();
+	const int num_waiting = GetNumChildren();
+	for (int i = 0; i < num_options + num_waiting; i++)
 	{
-		Element* option = GetOption(i);
-		if (!option)
+		Element* option = (i < num_options ? widget->GetOption(i) : GetChild(i - num_options));
+		if (!option || (i >= num_options && option->GetTagName() != "option"))
 			continue;
 		String text;
 		option->GetInnerRML(text);

@@ -16,13 +16,16 @@
 #include "VulkanContext.h"
 #elif defined(SOKOL_D3D11)
 #include "D3D11Context.h"
+#include "DeviceLossLimit.h"
 #endif
 
 #include "Engine.h"
+#include "Log.h"
 #include "util/FrameLimiter.h"
 #include "util/PlatformRules.h"
 
 #include <cstdio>
+#include <cstdlib>
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
@@ -49,6 +52,8 @@ constexpr wchar_t WINDOW_CLASS_NAME[] = L"JasperEngineGameWindow";
 // draw from that loop at a bounded rate until the drag ends.
 constexpr UINT_PTR LIVE_RESIZE_TIMER_ID = 0xD04A;
 constexpr UINT LIVE_RESIZE_INTERVAL_MS = 16;
+// How often a game without a graphics device tries to make one
+constexpr DWORD DEVICE_RETRY_MS = 500;
 
 #if defined(SOKOL_GLCORE)
 // wglCreateContextAttribsARB / wglSwapIntervalEXT, resolved at runtime
@@ -83,6 +88,13 @@ bool shouldClose = false;
 bool leaving = false;       // the window goes: the game hears of its end from the shutdown alone
 bool contextReady = false;
 bool inSizeMove = false;
+// the Direct3D device was lost and there is no other yet (recoverLostDevice)
+bool waitingForDevice = false;
+bool deviceLostForGood = false;
+ULONGLONG nextDeviceTry = 0;
+#if defined(SOKOL_D3D11)
+DeviceLossLimit deviceLosses;
+#endif
 
 void drawFrame();
 void setSwapInterval(int interval);
@@ -224,6 +236,7 @@ bool createContext() {
     D3D11ContextConfig config;
     config.swapInterval = Engine::getFramePacing().swapInterval;
     config.headless = platformConfig().headless;
+    config.again = waitingForDevice;
     contextReady = D3D11Context::create(config);
     return contextReady;
 }
@@ -339,8 +352,52 @@ void endFrame() {
 
 #endif
 
+// The driver restarted (an update, a hang) while the game ran: every GPU object went with the
+// device. The game pauses, as an app sent to the background, the scenes let go of theirs, and a new
+// device loads them again (Scene::releaseGpu). False while there is none to draw with: a driver
+// being installed has no device for a while
+bool recoverLostDevice() {
+#if defined(SOKOL_D3D11)
+    if (!waitingForDevice) {
+        if (!D3D11Context::isDeviceLost()) return true;
+        if (!deviceLosses.recover(static_cast<double>(GetTickCount64()) / 1000.0)) {
+            Log::error("The graphics device was lost %d times within a minute: the game closes. The graphics driver "
+                       "stops on what this game draws, or does not work", static_cast<int>(DeviceLossLimit::RECOVERIES) + 1);
+            deviceLostForGood = shouldClose = true;
+            return false;
+        }
+        waitingForDevice = true;
+        nextDeviceTry = 0;
+        gamepads.release();
+        Engine::systemPause();
+        // (a pause without the focus lets go of nothing)
+        Engine::systemFocusChanged(false);
+        inputRouter.forgetHeld();
+        Engine::systemViewDestroyed();
+        destroyContext();
+    }
+    // (messages come between the tries: the window answers and closes)
+    if (GetTickCount64() < nextDeviceTry) return false;
+    if (!createContext()) {
+        destroyContext();
+        nextDeviceTry = GetTickCount64() + DEVICE_RETRY_MS;
+        return false;
+    }
+    waitingForDevice = false;
+    Engine::systemViewLoaded();
+    Engine::systemViewChanged();
+    Engine::systemResume();
+    // the pause took the focus, which Windows never moved
+    const bool focused = GetForegroundWindow() == WindowWin::handle();
+    Engine::systemFocusChanged(focused);
+    Engine::systemFocus(focused);
+    Log::print("The graphics device was made again: the game goes on");
+#endif
+    return true;
+}
+
 void drawFrame() {
-    if (shouldClose) return;
+    if (shouldClose || !recoverLostDevice()) return;
 
     gamepads.poll();
     beginFrame();
@@ -466,7 +523,8 @@ int JasperEngineWin::init(int argc, char **argv) {
 #endif
 
     WindowWin::setClientSizeCallback([](int, int) {
-        Engine::systemViewChanged();
+        // without a device there is no view: the recovery takes the size of its window
+        if (!waitingForDevice) Engine::systemViewChanged();
     });
 
     if (!WindowWin::create(config))
@@ -528,10 +586,12 @@ int JasperEngineWin::init(int argc, char **argv) {
 
         if (!hidden) {
             drawFrame();
+            if (waitingForDevice) MsgWaitForMultipleObjects(0, nullptr, FALSE, DEVICE_RETRY_MS, QS_ALLINPUT);
             continue;
         }
 
-        if (hiddenClock.isDue(Engine::getHiddenUpdateFps(), 0.0))
+        // (the clock first: it paces the loop without a device too)
+        if (hiddenClock.isDue(Engine::getHiddenUpdateFps(), 0.0) && !waitingForDevice)
             Engine::systemUpdate();
     }
 
@@ -545,7 +605,19 @@ int JasperEngineWin::init(int argc, char **argv) {
     Engine::systemShutdown();
 
     gamepads.shutdown();
-    destroyContext();
+    // a device lost for good goes with the process: its driver may crash on the release, before the message below
+    if (!deviceLostForGood) destroyContext();
     WindowWin::destroy();
-    return player::RunControl::finish();
+    const int code = player::RunControl::finish();
+    if (!deviceLostForGood) return code;
+    // the game ended as on any exit, what it saves included: now its player hears why
+    if (!platform.headless) {
+        // (the window's end queued a WM_QUIT, which would close the message box as it opens)
+        MSG message;
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {}
+        MessageBoxW(nullptr, L"The graphics driver stopped working several times in a row, so the game was closed.\n\n"
+                             L"Update the graphics driver or restart the computer, then start the game again.",
+                    L"Graphics driver problem", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    }
+    return code != 0 ? code : EXIT_FAILURE;
 }

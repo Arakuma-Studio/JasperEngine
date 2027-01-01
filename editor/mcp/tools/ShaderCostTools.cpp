@@ -81,6 +81,7 @@ struct CostRow {
     Json users = Json::array();
     size_t userCount = 0;
     std::optional<ShaderVersion> version;   // a project shader's sources as they are measured
+    std::optional<CostFinding> first;       // what to do before the findings of its cost
 };
 
 struct CostAnswer {
@@ -155,6 +156,7 @@ Json costRowJson(const CostRow& row, const ShaderCostReport& report, size_t inde
     const ShaderStageCost* main = mainCost(report, index);
     data["cycles"] = main ? costValue(main->cost()) : Json(nullptr);
     Json findings = Json::array();
+    if (row.first) findings.push_back(toJson(*row.first));
     for (CostStage stage : {CostStage::Fragment, CostStage::Vertex}) {
         const ShaderStageCost* cost = entry.cost(report.mainGpu, stage);
         if (!cost) continue;
@@ -268,7 +270,8 @@ void finishCosts(McpJob& job, const ShaderCostReport& report, const CostAnswer& 
             const std::vector<CostFinding> findings = costFindings(*main);
             // the first finding is often the limiting unit the line already names
             const auto biggest = std::find_if(findings.begin(), findings.end(), [](const CostFinding& f) { return f.code.rfind("limited_by_", 0) != 0; });
-            text += "." + (biggest == findings.end() ? std::string() : " " + biggest->message);
+            const std::optional<CostFinding>& before = answer.rows[index].first;
+            text += "." + (before ? " " + before->message : biggest == findings.end() ? std::string() : " " + biggest->message);
         }
     }
     if (listed < order.size()) {
@@ -280,7 +283,7 @@ void finishCosts(McpJob& job, const ShaderCostReport& report, const CostAnswer& 
         if (const std::string note = tierFrameText(answer.targets); !note.empty()) text += "\n" + note;
     }
     const CostRow& top = answer.rows[first];
-    CostedShader costed{top.shader, top.file, top.fork, mainCost(report, first), snapshot};
+    CostedShader costed{top.shader, top.file, top.fork, mainCost(report, first), snapshot, top.first};
     const std::string next = costNext(costed);
 
     Json data = {{"main_gpu", report.mainGpu}, {"gpus", report.gpus}, {"unit", "estimated cycles per pixel (vertex: per vertex), not time"},
@@ -364,7 +367,10 @@ CostRow describeRow(Project* project, SceneProject* sceneProject, ScenePaths& pa
     ShaderVersion version;
     std::string error;
     if (sourceOf(drawn.key) == ShaderSource::Project &&
-        ShaderVersions::current(project, row.shader, ShaderPool::getShaderTypeFromKey(drawn.key), version, error)) row.version = std::move(version);
+        ShaderVersions::current(project, row.shader, ShaderPool::getShaderTypeFromKey(drawn.key), version, error)) {
+        row.first = directionalVariantMissing(drawn, version);
+        row.version = std::move(version);
+    }
     row.fork = forkCall(sceneProject, drawn);
     row.userCount = drawn.entities.size();
     for (size_t i = 0; i < std::min(drawn.entities.size(), kUsersListed); i++) {
@@ -572,7 +578,10 @@ void startCompare(const CallPtr& call, Project* project, const ShaderTargets& ta
     // of a GameObject that draws with the engine's shaders too, the project's
     const bool anyFork = std::any_of(targets.shaders.begin(), targets.shaders.end(), [](const DrawnShader& drawn) { return sourceOf(drawn.key) == ShaderSource::Project; });
     for (const DrawnShader& drawn : targets.shaders)
-        if (!anyFork || sourceOf(drawn.key) == ShaderSource::Project) request.shaders.push_back(drawn.key);
+        if (!anyFork || sourceOf(drawn.key) == ShaderSource::Project) {
+            request.directionalLights = drawn.directionalLights && (request.shaders.empty() || request.directionalLights);
+            request.shaders.push_back(drawn.key);
+        }
 
     std::shared_ptr<const DeviceComparePlan> plan;
     if (args.contains("device")) {
