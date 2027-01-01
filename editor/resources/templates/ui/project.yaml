@@ -10,6 +10,7 @@ foliageQuality:
   mobile: low
   web: low
 dragThreshold: 1.3
+linuxTouch: touches
 htmlUiMsaaSamples: 0
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
@@ -38,7 +39,7 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 3774140960
+startSceneId: 181390949
 saveLocation: user_folder
 texture:
   platforms:
@@ -55,4 +56,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 0578a0c567c7f534e42bda751922f52f
+    filepathGuid: f05216e2e26db2a0d405528181b25047

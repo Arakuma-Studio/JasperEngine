@@ -152,6 +152,10 @@ async def test_an_edit_of_a_duplicate_names_its_own_maps(ed: Editor):
     built = await ed.call("build_spline", scene=sid, entity=road, terrain={"terrain": named}, apply_terrain=True)
     await check(built, {"height"}, "build_spline")
     ed.check(f"_{named}_height" in built["own_maps"][0]["file"], f"the named terrain's: {built['own_maps']}")
+    baked = await hashes(ed, sid, named)
+    await ed.call("build_spline", scene=sid, entity=road, preset="path", apply_terrain=True)
+    ed.check((await hashes(ed, sid, named))["height"] != baked["height"], "a preset keeps the spline's terrain")
+    ed.check_eq(await hashes(ed, sid, land), original, "and bakes into no other")
     for wrong in (road, 999999):
         message = await ed.check_error("build_spline", scene=sid, entity=road, terrain={"terrain": wrong}, apply_terrain=True)
         ed.check("terrain.terrain" in message, f"the key is named: {message}")
@@ -183,6 +187,7 @@ async def test_an_edit_on_an_assigned_blend_image_keeps_its_layers(ed: Editor):
     }
     await ed.call("sync_files")   # the first call makes the project
     (ed.project / "assets").mkdir(exist_ok=True)
+    read = []
     for form in ("gpu_only", "rgba8"):
         for name, (tool, args) in edits.items():
             what = f"{name}, {form}"
@@ -197,6 +202,8 @@ async def test_an_edit_on_an_assigned_blend_image_keeps_its_layers(ed: Editor):
             report = await ed.call("reimport_textures", paths=[path], platforms=["desktop"])
             cooked = report["textures"][0]["platforms"]["desktop"]["format"]
             ed.check((cooked.upper() == "RGBA8") == (form == "rgba8"), f"{what}: the image loads as {cooked}")
+            read.append((await hashes(ed, sid, terrain)).get("blend:0"))
+            ed.check(read[-1] and read[-1] == read[0], f"{what}: sample_terrain reads the image's weights: {read}")
             out = await ed.call(tool, scene=sid, entity=terrain, **args)
             ed.check_eq(out.get("created_maps", []), [], f"{what}: the terrain has a blend map")
             ed.check_eq([(item["map"], item["was"]) for item in out.get("own_maps", [])], [("blend:0", path)], what)
