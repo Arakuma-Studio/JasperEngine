@@ -93,6 +93,18 @@ namespace {
             ASSERT_TRUE(project.loadProject(dir.path(), false));
         }
 
+        // a shadow tier of the project, with the engine's (which a test process keeps) put back
+        struct TierScope {
+            Project& project;
+            int platform;
+            ShadowTier before;
+            TierScope(Project& project, Platform platform, ShadowTier tier)
+                : project(project), platform(static_cast<int>(platform)), before(project.settings().getShadowTier(this->platform)) {
+                project.settings().setShadowTier(this->platform, tier);
+            }
+            ~TierScope() { project.settings().setShadowTier(platform, before); }
+        };
+
         const SceneProject* closedScene() {
             for (const SceneProject& scene : project.getScenes()) {
                 if (scene.name == "Closed") return &scene;
@@ -421,6 +433,31 @@ TEST_F(ProjectShaderList, ASceneOfHighShadowsShipsTheirFiltersForEveryPlatform) 
     EXPECT_TRUE(high.highShadowFilters);
 }
 
+// A project whose platforms all stay below High, as a new one does, lists no High variants: no build has them
+// (red before: get_build_info and generate_shaders named variants no export shipped). One platform of High or
+// a script that asks brings them back
+TEST_F(ProjectShaderList, HighShadowVariantsAreListedWhereABuildCanDrawThem) {
+    const uint64_t lit = shaderPropertyBit(3) | shaderPropertyBit(4) | shaderPropertyBit(6);   // Puc, Shw, Nor
+    const ShaderKey general = ShaderPool::getShaderKey(ShaderType::MESH, lit);
+    const ShaderKey high = ShaderPool::getShaderKey(ShaderType::MESH, lit | ShaderPool::getShadowsHQProperty());
+    const auto lists = [&] {
+        const std::set<ShaderKey> keys = project.shaders().finishBuildShaderKeys({general, high}, {}, {});
+        EXPECT_TRUE(keys.count(general));
+        return keys.count(high) > 0;
+    };
+    EXPECT_TRUE(lists()) << "a desktop's tier is High";
+    const TierScope windows(project, Platform::Windows, ShadowTier::MEDIUM), linuxTier(project, Platform::Linux, ShadowTier::MEDIUM),
+        macOS(project, Platform::MacOS, ShadowTier::MEDIUM);
+    EXPECT_FALSE(lists());
+    {
+        const TierScope web(project, Platform::Web, ShadowTier::HIGH);
+        EXPECT_TRUE(lists());
+    }
+    projectShaderListWriteText(dir.path() / "scripts" / "game.lua", "self.scene.shadowQuality = ShadowQuality.HIGH\n");
+    project.shaders().refreshClosedSceneShaderKeys();
+    EXPECT_TRUE(lists());
+}
+
 // What only Play recorded (a material a script swaps in) has the features of the computer it was played on.
 // A phone draws the same object without some of them, and a build without the runtime compiler shows nothing
 // for a variant it lacks: the list has those forms too
@@ -686,6 +723,12 @@ TEST_F(ProjectShaderList, ClosedCortaoSceneRebuildsItsKeysWhenTierCapsChange) {
     EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
     EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u);
     project.settings().setDeviceSettings(original);
+    ASSERT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
+    // (red before: a closed scene kept the lights' variants of the Light Mode it was read under)
+    const LightMode mode = project.settings().getLightMode();
+    project.settings().setLightMode(mode == LightMode::TILED ? LightMode::PER_OBJECT : LightMode::TILED);
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
+    project.settings().setLightMode(mode);
     EXPECT_EQ(closed->scene, nullptr);
     Exporter exporter;
     EXPECT_TRUE(ExporterTestAccess::resolveShaderKeys(exporter, &project).count(publish));
