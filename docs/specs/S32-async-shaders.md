@@ -819,10 +819,14 @@ public:
      editor's own cache); `get_render_stats` `shader_creation.cache`; the setup line
      `[gpu] compiled-shader cache: on (<dir>)` or `off (<reason>)`, the first creation run's
      `... N of M programs loaded from the cache, K compiled`, and the ready line's `(N from the cache)`.
-   - **D3D11 and Metal** are a second part (D3D11: the DXBC of the HLSL compile, per source hash;
-     Metal: an MTLBinaryArchive of pipeline states); until it lands they report `off (not
-     implemented on this backend yet)`.
-   - Tests: `ShaderBinaryCache.*`, `AsyncCreateGpu.ACachedProgramIsLoadedOnTheNextSetup`,
+   - **D3D11** (`render/ShaderStageCompiler.h`): the DXBC of each stage, keyed by its HLSL, entry point
+     and target; the directory's key is the version of `d3dcompiler_47.dll` and the compile flags, not
+     the GPU. The stages are compiled before the shader's creation (`sgj_d3d11_compile`) on the worker
+     and more threads like it (half the computer's, four at most, below normal priority), each stage
+     once however many programs share it. Bytes the device refuses are compiled again.
+   - **Metal** is a later part (an MTLBinaryArchive of pipeline states); until it lands it reports `off
+     (not implemented on this backend yet)`.
+   - Tests: `ShaderBinaryCache.*`, `ShaderStageCompiler.*`, `AsyncCreateGpu.ACachedProgramIsLoadedOnTheNextSetup`,
      `AsyncCreateGpu.TheCacheOffTakesTodaysPath`, `AsyncCreateGpu.ARefusedBinaryIsCompiledAgain`.
 
 ## Progress (implementation notes, keep updated)

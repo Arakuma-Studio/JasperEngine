@@ -68,6 +68,9 @@ protected:
 	/// Calls the element's underlying type.
 	void OnLayout() override;
 
+	/// Releases what was made for the old context.
+	void OnContextChange() override;
+
 	/// Checks for necessary functional changes in the control as a result of changed attributes.
 	/// @param[in] changed_attributes The list of changed attributes.
 	void OnAttributeChange(const ElementAttributes& changed_attributes) override;

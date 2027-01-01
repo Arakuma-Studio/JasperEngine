@@ -946,6 +946,18 @@ void ElementText::OnPropertyChange(const PropertyIdSet& changed_properties)
 	}
 }
 
+void ElementText::OnContextChange()
+{
+	Element::OnContextChange();
+	geometry.clear();
+	decoration_under.Release();
+	decoration_over.Release();
+	shadows.clear();
+	line_clamp_ellipsis_geometry.clear();
+	line_clamp_ellipsis_shadows.clear();
+	geometry_dirty = true;
+}
+
 void ElementText::GetRML(String& content)
 {
 	content += StringUtilities::EncodeRml(text);
