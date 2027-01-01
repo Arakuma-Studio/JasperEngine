@@ -368,6 +368,14 @@ void DetailSliceBuilder::buildTop(int slice, std::vector<uint8_t>& rgba) const {
     }
 }
 
+std::vector<std::string> cookedSliceKeys(const DetailPlan& plan) {
+    std::vector<std::string> keys = plan.sliceKeys;
+    const auto first = std::find_if(plan.sliceKeys.begin(), plan.sliceKeys.end(), [](const std::string& key) { return !key.empty(); });
+    if (first == plan.sliceKeys.end()) return keys;
+    std::replace(keys.begin(), keys.end(), std::string(), "white|" + *first);
+    return keys;
+}
+
 bool concatenateCookedSlices(const std::vector<CookedSlice>& slices, int skipLevels, DetailPixels& out, std::string* error) {
     if (slices.empty()) {
         if (error) *error = "no slices";
@@ -402,11 +410,11 @@ bool concatenateCookedSlices(const std::vector<CookedSlice>& slices, int skipLev
 }
 
 bool loadCookedDetailArray(const DetailPlan& plan, const DetailBuildOptions& options, DetailPixels& out) {
-    std::vector<CookedSlice> slices(plan.sliceKeys.size());
-    for (size_t s = 0; s < plan.sliceKeys.size(); s++) {
-        // an absent colour (a layer with no map) has no cook: the array stays on the raw path
+    const std::vector<std::string> keys = cookedSliceKeys(plan);
+    std::vector<CookedSlice> slices(keys.size());
+    for (size_t s = 0; s < keys.size(); s++) {
         CookedTextureEntry entry;
-        if (plan.sliceKeys[s].empty() || !CookedTextures::find(cookedSliceIndexKey(plan.sliceKeys[s]), entry)) {
+        if (!CookedTextures::find(cookedSliceIndexKey(keys[s]), entry)) {
             return false;
         }
         Data file;

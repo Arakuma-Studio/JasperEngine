@@ -188,11 +188,12 @@ def layer_map(color: tuple, size: int) -> bytes:
 
 
 async def layered_scene(ed, name, maps, size=64, in_build=True):
-    """A saved scene of its own whose terrain shows each layer on a third of it, seen from above"""
+    """A saved scene of its own whose terrain shows its first three layers on a third of it each, seen from above. None: a
+    layer without a map"""
     folder = ed.project / "assets" / "ground"
     folder.mkdir(parents=True, exist_ok=True)
     for index, layer in enumerate(maps):
-        if not (folder / f"{layer}.png").exists():
+        if layer and not (folder / f"{layer}.png").exists():
             (folder / f"{layer}.png").write_bytes(layer_map(LAYER_COLORS[index], size))
             (folder / f"{layer}_n.png").write_bytes(pngdiff.encode(size, size, bytes([128, 128, 255, 255]) * size * size))
     (folder / "thirds.png").write_bytes(pngdiff.encode(48, 48, b"".join(
@@ -202,7 +203,8 @@ async def layered_scene(ed, name, maps, size=64, in_build=True):
     terrain = (await ed.call("create_entity", scene=scene, type="terrain", name=f"{name} Ground", select=False))["entity_id"]
     await ed.call("set_properties", scene=scene, entity=terrain, values={"terrain": {"terrainSize": 48, "maxHeight": 1}})
     await ed.call("set_terrain_maps", scene=scene, entity=terrain, heightmap={"generate": "middle", "resolution": 33}, blendmap="assets/ground/thirds.png",
-                  layers=[{"index": i, "color": f"assets/ground/{layer}.png", "normal": f"assets/ground/{layer}_n.png", "pbr": True, "uv_scale": [4, 4]}
+                  layers=[{"index": i, "pbr": True, "uv_scale": [4, 4]} |
+                          ({"color": f"assets/ground/{layer}.png", "normal": f"assets/ground/{layer}_n.png"} if layer else {})
                           for i, layer in enumerate(maps)])
     await ed.call("create_entity", scene=scene, type="directional_light", name="Sun", rotation={"euler": [-60, 20, 0]}, select=False)
     await ed.call("create_entity", scene=scene, type="camera", name="View", position=[0, 40, 0.1], rotation={"euler": [-90, 0, 0]}, select=False)
@@ -264,12 +266,12 @@ async def test_every_export_cooks_terrain_layers():
             ed.check_eq((slices, files), (set(), abc), "the setting off")
 
         # a second scene shares two maps; a prefab's terrain is in no scene and only a script
-        # names it; one terrain has four layers
+        # names it; one terrain has five layers, one of them without a map
         await layered_scene(ed, "Hills", ["grass", "rock", "snow"], size=32)
         scene, terrain = await layered_scene(ed, "Workshop", ["ash", "clay", "moss"], in_build=False)
         await ed.call("create_prefab", scene=scene, entity=terrain, path="assets/Island.prefab")
-        await layered_scene(ed, "Four", ["grass", "mud", "peat", "silt"])
-        probe = (await ed.call("create_entity", scene="Four", type="empty", name="Spawner", select=False))["entity_id"]
+        await layered_scene(ed, "Five", ["grass", "mud", None, "peat", "silt"])
+        probe = (await ed.call("create_entity", scene="Five", type="empty", name="Spawner", select=False))["entity_id"]
         await ed.call("create_script", kind="lua", name="Spawner", entity=probe, content="""local Spawner = {}
 function Spawner:start() self.island = "Island.prefab" self.swap = Texture("ground/sand.png") end
 return Spawner
@@ -277,12 +279,18 @@ return Spawner
         await ed.call("save_project")
         await close_scenes(ed)
         slices, files, result = await shipped_maps(ed, "many")
-        # grass, rock, sand, snow and the prefab's three, each with its normal map
-        ed.check_eq(len(slices), 14, f"{sorted(slices)}")
-        ed.check_eq(files, {"grass", "grass_n", "mud", "mud_n", "peat", "peat_n", "silt", "silt_n", "sand"},
-                    "the files of the terrain with four layers, and the one a script loads")
+        # the seven of the scenes and the prefab's three, each with its normal map, and a white one for the layers without a map
+        ed.check_eq(len(slices), 21, f"{sorted(slices)}")
+        ed.check_eq(files, {"sand"}, "the one a script loads")
+        ed.check_eq(notes_of(result), [], "every terrain is compressed")
+
+        # a map that cannot be read: its terrain ships as its files, and a note says so
+        (ed.project / "assets" / "ground" / "silt.png").write_bytes(b"no image")
+        await ed.call("sync_files")
+        slices, files, result = await shipped_maps(ed, "unread")
+        ed.check_eq(files, {"grass", "grass_n", "mud", "mud_n", "peat", "peat_n", "silt", "silt_n", "sand"}, "the files of that terrain")
         ed.check_eq(len(notes_of(result)), 1, f"{result.get('notes')}")
-        ed.check_in("Four Ground in scene Four: it has 4 layers", notes_of(result)[0], "the note names the terrain and why")
+        ed.check_in("Five Ground in scene Five: ", notes_of(result)[0], "the note names the terrain and why")
         ed.check(not [w for w in result["warnings"] if "Terrain" in w["message"]], f"a note, not a warning: {result['warnings']}")
 
 
@@ -301,7 +309,8 @@ async def test_players_draw_cooked_layers():
     async with Editor(create=True, name="Terrain Player", env=env) as ed:
         runtime = await build_cache.player_runtime(ed, "glcore", "release")
         await close_scenes(ed)
-        scene, _ = await layered_scene(ed, "Meadow", ["grass", "rock", "sand"])
+        # four layers, the third without a map
+        scene, _ = await layered_scene(ed, "Meadow", ["grass", "rock", None, "sand"])
         await ed.call("edit_build_scenes", action="set_start", scene=scene)
         # (small: a software renderer decodes a compressed block again for every texel it reads, a second a frame at 640x360)
         await ed.call("set_project_settings", values={"player.window_width": 320, "player.window_height": 180})
