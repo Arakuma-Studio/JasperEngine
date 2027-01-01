@@ -41,6 +41,7 @@ namespace jasperengine::editor::shadercost {
         std::string fork;                       // the fork_shader call that makes one; "" for an engine pass, which has none
         const ShaderStageCost* fragment = nullptr;   // on the main GPU; nullptr: it was not measured
         std::string snapshot{};                 // of a project shader, to compare its next version with; "" without one
+        std::optional<CostFinding> first{};     // what comes before the findings of its cost
     };
     // The one thing to do next: fix the biggest finding (in a copy, when the shader is the engine's), or stop because
     // the shader is cheap
