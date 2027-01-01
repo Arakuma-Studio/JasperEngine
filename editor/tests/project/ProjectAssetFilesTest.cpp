@@ -31,8 +31,10 @@
 #include "util/FileUtils.h"
 #include "util/FloatImage.h"
 #include "util/PngWriter.h"
+#include "util/ProjectChecks.h"
 #include "util/ProjectFileWrites.h"
 
+#include "SymlinkSupport.h"
 #include "support/PosixCompat.h"
 #include "support/TestTempDir.h"
 
@@ -348,6 +350,47 @@ TEST(ProjectTextureSources, ABuildReadsTheShadersAsTheyAreNow) {
     EXPECT_TRUE(linear()) << "the manifest is the one read before the change";
     EXPECT_FALSE(compiles()) << "the source is the one read before the change";
     for (const char* file : {"now.frag", "now.vert"}) fs::remove(assets / file);
+}
+
+// An export left in the project, or linked into it, ships nothing: the engine's shaders in it are not listed as
+// the project's own, nor compiled when an export writes them again
+TEST(ProjectShaderForks, AnExportsShadersAreNotTheProjects) {
+    AssetFilesProject& h = assetFilesProject();
+    ASSERT_TRUE(h.ready);
+    const fs::path assets = h.project->getAssetsPath();
+    auto write = [](const fs::path& folder) {
+        for (const char* file : {"glow.vert", "glow.frag"}) test::TestTempDir::write(folder / file, "#version 450\nvoid main() {}\n");
+        test::TestTempDir::write(folder / "ripple.frag", "#version 450\n// @effect\nvoid main() {}\n");
+    };
+    write(assets / "forks");
+    std::vector<fs::path> exports = {assets / "old_export"};
+    write(exports[0] / "shaderlib");
+    test::TestTempDir::write(exports[0] / "jasperengine.py", "#");
+    if (tests::symlinksPermitted()) {
+        write(h.root / "export" / "shaderlib");
+        test::TestTempDir::write(h.root / "export" / "jasperengine.py", "#");
+        exports.push_back(assets / "own_export");
+        fs::create_directory_symlink(h.root / "export", exports[1]);
+    }
+
+    std::vector<std::string> files = {"assets/forks/glow.vert", "assets/forks/ripple.frag"};
+    for (const fs::path& folder : exports) {
+        for (const char* file : {"glow.vert", "glow.frag", "ripple.frag"})
+            files.push_back("assets/" + folder.filename().string() + "/shaderlib/" + file);
+    }
+    for (const std::vector<ProjectChecks::ShaderUse>& uses : {ProjectChecks::shaderForksInProject(h.project.get()),
+                                                              ProjectChecks::shaderForksUsingFiles(h.project.get(), files)}) {
+        std::set<std::string> names;
+        for (const ProjectChecks::ShaderUse& use : uses) {
+            EXPECT_EQ(use.base.find("_export/"), std::string::npos) << use.base;
+            names.insert(use.base);
+        }
+        EXPECT_TRUE(names.count("assets/forks/glow"));
+        EXPECT_TRUE(names.count("forks/ripple.frag"));
+    }
+
+    for (const fs::path& folder : exports) fs::remove_all(folder);
+    fs::remove_all(assets / "forks");
 }
 
 // A Title Art bake that only HTML or Lua UI reads (the arcade port's 13 titles): the .titleart's
