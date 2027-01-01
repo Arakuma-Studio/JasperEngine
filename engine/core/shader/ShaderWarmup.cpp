@@ -259,6 +259,9 @@ namespace {
             // a pipeline of a shader that is not the pool's (the engine's own passes made apart)
             if (!ShaderPool::findKeyOfHandle(shaderId, key))
                 continue;
+            // the editor's view variants (a recording of Play with a shadow debug view on): no game asks for one
+            if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && (key.properties & ShaderPool::getMaterialChannelViewMask()) != 0)
+                continue;
             const std::string custom = ShaderPool::getCustomShaderName(key.customId);
             const size_t index = addShader(s, ShaderPool::getShaderKeyText(ShaderPool::getStorageKey(key)), custom);
             addPipeline(s, index, currentFamily(), json::parse(record).dump());

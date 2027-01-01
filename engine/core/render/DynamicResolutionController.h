@@ -18,7 +18,7 @@ namespace jasperengine{
         // with it, the frame law the frame period
         float targetMs = 16.667f;
 
-        // the scale range (each clamped to 0.5..1, max >= min); maxScale is renderScale
+        // the scale range (each clamped to 0.1..1, max >= min); maxScale is renderScale
         float minScale = 0.6f;
         float maxScale = 1.0f;
 

@@ -5,6 +5,7 @@
 
 #include "Project.h"
 #include "command/type/SetAssetMetaCmd.h"
+#include "device/DeviceDifferences.h"
 #include "pixelart/PaletteAssets.h"
 #include "tilemap/TilemapPixelArt.h"
 #include "pixelart/PaletteSwapChecks.h"
@@ -341,9 +342,7 @@ namespace {
         out.path = scenePathOf(project, sp);
         out.name = sp.name;
         out.is2D = sp.sceneType == SceneType::SCENE_2D;
-        out.fixedResolution = scene->isFixedResolutionEnabled();
-        out.fixedWidth = (int)scene->getFixedResolutionWidth();
-        out.fixedHeight = (int)scene->getFixedResolutionHeight();
+        out.fixedResolution = sceneFixedResolution(project, *scene, out.fixedWidth, out.fixedHeight);
         const PostProcessingSettings& post = scene->getPostProcessing();
         out.fxaa = post.fxaaEnabled;
         out.msaaSamples = post.msaaSamples;

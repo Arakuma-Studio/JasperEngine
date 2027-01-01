@@ -383,8 +383,8 @@ int ShaderData::getStorageBufferIndex(StorageBufferType type){
 }
 
 std::pair<int, int> ShaderData::getTextureIndex(TextureShaderType type){
-    std::string texstr;
-    
+    std::string_view texstr;   // asked for every draw: no copy of the name
+
     if (type == TextureShaderType::BASECOLOR){
         texstr = "u_baseColorTexture";
     }else if (type == TextureShaderType::EMISSIVE){
@@ -471,7 +471,7 @@ std::pair<int, int> ShaderData::getTextureIndex(TextureShaderType type){
     return getTextureIndexByName(texstr);
 }
 
-std::pair<int, int> ShaderData::getTextureIndexByName(const std::string& texstr){
+std::pair<int, int> ShaderData::getTextureIndexByName(std::string_view texstr){
     for (int s = 0; s < stages.size(); s++){
         // get texture index
         int texIndex = -1;
@@ -483,7 +483,7 @@ std::pair<int, int> ShaderData::getTextureIndexByName(const std::string& texstr)
 
         if (texIndex != -1){
             // get sampler name by texture
-            std::string samplerName;
+            std::string_view samplerName;
             for (int ts = 0; ts < stages[s].textureSamplerPairs.size(); ts++){
                 if (stages[s].textureSamplerPairs[ts].textureName == texstr){
                     samplerName = stages[s].textureSamplerPairs[ts].samplerName;
