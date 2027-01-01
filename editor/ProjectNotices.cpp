@@ -8,7 +8,6 @@
 #include "Workspace.h"
 #include "command/CommandHistory.h"
 #include "command/type/DeviceSettingsCmd.h"
-#include "command/type/DragThresholdSettingsCmd.h"
 #include "component/CharacterController2DComponent.h"
 #include "component/CharacterControllerComponent.h"
 #include "device/DeviceSettings.h"
@@ -89,6 +88,44 @@ namespace {
         };
         return notice;
     }
+
+    // Undoing it gives back "nobody chose", which the setting's own row cannot say
+    class DragThresholdSettingsCmd: public Command{
+        Project* project;
+        std::optional<float> before;
+        float after;
+
+        static std::optional<float> chosen(const Project& project) {
+            if (!project.settings().isDragThresholdChosen()) return std::nullopt;
+            return project.settings().getDragThreshold();
+        }
+
+        bool apply(std::optional<float> millimetres) {
+            // a refused save puts the previous value back, so memory and project.yaml never disagree
+            const std::optional<float> previous = chosen(*project);
+            project->settings().setDragThreshold(millimetres);
+            if (!project->getProjectPath().empty() && !project->saveProjectFile()) {
+                project->settings().setDragThreshold(previous);
+                return false;
+            }
+            // the exported game.json carries it
+            project->cook().markGeneratedSourcesDirty();
+            return true;
+        }
+
+    public:
+        DragThresholdSettingsCmd(Project* project, float after): project(project), before(chosen(*project)), after(after) {}
+
+        bool execute() override { return apply(after); }
+        void undo() override { apply(before); }
+        std::vector<Touched> touchedPaths(bool) const override {
+            if (project->getProjectPath().empty()) return {};
+            return {{project->getProjectPath() / "project.yaml", false}};
+        }
+        bool affectsStructure() const override { return false; }
+        std::string describe() const override { return "Change Drag Threshold"; }
+        const char* typeName() const override { return "DragThresholdSettingsCmd"; }
+    };
 
     // nothing changed for the project: its fingers drag after today's UI units until somebody chooses
     ProjectNotice dragThreshold() {
