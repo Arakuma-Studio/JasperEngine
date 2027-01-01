@@ -914,6 +914,11 @@ TEST_F(TerrainMaterialsGpu, ObjectsWithTheirShadersReadyWaitForTheLayers){
     ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return before.getSystem<RenderSystem>()->isAllLoaded(); }, 600));
     Engine::removeScene(&before);
     // the terrain's shaders compile again, on the jobs held below; the box's stay, `before` has them
+    struct Async{
+        bool before = ShaderPool::isAsyncCompilation();
+        Async(){ ShaderPool::setAsyncCompilation(true); }
+        ~Async(){ ShaderPool::setAsyncCompilation(before); }
+    } async;
     ShaderPool::clearUnused();
     std::error_code ec;
     for (const auto& file : std::filesystem::directory_iterator(RuntimeShaderCompiler::getCacheDirectory(), ec)){
