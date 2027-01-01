@@ -11,7 +11,7 @@
 #include "command/type/PropertyCmd.h"
 #include "component/RectTransformComponent.h"
 #include "component/TitleArtRendererComponent.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "subsystem/TitleArtSystem.h"
 
 #include <filesystem>
@@ -39,10 +39,8 @@ bool editor::titleArtDropIsUI(Project* project, uint32_t sceneId, Entity parent)
     if (!sceneProject || !sceneProject->scene) return false;
     if (sceneProject->sceneType == SceneType::SCENE_UI) return true;
     Scene* scene = sceneProject->scene;
-    for (Entity e = parent; e != NULL_ENTITY;){
+    for (Entity e = parent; e != NULL_ENTITY; e = levels::parentOf(scene, e)){
         if (scene->findComponent<RectTransformComponent>(e)) return true;
-        const Transform* transform = scene->findComponent<Transform>(e);
-        e = transform ? transform->parent : NULL_ENTITY;
     }
     return false;
 }

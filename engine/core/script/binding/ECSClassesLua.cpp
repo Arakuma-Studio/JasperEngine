@@ -277,6 +277,15 @@ void LuaBinding::registerECSClasses(lua_State *L){
         .addVariable("Streaming", AudioLoadType::Streaming)
         .endNamespace();
 
+    // AudioSystem.otherApps: the game's sound beside the player's music and other apps
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("AudioOtherApps")
+        .addVariable("PlatformDefault", AudioOtherApps::PlatformDefault)
+        .addVariable("Mix", AudioOtherApps::Mix)
+        .addVariable("TakeOver", AudioOtherApps::TakeOver)
+        .addVariable("LowerOthers", AudioOtherApps::LowerOthers)
+        .endNamespace();
+
     // Unity's AudioDataLoadState names (AudioSource.loadState, AudioSystem.getLoadState)
     luabridge::getGlobalNamespace(L)
         .beginNamespace("AudioLoadState")
@@ -597,6 +606,7 @@ void LuaBinding::registerECSClasses(lua_State *L){
         .addStaticFunction("resumeAll", &AudioSystem::resumeAll)
         .addStaticFunction("checkActive", &AudioSystem::checkActive)
         .addStaticProperty("globalVolume", &AudioSystem::getGlobalVolume,  &AudioSystem::setGlobalVolume)
+        .addStaticProperty("otherApps", &AudioSystem::getOtherApps, &AudioSystem::setOtherApps)
         .addStaticFunction("preload", &luaAudioPreload)
         .addStaticFunction("unload", &luaAudioUnload)
         .addStaticFunction("getLoadState", &luaAudioGetLoadState)
@@ -605,6 +615,9 @@ void LuaBinding::registerECSClasses(lua_State *L){
         // a rhythm game's clock: seconds mixed since the output opened, and from a mix to the speaker
         .addStaticFunction("getDspTime", &AudioSystem::getDspTime)
         .addStaticFunction("getOutputLatency", &AudioSystem::getOutputLatency)
+        // what the system adds after it (a Bluetooth headset), and a player's calibration
+        .addStaticFunction("getSystemLatency", &AudioSystem::getSystemLatency)
+        .addStaticProperty("outputOffset", &AudioSystem::getOutputOffset, &AudioSystem::setOutputOffset)
         // the sounds of this system's scene only (stopAll: every scene's)
         .addFunction("stopSceneSounds", &AudioSystem::stopSceneSounds)
         .endClass();

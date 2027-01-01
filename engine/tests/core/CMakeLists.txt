@@ -159,14 +159,18 @@ set(CORE_TEST_PROCMAT_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../../../editor/procmat/ProcMatThumbnails.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../../editor/procmat/ProceduralDevice.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../../editor/procmat/SpirvInterpreter.cpp)
+# S108: the 16-bit emulation of Shader Cost's comparisons, for shadercost/HalfPrecisionGpuTest.cpp
+set(CORE_TEST_SHADERCOST_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../editor/shadercost/HalfPrecision.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../editor/shadercost/HalfPrecisionProbe.cpp)
 jasperengine_skip_unity_build(
     REASON "the editor's own sources: its unity units do not hold them"
-    SOURCES ${CORE_TEST_PROCMAT_SOURCES})
+    SOURCES ${CORE_TEST_PROCMAT_SOURCES} ${CORE_TEST_SHADERCOST_SOURCES})
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/../../../editor/procmat/SpirvInterpreter.cpp PROPERTIES
     INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/shadercompiler/libs/glslang)
 
 jasperengine_add_test_target(jasperengine-core-tests
-    SOURCES ${CORE_TEST_SOURCES} ${CORE_TEST_ALLOCATION_COUNTER} ${CORE_TEST_NOISE_SOURCES} ${CORE_TEST_PROCMAT_SOURCES}
+    SOURCES ${CORE_TEST_SOURCES} ${CORE_TEST_ALLOCATION_COUNTER} ${CORE_TEST_NOISE_SOURCES} ${CORE_TEST_PROCMAT_SOURCES} ${CORE_TEST_SHADERCOST_SOURCES}
         # the animation clip tests' asset root (a temporary directory around each of them)
         ${CMAKE_CURRENT_SOURCE_DIR}/animation/AnimTestEnvironment.cpp
         # the vertex animation tests' asset root, and their asset and GLB fixtures

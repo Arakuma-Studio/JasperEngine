@@ -1575,6 +1575,7 @@ set(JASPERENGINE_SRCS
     core/player/ContentManifest.cpp
     core/player/DevelopmentContent.cpp
     core/player/Launch.cpp
+    core/player/LaunchArgsFile.cpp
     core/player/LaunchOptions.cpp
     core/player/StartError.cpp
     core/player/GameRunner.cpp
@@ -1870,6 +1871,7 @@ set(JASPERENGINE_SRCS
     core/io/JPak.cpp
     core/bundle/BundlePack.cpp
     core/io/FileUtils.cpp
+    core/io/UserDataHome.cpp
     core/io/ContentFiles.cpp
     core/io/ResourcePack.cpp
     core/io/StrippedAssets.cpp
@@ -2068,6 +2070,7 @@ set(JASPERENGINE_SRCS
     core/render/ObjectRender.cpp
     core/render/RenderCost.cpp
     core/render/ShaderBinaryCache.cpp
+    core/render/ShaderStageCompiler.cpp
     core/render/ShaderRender.cpp
     core/render/SSRProbeSlots.cpp
     core/render/SystemRender.cpp
@@ -2575,6 +2578,7 @@ set(RENDER_SOKOL_SRC
     renders/sokol/SokolShader.cpp
     renders/sokol/SokolCmdQueue.cpp
     renders/sokol/SokolFramebuffer.cpp
+    renders/sokol/SokolDrawCoverage.cpp
     renders/sokol/SokolPassPreview.cpp
     renders/sokol/SokolPassRecorder.cpp
     renders/sokol/SokolTraceHub.cpp
@@ -2648,7 +2652,7 @@ if(JASPERENGINE_TESTS)
     # draw them and the compiler that builds the material channel modes' variant (the headers
     # declare the same whatever the define)
     set_property(SOURCE core/subsystem/RenderSystem.cpp core/subsystem/RenderSystemBatch.cpp core/subsystem/RenderSystemBakedLighting.cpp renders/sokol/SokolObject.cpp
-                        core/shader/ShaderVariantCompiler.cpp
+                        core/shader/ShaderVariantCompiler.cpp renders/sokol/SokolDrawCoverage.cpp renders/sokol/SokolSystem.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_VIEW_DRAW_MODES)
     set_property(SOURCE core/debug/RemoteConsole.cpp core/diag/HangStackCapture.cpp core/diag/UserReport.cpp
                         core/io/AssetIOService.cpp core/io/AtomicFile.cpp core/io/watch/FileWatchService.cpp
@@ -2772,6 +2776,7 @@ jasperengine_skip_unity_build(
         core/subsystem/SplineSystem.cpp
         core/util/PostColorLut.cpp
         core/util/SubscriptionOwnerIndex.cpp
+        renders/sokol/SokolDrawCoverage.cpp
         renders/sokol/SokolPassPreview.cpp
         renders/sokol/SokolPassRecorder.cpp)
 jasperengine_target_unity_build(jasperengine)

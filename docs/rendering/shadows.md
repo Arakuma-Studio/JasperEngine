@@ -53,7 +53,9 @@ Inspector > Scene > **Shadows**:
 
 Project Settings > Graphics > **Shadows**: the tier of each platform (project.yaml
 `graphics.shadowTier.<platform>`, MCP `graphics.shadow_tier.<platform>`). The editor uses the tier
-of the platform it runs on; set the scene's Quality to preview another tier.
+of the platform it runs on; set the scene's Quality to preview another tier. **Shadow Memory** of
+each platform replaces the memory its tier gives the shadow maps (MiB, 0: the tier's; project.yaml
+`graphics.shadowMemoryMiB.<platform>`, MCP `graphics.shadow_memory.<platform>`).
 
 ## Quality tiers
 
@@ -70,7 +72,10 @@ of the platform it runs on; set the scene's Quality to preview another tier.
 
 The memory budget is kept: when the maps of a scene would exceed it, the static layers of the
 least important lights go first, then the least important maps are halved (a directional light's
-farthest cascade first). `get_shadow_stats` reports what each light got. The measured costs are
+farthest cascade first), and a light whose smallest maps do not fit draws none. The scene's Shadows
+section names every platform where that happens and the lights it happens to, so a desktop shows
+what a phone build loses; a game logs one warning. Raise that platform's Shadow Memory, or give fewer
+lights shadows. `get_shadow_stats` reports what each light got and `short_of_memory`. The measured costs are
 in `docs/rendering/shadow-budgets.md`. High and Ultra freeze their cascade fits and have room for
 the static caches since the GPU campaign: without them a moving camera with moving casters redrew
 every static caster each frame (7.2 ms of shadow passes at High on an RTX 3080 Ti; 0.18 ms now).

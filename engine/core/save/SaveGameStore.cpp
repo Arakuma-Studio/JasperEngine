@@ -533,7 +533,13 @@ namespace jasperengine::savegame {
             appendString(metadata.platform, platformName());
             if (options.hasMeta && options.meta.size() > MAX_METADATA_BYTES)
                 return makeError(SaveErrorCode::TooLarge, "meta of " + std::to_string(options.meta.size()) + " bytes is above 4 KiB");
+            if (const std::string& game = platformConfig().userDataId; !game.empty()) appendString(metadata.game, game);
             std::string metadataBytes = buildMetadata(metadata);
+            if (metadataBytes.size() > MAX_METADATA_BYTES && !metadata.game.empty()){
+                // the game's own meta comes first
+                metadata.game.clear();
+                metadataBytes = buildMetadata(metadata);
+            }
             if (metadataBytes.size() > MAX_METADATA_BYTES)
                 return makeError(SaveErrorCode::TooLarge, "meta and requires of " + std::to_string(metadataBytes.size()) + " bytes are above 4 KiB");
 
@@ -720,12 +726,12 @@ namespace jasperengine::savegame {
                     dispatch(slot, next);
                 }
             }
-            completeWrite(std::move(job->callbacks), job->result);
+            completeWrite(std::move(job->callbacks), job->result, job->folder / slotFileName(job->slot, job->file.generation));
             changed();
             trimMemory();
         }
 
-        void completeWrite(std::vector<WriteCallback> callbacks, const SaveError& error){
+        void completeWrite(std::vector<WriteCallback> callbacks, const SaveError& error, [[maybe_unused]] const fs::path& file){
 #if defined(__EMSCRIPTEN__)
             if (error.ok()){
                 if (!jasper_web_idb_enabled()){
@@ -737,7 +743,7 @@ namespace jasperengine::savegame {
                     persistRequested = true;
                     jasper_web_storage_persist();
                 }
-                syncWaiters.landed(std::move(callbacks), error);
+                syncWaiters.landed(std::move(callbacks), error, file.lexically_normal().generic_string());
                 if (System::hasInstance()) System::instance().flushFileSystem();
                 return;
             }
@@ -824,6 +830,14 @@ uint32_t gameDataVersion(){
 void flushForLifecycle(const char* when){
     if (!storeInstance) return;
     storeInstance->flush({}, std::chrono::seconds(2), when);
+}
+
+namespace {
+    // the web, when the player plays without the saves: a write tells by its onComplete, a delete and a flush at once
+    SaveError keptError(){
+        if (!System::hasInstance() || System::instance().isUserDataKept()) return {};
+        return makeError(SaveErrorCode::Unavailable, "the player plays this session without the saved files: nothing of it is stored");
+    }
 }
 
 std::string slotFileName(std::string_view slot, uint64_t generation){
@@ -1250,7 +1264,7 @@ SaveError SaveGameStore::remove(std::string_view slotName, std::chrono::millisec
     impl->changed();
     // the web: the files leave IndexedDB too, else the slot is back at the next start
     if (System::hasInstance()) System::instance().syncFileSystem();
-    return {};
+    return keptError();
 }
 
 SaveError SaveGameStore::backups(std::string_view slotName, std::vector<BackupInfo>& out){
@@ -1370,7 +1384,7 @@ SaveError SaveGameStore::flush(std::string_view slotName, std::chrono::milliseco
         Log::warn("%s", message.c_str());
         result = makeError(SaveErrorCode::Io, message.substr(10));
     }
-    return result;
+    return result.ok() ? keptError() : result;
 }
 
 void SaveGameStore::unload(std::string_view slotName){
@@ -1495,6 +1509,10 @@ void SaveGameStore::filesChanged(){
     impl->changed();
 }
 
+void SaveGameStore::fileRefused(std::string_view path, std::string_view why){
+    impl->syncWaiters.refused(std::string(path), why);
+}
+
 void SaveGameStore::fileSystemSyncStarted(uint64_t sync){
     impl->syncWaiters.started(sync);
 }
@@ -1513,8 +1531,12 @@ size_t SaveGameStore::fileReads(){
 
 // ================================================================ web syncs
 
-void SyncWaiters::landed(std::vector<WriteCallback> callbacks, const SaveError& result){
-    unsynced.push_back({std::move(callbacks), result});
+void SyncWaiters::landed(std::vector<WriteCallback> callbacks, const SaveError& result, std::string file){
+    unsynced.push_back({std::move(callbacks), result, std::move(file)});
+}
+
+void SyncWaiters::refused(std::string file, std::string_view why){
+    refusals[std::move(file)] = why;
 }
 
 void SyncWaiters::started(uint64_t sync){
@@ -1537,12 +1559,19 @@ std::vector<SyncWaiters::Delivery> SyncWaiters::finished(uint64_t sync, bool ok,
             error = makeError(SaveErrorCode::Io, "the browser could not store the save (" + std::string(errorName) + ": " + std::string(message) + ")");
         for (Delivery& delivery : out) delivery.error = error;
     }
+    for (Delivery& delivery : out){
+        auto refusal = refusals.find(delivery.file);
+        if (refusal == refusals.end()) continue;
+        if (ok) delivery.error = makeError(SaveErrorCode::Io, "the browser did not store the save: " + refusal->second);
+        refusals.erase(refusal);
+    }
     return out;
 }
 
 void SyncWaiters::clear(){
     unsynced.clear();
     syncing.clear();
+    refusals.clear();
 }
 
 size_t SyncWaiters::waiting() const{

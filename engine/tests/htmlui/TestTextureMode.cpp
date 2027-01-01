@@ -9,6 +9,7 @@
 #include "TestCameraImageCommon.h"
 #include "component/CameraComponent.h"
 
+#include "diag/detail/CrashState.h"
 #include "HtmlUIClock.h"
 #include "HtmlUIContext.h"
 #include "RmlRenderer.h"
@@ -37,6 +38,9 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/EventListener.h>
+#include <RmlUi/Core/Geometry.h>
+#include <RmlUi/Core/MeshUtilities.h>
+#include <RmlUi/Core/RenderManager.h>
 
 #include <algorithm>
 #include <cmath>
@@ -177,6 +181,144 @@ TEST_F(TextureModeTest, AListenerOfTheScreenDocumentUnloadsTheTextureOne){
     EXPECT_EQ(calls, 1);
     EXPECT_FALSE(aliveAfterItsContext);
     EXPECT_EQ(system().getTextureContext(texture.getEntity()), nullptr);
+}
+
+// (fork patch FX-EVENT) what a listener destroys lives until its event is over, but not longer than its context (a texture
+// document has one of its own): it goes before the render manager then
+TEST_F(TextureModeTest, AListenerOfAScriptsEventDestroysItsTextureDocument){
+    Primitive& surface = wall(0, 0, 0);
+    UIDocument texture = textureDocument("p1/shared_shadow.rml", surface.getEntity(), 256, 256, 1.0f);
+    const Entity entity = texture.getEntity();
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    GpuEnvironment::drawFrames(2);
+    UIElement box = texture.getElementById("box");
+    Rml::ObserverPtr<Rml::Element> removed = element(entity, "box")->GetObserverPtr();
+
+    int calls = 0;
+    bool aliveAfterItsContext = true;
+    box.addEventListener("done", [&](UIEvent& event){
+        calls++;
+        scene().destroyEntity(entity);
+        EXPECT_EQ(system().getTextureContext(entity), nullptr);
+        aliveAfterItsContext = (bool)removed;
+        EXPECT_FALSE(event.getTarget().isValid());
+    });
+    box.addEventListener("done", [&](UIEvent&){ calls++; });
+    box.dispatchEvent("done");
+    EXPECT_EQ(calls, 1);
+    EXPECT_FALSE(aliveAfterItsContext);
+    GpuEnvironment::drawFrames(2);
+}
+
+// (fork patches FX-RMOUTLIVED, FX-MOVED) an element that was drawn in one context and is moved into another: what it was drawn
+// with is released into its own render manager, not into the freed one (ASan) or into the next context's at its address
+TEST_F(TextureModeTest, AMovedElementOutlivesTheContextThatDrewIt){
+    std::string many;
+    for (int i = 0; i < 300; i++)
+        many += "<div style='position: absolute; left: 0; top: " + std::to_string(i % 20 * 10) +
+                "px; width: 40px; height: 8px; border: 2px dashed #ff0000;'>" + std::to_string(i) + "</div>";
+    Primitive& surface = wall(0, 0, 0);
+    UIDocument screen = fixture->addDocument("p1/shared_shadow.rml");
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    Screen before;
+    ASSERT_TRUE(capture(before, 2));
+    for (int round = 0; round < 6; round++){
+        SCOPED_TRACE("round " + std::to_string(round));
+        UIDocument first = textureDocument("p1/shared_shadow.rml", surface.getEntity(), 256, 256, 1.0f);
+        ASSERT_TRUE(fixture->waitUntilLoaded());
+        first.getElementById("box").setInnerHTML("<div id='moved' style='position: absolute; left: 0; top: 0;'>" + many + "</div>");
+        GpuEnvironment::drawFrames(2);
+        UIElement moved = first.getElementById("moved");
+        ASSERT_TRUE(moved.isValid());
+        screen.getElementById("box").appendChild(moved);
+        first.removeComponent<UIDocumentComponent>();
+        ASSERT_EQ(system().getTextureContext(first.getEntity()), nullptr);
+
+        // the next context, with little in it
+        UIDocument second = textureDocument("p1/shared_shadow.rml", surface.getEntity(), 256, 256, 1.0f);
+        ASSERT_TRUE(fixture->waitUntilLoaded());
+        GpuEnvironment::drawFrames(2);
+        if (round % 2)
+            screen.getElementById("moved").setInnerHTML("");
+        screen.getElementById("moved").remove();
+        moved = UIElement();
+        // what it draws from here on takes the places given back
+        second.getElementById("box").setInnerHTML(many);
+        GpuEnvironment::drawFrames(2);
+        second.removeComponent<UIDocumentComponent>();
+        GpuEnvironment::drawFrames(1);
+    }
+    Screen after;
+    ASSERT_TRUE(capture(after, 2));
+    EXPECT_TRUE(after.rgba == before.rgba) << "the screen document draws as before";
+    // (FX-MOVED: it takes nothing of the first render manager along)
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR, "Leaking"), 0u);
+}
+
+// (fork patch FX-MOVED) an element that was drawn in one document and goes to the document of another context drops what the first
+// one's render manager made, before that one goes, and is drawn in its new document as if it had been made there
+TEST_F(TextureModeTest, AMovedElementIsDrawnInItsNewContext){
+    const std::string page = "p1/moved_elements.html";
+    UIDocument screen = fixture->addDocument(page);
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    Screen made;
+    ASSERT_TRUE(capture(made, 3));
+    screen.getElementById("content").remove();
+    Screen empty;
+    ASSERT_TRUE(capture(empty, 2));
+    ASSERT_FALSE(empty.rgba == made.rgba);
+
+    Primitive& surface = wall(0, 0, 0);
+    UIDocument first = textureDocument(page, surface.getEntity(), 640, 360, 1.0f);
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    GpuEnvironment::drawFrames(3);
+    // (a text field makes its caret and its selection when it has the focus)
+    first.getElementById("field").focus();
+    GpuEnvironment::drawFrames(2);
+    first.getElementById("field").blur();
+    TestSystem::get().clearLogs();
+    ASSERT_TRUE(screen.getElementById("stage").appendChild(first.getElementById("content")).isValid());
+    first.removeComponent<UIDocumentComponent>();
+    GpuEnvironment::drawFrames(1);
+    ASSERT_EQ(system().getTextureContext(first.getEntity()), nullptr);
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR, "Leaking"), 0u) << "something of the old render manager is still held";
+
+    surface.setVisible(false);
+    Screen moved;
+    ASSERT_TRUE(capture(moved, 3));
+    EXPECT_TRUE(moved.rgba == made.rgba) << "moved, it is not drawn as made here";
+}
+
+// ... and crash.txt has how often that happened, as the crash it may lead to shows later and somewhere else
+TEST_F(TextureModeTest, TheCrashReportCountsOutlivedRenderManagers){
+    auto reported = []() -> std::string {
+        for (const auto& tag : diag::crash::detail::state().tags){
+            if (std::string(tag.key) == "ui_managers_outlived")
+                return tag.value;
+        }
+        return "";
+    };
+    const std::string before = reported();   // (of an earlier test of this process)
+    Primitive& surface = wall(0, 0, 0);
+    for (const bool held : {false, true}){
+        SCOPED_TRACE(held ? "held" : "nothing held");
+        UIDocument document = textureDocument("p1/shared_shadow.rml", surface.getEntity(), 256, 256, 1.0f);
+        ASSERT_TRUE(fixture->waitUntilLoaded());
+        GpuEnvironment::drawFrames(2);
+        HtmlUIContext* context = system().getTextureContext(document.getEntity());
+        ASSERT_NE(context, nullptr);
+        Rml::Geometry geometry;
+        if (held){
+            Rml::Mesh mesh;
+            Rml::MeshUtilities::GenerateQuad(mesh, Rml::Vector2f(0, 0), Rml::Vector2f(10, 10), Rml::ColourbPremultiplied(255));
+            geometry = context->getRmlContext()->GetRenderManager().MakeGeometry(std::move(mesh));
+        }
+        document.removeComponent<UIDocumentComponent>();
+        ASSERT_EQ(system().getTextureContext(document.getEntity()), nullptr);
+        EXPECT_EQ(reported(), held ? std::to_string((before.empty() ? 0 : std::stoi(before)) + 1) : before);
+    }
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR, "Leaking Geometry"), 1u);
+    TestSystem::get().clearLogs();
 }
 
 TEST_F(TextureModeTest, RaycastPlaneCenterAndCorners){

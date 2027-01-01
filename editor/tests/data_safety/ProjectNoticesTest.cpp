@@ -7,10 +7,12 @@
 
 #include <gtest/gtest.h>
 
+#include "Exporter.h"
 #include "Project.h"
 #include "ProjectNotices.h"
 #include "StreamMigrations.h"
 #include "command/CommandHistory.h"
+#include "component/CharacterControllerComponent.h"
 #include "device/DeviceSettings.h"
 #include "project/ProjectSettings.h"
 #include "support/EditorTestSupport.h"
@@ -19,6 +21,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -341,6 +344,132 @@ TEST_F(ProjectNoticesTest, DragThresholdUntilSomebodyChooses) {
     EXPECT_TRUE(shown(off).empty()) << "Off that somebody chose";
 }
 
+// Player > Voice Processing, a field that came without a new format: a web build tells the owner of a project
+// that declared the microphone before it, and the button's undo is back at never chosen
+TEST_F(ProjectNoticesTest, AWebBuildTellsOfTheMicrophonesVoiceProcessing) {
+    const Ids processing{"microphone-voice-processing"};
+    const std::string current = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Pet\n" + DRAG_CHOSEN;
+    // it has no scene: the build fails after it was prepared
+    const auto build = [](Project& project, BuildPlatform platform) {
+        ExportConfig config;
+        config.mode = ExportMode::Player;
+        config.platform = platform;
+        config.destinationDir = project.getProjectPath() / "out";
+        Exporter exporter;
+        EXPECT_FALSE(exporter.exportProject(&project, config));
+    };
+    const auto chosen = [](Project& project) { return project.settings().getApplicationSettings().microphoneVoiceProcessing; };
+
+    writeProject(current + "application:\n  microphoneUsageDescription: The pet repeats what you say.\n");
+    {
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        build(project, BuildPlatform::Linux);
+        EXPECT_TRUE(shown(project).empty()) << "only the web's microphone has it";
+        build(project, BuildPlatform::Web);
+        ASSERT_EQ(shown(project), processing);
+        ASSERT_TRUE(project.getNotices().restore(project, processing[0]));
+        EXPECT_EQ(chosen(project), std::optional<bool>(false));
+        EXPECT_FALSE(YAML::Load(readProject())["application"]["microphoneVoiceProcessing"].as<bool>()) << readProject();
+        EXPECT_TRUE(shown(project).empty());
+
+        project.getProjectCommandHistory()->undo();
+        EXPECT_FALSE(chosen(project).has_value()) << "one undo step";
+        EXPECT_FALSE(YAML::Load(readProject())["application"]["microphoneVoiceProcessing"].IsDefined()) << readProject();
+        EXPECT_EQ(shown(project), processing);
+        project.getProjectCommandHistory()->redo();
+        build(project, BuildPlatform::Web);
+        EXPECT_TRUE(shown(project).empty()) << "answered";
+    }
+    // chosen on, and no microphone at all: nothing to tell
+    for (const char* application : {"application:\n  microphoneUsageDescription: Talk.\n  microphoneVoiceProcessing: true\n", ""}) {
+        writeProject(current + application);
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        build(project, BuildPlatform::Web);
+        EXPECT_TRUE(shown(project).empty()) << application;
+    }
+}
+
+// A Character Controller saved before it had an Interpolation is drawn on the fixed steps while the
+// scene draws its Rigidbodies between them: told once such a scene is loaded, with no button
+TEST_F(ProjectNoticesTest, ACharacterDrawnOnTheStepsAmongSmoothBodies) {
+    const Ids judder{"character-interpolation-none"};
+    const auto writeScene = [this](const std::string& settings, const std::string& controller) {
+        std::ofstream(dir.path() / "Main.scene", std::ios::binary)
+            << "formatVersion: 13\nid: 4478\nname: Main\nscene:\n  backgroundColor: [0, 0, 0, 1]\n" << settings
+            << "sceneType: scene_3d\nmainCamera: 0\nentities:\n  - type: Entity\n    entity: 1001\n    name: Player\n    components:\n"
+               "      transform:\n        position: [0, 0, 0]\n      charactercontroller:\n        radius: 0.5\n" << controller;
+    };
+    const std::string noScene = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Judder\n" + DRAG_CHOSEN;
+    writeProject(noScene);
+    const auto shownWith = [&](const std::string& settings, const std::string& controller) {
+        writeScene(settings, controller);
+        Project project;
+        project.setSkipProjectLock(true);
+        EXPECT_TRUE(project.loadProject(dir.path(), false));
+        EXPECT_TRUE(shown(project).empty()) << "no scene is loaded";
+        EXPECT_TRUE(project.loadScene(dir.path() / "Main.scene", true, true, true));
+        return shown(project);
+    };
+    EXPECT_EQ(shownWith("", ""), judder) << "an old scene's";
+    EXPECT_EQ(shownWith("", "        interpolation: scene\n"), Ids{});
+    EXPECT_EQ(shownWith("  physicsInterpolation: false\n", ""), Ids{}) << "nothing is smooth there";
+
+    // project.yaml is the same whether the scene was loaded at the save or not, and loses the notice an
+    // earlier build wrote there
+    writeScene("", "");
+    std::ofstream(dir.path() / "First.scene", std::ios::binary)
+        << "formatVersion: 13\nid: 4479\nname: First\nscene:\n  backgroundColor: [0, 0, 0, 1]\nsceneType: scene_3d\nmainCamera: 0\nentities: []\n";
+    writeProject(noScene + "scenes:\n  - filepath: First.scene\n    id: 4479\n  - filepath: Main.scene\n    id: 4478\n"
+                           "notices:\n  - {id: character-interpolation-none}\n");
+    {
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        ASSERT_EQ(project.getScene(4478)->scene, nullptr);
+        EXPECT_TRUE(shown(project).empty());
+        ASSERT_TRUE(project.saveProjectFile());
+        const std::string notLoaded = readProject();
+        EXPECT_FALSE(YAML::Load(notLoaded)["notices"].IsDefined()) << notLoaded;
+        ASSERT_TRUE(project.loadScene(dir.path() / "Main.scene", true, false));
+        ASSERT_EQ(shown(project), judder);
+        ASSERT_TRUE(project.saveProjectFile());
+        EXPECT_EQ(readProject(), notLoaded);
+        EXPECT_EQ(shown(project), judder) << "a save answers nothing";
+    }
+
+    // the scene is open when the project loads
+    writeProject(noScene + "scenes:\n  - filepath: Main.scene\n    id: 4478\n    opened: true\n");
+    fs::remove_all(dir.path() / ".jasperengine");
+    {
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        ASSERT_EQ(shown(project), judder);
+        EXPECT_FALSE(project.getNotices().restore(project, judder[0])) << "it has no button";
+        EXPECT_EQ(ProjectNotices::agentText(*ProjectNotices::find(judder[0])).find("restore"), std::string::npos);
+
+        // set: gone, and back when that is undone
+        Scene* scene = project.getScene(4478)->scene;
+        CharacterControllerComponent& controller = scene->getComponent<CharacterControllerComponent>(project.getScene(4478)->entities.front());
+        controller.interpolation = RigidbodyInterpolation::SCENE;
+        EXPECT_TRUE(shown(project).empty());
+        controller.interpolation = RigidbodyInterpolation::NONE;
+        EXPECT_EQ(shown(project), judder);
+        ASSERT_TRUE(project.getNotices().dismiss(project, judder[0]));
+        ASSERT_TRUE(project.saveProjectFile());
+        EXPECT_FALSE(YAML::Load(readProject())["notices"].IsDefined()) << readProject();
+    }
+    Project again;
+    again.setSkipProjectLock(true);
+    ASSERT_TRUE(again.loadProject(dir.path(), false));
+    ASSERT_NE(again.getScene(4478)->scene, nullptr);
+    EXPECT_TRUE(shown(again).empty()) << "dismissed for good";
+}
+
 // Another feature's notice: its own format, what it stores and its button; one this editor does not know
 // (a newer editor's) is kept as it was
 TEST_F(ProjectNoticesTest, AnotherFeaturesNotice) {
@@ -350,7 +479,11 @@ TEST_F(ProjectNoticesTest, AnotherFeaturesNotice) {
     notice.text = "The canvas is wider now.";
     notice.button = "Use The Old Width";
     notice.setting = "graphics.canvas_width";
-    notice.before = [](const YAML::Node& root) { return mcp::Json{{"width", root["canvasWidth"].as<unsigned int>()}}; };
+    notice.before = [](const YAML::Node& root) {
+        // read first: GCC 11 leaks the started initializer list when this throws in it
+        const unsigned int width = root["canvasWidth"].as<unsigned int>();
+        return mcp::Json{{"width", width}};
+    };
     notice.pending = [](const Project& project, const mcp::Json& before) {
         return before.contains("width") && project.settings().getCanvasWidth() != before["width"].get<unsigned int>();
     };

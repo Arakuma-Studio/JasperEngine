@@ -38,6 +38,17 @@ namespace jasperengine::editor {
             exporter.resetResult();
             return exporter.prepareBuildProfile();
         }
+        // what a build for `platform` says of the project's audio session
+        static std::vector<BuildWarning> audioSessionWarnings(Project* project, BuildPlatform platform) {
+            Exporter exporter;
+            exporter.project = project;
+            exporter.config.mode = ExportMode::Player;
+            exporter.config.platform = platform;
+            exporter.resetResult();
+            exporter.settings = project;
+            exporter.warnIosAudioSession();
+            return exporter.result.warnings;
+        }
         using TreeStep = Exporter::TreeStep;
 
         // what preparing an export of `mode` for `platform` makes of `project` (prepareBuildProfile): the Android Min SDK
@@ -411,6 +422,23 @@ namespace jasperengine::editor {
             exporter.config.mode = mode;
             exporter.config.platform = platform;
             return exporter.terrainExportPlatforms();
+        }
+
+        // what an export of `mode` for `platform` (a source export: for `backends`) with `script` as its lua/save.lua
+        // warns of the files the script writes; targetDir is the export's
+        static std::vector<BuildWarning> luaFileWriteWarnings(const std::filesystem::path& targetDir, const std::string& script, ExportMode mode,
+                                                              BuildPlatform platform, const std::set<ShaderBackend>& backends = {}) {
+            Exporter exporter;
+            exporter.config.mode = mode;
+            exporter.config.platform = platform;
+            exporter.config.selectedBackends = backends;
+            exporter.config.targetDir = targetDir;
+            exporter.resetResult();
+            std::filesystem::create_directories(exporter.getExportProjectRoot() / "lua");
+            std::ofstream(exporter.getExportProjectRoot() / "lua" / "save.lua", std::ios::binary) << script;
+            exporter.luaExportedPaths = {"save.lua"};
+            exporter.warnLuaFileWrites();
+            return exporter.getResult().warnings;
         }
 
         // what a Compile build of `project` for `mode` warns of the modules its switches turn off, `scan` being its

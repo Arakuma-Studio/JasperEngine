@@ -67,6 +67,16 @@ std::string devicecmd::patchScript(const std::string& pushedDir, const std::vect
     return script;
 }
 
+bool devicecmd::fitsLaunchProperty(const std::vector<std::string>& args) {
+    constexpr size_t kPropertyBytes = 91;
+    size_t bytes = args.empty() ? 0 : args.size() - 1;
+    for (const std::string& arg : args) {
+        if (arg.empty() || arg.find_first_of(" \t\r\n") != std::string::npos) return false;
+        bytes += arg.size();
+    }
+    return bytes <= kPropertyBytes;
+}
+
 std::string devicecmd::clearScript() {
     return "rm -rf " + shellQuote(developmentFolder());
 }

@@ -296,6 +296,9 @@ namespace jasperengine::editor{
         // editor's scenes at once and written into exports (docs/rendering/shadows.md)
         void setShadowTier(int platform, ShadowTier tier);
         ShadowTier getShadowTier(int platform) const;
+        // the memory its shadow maps may take (MiB, 0: the tier's), applied and written as the tier
+        void setShadowMemoryMiB(int platform, int mib);
+        int getShadowMemoryMiB(int platform) const;
         // T3 R51: graphics.terrainQuality.<platform> and the export's terrain switches
         void setTerrainQualityTier(int platform, terraincore::TerrainQuality tier);
         terraincore::TerrainQuality getTerrainQualityTier(int platform) const;
@@ -593,6 +596,15 @@ namespace jasperengine::editor{
         // write (savegame::configure), exports bake them in
         const SaveGameSettings& getSaveGameSettings() const;
         void setSaveGameSettings(const SaveGameSettings& settings);
+        // The name of the game's per-user data folder, kept from its first desktop build on
+        // (Exporter::desktopDataIdentifier): a later change of the identifier or the name does not leave the
+        // players' saves behind. "" until then, and in the settings of a Build Profile with an Identifier of its
+        // own, whose game keeps a folder of its own. No part of SaveGameSettings: an undo of those must not lose it
+        const std::string& getSaveFolderId() const;
+        // A build took it from the project's name, as there was no identifier, and nobody chose it since: another
+        // game of that name has the same folder (Exporter::saveFolderNotice)
+        bool isSaveFolderFromName() const;
+        void setSaveFolderId(const std::string& id, bool fromName = false);
 
         const LoadingSettings& getLoadingSettings() const;
 

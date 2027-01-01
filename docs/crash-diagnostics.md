@@ -94,7 +94,9 @@ drawn frame then (0 before the first): with `time_since_start_ms` they place a r
 timeline. The fatal handlers format them without allocating (`clock_gettime` / `GetSystemTimeAsFileTime`);
 the frame is one relaxed atomic store a frame. A report written without a signal (the editor's lost X
 display) says `stack: none (no signal: ...)` instead of frames. Readers accept v1 and ignore keys
-they do not know. A Linux desktop `crash.txt` then has `threads: <count>` and per other thread
+they do not know. `ui_managers_outlived: N` among the tags: N HTML UI contexts went while something still
+held what they draw with (the log has "Leaking ..." at each), an engine error worth a report whatever the
+crash is; without the line there was none. A Linux desktop `crash.txt` then has `threads: <count>` and per other thread
 `--- thread <tid> <name> (state <R|S|D|...>)[: <why it has no frames>]`, its frames, and for one not
 asked `syscall: <nr> <args> <sp> <pc>` (or `running`): grouping and the editor's signature read
 the crash's frames only (up to `threads:`), `symbolicate.py` names the other threads' frames too
@@ -408,7 +410,7 @@ groups of the same problem. A report's **signature** is:
 | Kind | Signature |
 |---|---|
 | crash | `crash`, the signal or exception (`SIGSEGV`, `EXCEPTION_ACCESS_VIOLATION`, `abort`, `terminate`), and the first 3 frames of the game's executable or `libjasperengine*` (else of any module) |
-| hang | `hang`, the phase, the innermost busy scope, and the stack's first 3 frames as above |
+| hang | `hang`, the phase, the innermost busy scope, and the stack's first 3 frames as above; without the frames when the report says `stall_ended` (they may be from after the stall) |
 | user | `user` and the category |
 | anr | `anr` and the callback |
 | abnormal_exit | `abnormal_exit` |

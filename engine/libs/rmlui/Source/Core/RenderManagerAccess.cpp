@@ -6,11 +6,15 @@ namespace Rml {
 
 Vector2i RenderManagerAccess::GetDimensions(RenderManager* render_manager, TextureFileIndex texture)
 {
+	if (!render_manager->render_interface)
+		return {};
 	return render_manager->texture_database->file_database.GetDimensions(render_manager->render_interface, texture);
 }
 
 Vector2i RenderManagerAccess::GetDimensions(RenderManager* render_manager, StableVectorIndex callback_texture)
 {
+	if (!render_manager->render_interface)
+		return {};
 	return render_manager->texture_database->callback_database.GetDimensions(render_manager, render_manager->render_interface, callback_texture);
 }
 
@@ -38,6 +42,11 @@ bool RenderManagerAccess::ReleaseTexture(RenderManager* render_manager, const St
 void RenderManagerAccess::ReleaseAllTextures(RenderManager* render_manager)
 {
 	render_manager->ReleaseAllTextures();
+}
+
+void RenderManagerAccess::Destroy(UniquePtr<RenderManager> render_manager)
+{
+	RenderManager::Destroy(std::move(render_manager));
 }
 
 void RenderManagerAccess::ReleaseAllCompiledGeometry(RenderManager* render_manager)

@@ -37,8 +37,9 @@ namespace jasperengine{
         bool renderR16F = false, blendR16F = false, filterR16F = false;
         // RGBA16F and R16F colour attachments can be multisampled (the OIT targets under MSAA)
         bool msaaRGBA16F = false, msaaR16F = false;
-        // the largest side of a 2D texture (0: unknown)
+        // the largest side of a 2D texture and of a cube map's face (0: unknown)
         int maxTextureSize2D = 0;
+        int maxTextureSizeCube = 0;
         // 16-bit height maps have no format that is both exact and filtered (GLES3 and WebGL2 without
         // OES_texture_float_linear): a terrain's vertex shader interpolates their texels itself
         bool unfilteredHeights = false;
@@ -71,8 +72,9 @@ namespace jasperengine{
 
         // the frame's uniform blocks against Engine::GpuResourceLimits::uniformBytes (counted on
         // every backend, each block rounded up to 256 bytes): the last committed frame's bytes,
-        // the most a frame needed, the limit, whether this backend skips the draws past it
-        // (Vulkan, Metal, WebGPU) and how many it skipped since setup
+        // the most a frame needed, the configured size (the buffer grows to 4 times it for a frame
+        // that needs more), whether this backend has the buffer (Vulkan, Metal, WebGPU: a draw past
+        // that is skipped) and how many it skipped since setup
         static uint64_t getUniformBytesLastFrame();
         static uint64_t getUniformBytesPeak();
         static uint64_t getUniformBytesLimit();
@@ -82,8 +84,8 @@ namespace jasperengine{
         // video frames, instance data) against Engine::GpuResourceLimits::streamStagingBytes
         // (counted on every backend, each upload rounded up to 16 bytes as Vulkan's per-frame
         // stream staging buffer takes them): the last committed frame's bytes, the most a frame
-        // needed, the limit, whether this backend skips the uploads past it (Vulkan) and how
-        // many it skipped since setup (their resources keep the data they had)
+        // needed, the configured size (the buffer grows to 4 times it), whether this backend has the
+        // buffer (Vulkan: an upload past that is skipped) and how many it skipped since setup (their resources keep the data they had)
         static uint64_t getStreamBytesLastFrame();
         static uint64_t getStreamBytesPeak();
         static uint64_t getStreamBytesLimit();
@@ -97,8 +99,8 @@ namespace jasperengine{
 #endif
         // the frame's descriptor sets in Vulkan's per-frame descriptor buffer against
         // Engine::GpuResourceLimits::descriptorBytes (0 on the other backends): the last
-        // committed frame's bytes, the most a frame needed, the limit, whether the draws past
-        // it are skipped (Vulkan) and how many were since setup
+        // committed frame's bytes, the most a frame needed, the configured size (the buffer grows to
+        // 4 times it), whether draws past that are skipped (Vulkan) and how many were since setup
         static uint64_t getDescriptorBytesLastFrame();
         static uint64_t getDescriptorBytesPeak();
         static uint64_t getDescriptorBytesLimit();
@@ -136,6 +138,11 @@ namespace jasperengine{
         // Outline then draws its camera offscreen (S94 F-PB2). Tests set it to try that path
         static void setSwapchainStencil(bool stencil);
         static bool hasSwapchainStencil();
+        // the bits of the swapchain's depth buffer, said by the platforms that can get fewer than the 24
+        // they ask for (Android's EGL config, a WebGL canvas), with a warning. With fewer, a 3D camera draws
+        // offscreen into a 24-bit one (RenderSystem::updateSwapchainRedirect). Tests set it to try that path
+        static void setSwapchainDepthBits(int bits);
+        static bool hasDeepSwapchain();
         // sg_query_pixelformat(f).sample && .filter of the format's one sokol format, cached at
         // device creation, or what setTextureFormatSupportOverride says (spec S14 R15)
         static bool isTextureFormatSupported(GpuTextureFormat format);

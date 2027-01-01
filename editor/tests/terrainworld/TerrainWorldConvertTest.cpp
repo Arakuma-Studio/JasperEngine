@@ -217,4 +217,26 @@ TEST_F(TerrainWorldConvertTest, RotatedOrScaledSourceIsRefused) {
     EXPECT_TRUE(scene->scene->isEntityActive(terrainEntity));
 }
 
+TEST_F(TerrainWorldConvertTest, AFailedConversionLeavesNoFolder) {
+    giveSurface();
+    giveTrees();
+    TerrainConvertOptions options;
+    options.assetPath = "Failing.terrainworld";
+    const fs::path folder = project->resolveAssetPath(options.assetPath);
+    const size_t steps = history()->position();
+    const auto previous = CommandHistory::beforeMutation;
+    bool refused = false;
+    CommandHistory::beforeMutation = [&](std::string&) { return refused || !fs::exists(folder / "tiles" / "0_0.jetrees") || !(refused = true); };
+    const TerrainConvertResult failed = convertTerrainNow(project.get(), scene->id, terrainEntity, options);
+    CommandHistory::beforeMutation = previous;
+    ASSERT_TRUE(refused) << "the conversion did not reach the step after its folder";
+    EXPECT_EQ(failed.entity, NULL_ENTITY);
+    EXPECT_FALSE(fs::exists(folder)) << failed.error;
+    EXPECT_EQ(history()->position(), steps);
+    EXPECT_TRUE(scene->scene->isEntityActive(terrainEntity));
+
+    const TerrainConvertResult again = convertTerrainNow(project.get(), scene->id, terrainEntity, options);
+    EXPECT_NE(again.entity, NULL_ENTITY) << again.error;
+}
+
 }  // namespace TerrainWorldConvertTest_cpp

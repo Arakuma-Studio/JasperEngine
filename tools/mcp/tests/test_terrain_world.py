@@ -6,7 +6,7 @@ Each test makes its own small world (64-quad tiles of 1 m, so 64 m a tile) in a 
 import hashlib
 from pathlib import Path
 
-from harness import Editor
+from harness import Editor, RawEditor
 from job_result import job_reply
 
 HOLD = ".job-hold"
@@ -61,6 +61,20 @@ async def test_create_and_sample(ed: Editor):
     ed.check_eq(points[1]["state"], "absent", "a point off the grid")
 
 
+async def test_create_as_the_first_call_of_a_new_project():
+    """Sent with the handshake, so the editor runs it in its first frame, before it has drawn one."""
+    async with RawEditor(create=True, name="Terrain World First Call") as raw:
+        raw.send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "first-call", "version": "1"}}})
+        raw.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        raw.send({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                  "params": {"name": "edit_terrain_world", "arguments": {"create": {"name": "First", **SMALL}}}})
+        reply = await raw.response(2)
+        result = reply.get("result", {})
+        if "error" in reply or result.get("isError") or result.get("structuredContent", {}).get("tile_count") != 4:
+            raw.fail(f"the first call makes the world: {reply}")
+
+
 async def test_plain_terrain_world_key_names_create(ed: Editor):
     sid = (await ed.call("create_scene", name="Plain", type="3d"))["scene"]["id"]
     terrain = (await ed.call("create_entity", scene=sid, name="Plain", type="terrain"))["entity_id"]
@@ -110,6 +124,13 @@ async def test_all_or_nothing(ed: Editor):
     ed.check("tile_quads" in message, f"create's fields are checked: {message}")
     ed.check(not list(ed.project.rglob("Bad.terrainworld")), "a refused create writes no folder")
     ed.check_eq(files(folder), before, "nothing changed")
+    # a create whose op fails is written by then: its folder goes too, so the call can be sent again
+    create = {"name": "Again", **SMALL}
+    message = await ed.check_error("edit_terrain_world", scene=sid, create=create, ops=[{"op": "add_tiles", "tiles": [[1, 0]]}, {"op": "remove_tiles", "tiles": [[5, 5]]}])
+    ed.check("ops[1]" in message, f"the op is the reason: {message}")
+    ed.check(not list(ed.project.rglob("Again.terrainworld")), "a create taken back leaves no folder")
+    out = await ed.call("edit_terrain_world", scene=sid, create=create, ops=[{"op": "add_tiles", "tiles": [[1, 0]]}])
+    ed.check_eq(out["tile_count"], 5, "the same create with a good op")
 
 
 async def test_dry_run_writes_nothing(ed: Editor):

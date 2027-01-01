@@ -37,9 +37,12 @@ namespace jasperengine{
 
         // sokol's per-frame GPU buffers the engine budgets (Engine::GpuResourceLimits), each
         // allocated once per frame in flight. What a frame puts in each is counted on every
-        // backend (the bytes as sokol places them); where the backend has the buffer the item that
-        // does not fit is refused (and its draw or upload skipped and counted), never handed to
-        // sokol to drop or overrun; the first frame that needed more is logged once, as an error
+        // backend (the bytes as sokol places them). Where the backend has the buffer, a frame that
+        // fills it goes on in another of the same size (a page), up to 4 of them: nothing is
+        // skipped, and a page no frame needed for about 2 seconds is freed. The item that does not fit in the
+        // last one, or whose page there was no memory for, is refused (and its draw or upload
+        // skipped and counted), never handed to sokol to drop or overrun. The first frame that
+        // grew one is logged as a warning, the first that needed more than it can hold as an error
         // naming its bytes, the limit and the setting to raise (a warning where the backend has
         // no such buffer).
         enum{
@@ -75,8 +78,15 @@ namespace jasperengine{
         // The draw about to be drawn (its pipeline applied, its uniforms applied), with its
         // bindings applied too when `bindings` (else they are the ones applied last): false when
         // its descriptor sets do not fit the frame's descriptor buffer (Vulkan; the draw is
-        // skipped and counted)
-        static bool reserveDescriptorBytes(bool bindings);
+        // skipped and counted). `bindings` becomes true when they went to another page: a draw that
+        // has bindings (`hasBindings`) then applies them again
+        static bool reserveDescriptorBytes(bool& bindings, bool hasBindings);
+        // For what the editor draws again in the frame (SokolDrawCoverage), inside its pass: room for a
+        // uniform block, and for the descriptor sets of the draw about to be drawn (its pipeline and
+        // uniforms applied, its bindings after this). The buffers grow for it as for the frame's own
+        // draws, but nothing refused is counted or logged as the scene's
+        static bool reserveReplayUniforms(uint32_t size);
+        static bool reserveReplayDescriptors(bool hasBindings);
 
         // The pipeline and bindings the current pass applied last (render thread, every draw
         // path): a draw with the same skips the sokol call, which on D3D11 sets every state again
@@ -104,16 +114,22 @@ namespace jasperengine{
         static uint32_t appliedPipeline();
 
         // a budget's bytes in the last committed frame (what it asked for, refused items too),
-        // the most a frame asked for, the limit, whether items past it are refused, and the
-        // items refused since setup
+        // the most a frame asked for, the configured size (a frame can take 4 times it), whether
+        // the backend has the buffer, and the items refused since setup
         static uint64_t getBudgetLastFrame(int kind);
         static uint64_t getBudgetPeak(int kind);
         static uint64_t getBudgetLimit(int kind);
         static bool isBudgetEnforced(int kind);
         static uint64_t getBudgetSkipped(int kind);
-        // (tests) a budget's limit and whether it is enforced, until restoreBudgets (the
-        // GpuResourceLimits sokol was set up with: sokol's own buffers stay that size)
+        // (tests) a budget's limit, past which nothing grows, and whether it is enforced, until
+        // restoreBudgets (the GpuResourceLimits sokol was set up with: sokol's own buffers stay
+        // that size)
         static void overrideBudget(int kind, uint64_t limit, bool enforced);
+        // (tests) pages of these bytes, in sokol too, that grow as the configured ones do, until
+        // restoreBudgets; enforced on every backend. Between frames only
+        static void overrideBudgetPages(int kind, uint64_t bytes);
+        // (tests) the pages alive besides the configured buffers (0 where the backend has none)
+        static int getBudgetPagesAlive(int kind);
         static void restoreBudgets();
         // (tests) RenderFeatures::unfilteredHeights as on a device that cannot filter them
         static void simulateUnfilteredHeights(bool simulate);

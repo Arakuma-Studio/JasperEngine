@@ -3,6 +3,7 @@
 
 #include "System.h"
 #include "PlatformConfig.h"
+#include "io/UserDataHome.h"
 #include "io/UserSettingsStore.h"
 #include "util/Base64.h"
 #include "util/NumberText.h"
@@ -85,6 +86,10 @@ sg_swapchain System::getSokolSwapchain(){
 }
 
 void System::setMouseCursor(CursorType type){
+
+}
+
+void System::requestAudioFocus(AudioOtherApps choice){
 
 }
 
@@ -363,6 +368,10 @@ float System::getRefreshRate(){
     return 60.0f;
 }
 
+double System::getAudioOutputLatency(){
+    return 0.0;
+}
+
 float System::getMaxRefreshRate(){
     return getRefreshRate();
 }
@@ -513,6 +522,8 @@ void System::installLogSinks(){
         options.userDataPath = getUserDataPath();
     }
     installPlatformLogSinks(options);
+    // what choosing that folder had to say, now that the log has its file
+    userdata::report();
 }
 
 // ---- UserSettings: the base implementation is the XML store of desktop exports and the

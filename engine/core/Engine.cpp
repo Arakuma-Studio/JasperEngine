@@ -10,6 +10,7 @@
 #include "subsystem/LevelWorldSystem.h"
 #include "subsystem/ParticleSubsystem.h"
 #include "shader/ShaderGlobals.h"
+#include "shader/ShaderManifest.h"
 #include "Log.h"
 #include "log/Logger.h"
 #include "diag/CrashHandler.h"
@@ -2102,6 +2103,7 @@ void Engine::clearUnusedPools(){
     AnimationClipPool::clearUnused();
     AnimatorAssetPool::clearUnused();
     PhysicsMaterialPool::clearUnused();
+    PickCache::get().clearUnused();
 }
 
 void Engine::removeSubscriptionsByTag(const std::string& substring) {
@@ -2926,8 +2928,9 @@ void Engine::systemUpdate(){
     runFrame(false);
 }
 
-// Frames under a held screen transition cover (spec S32 deviation 8): nothing under it is seen, so
-// the shader creation may spend more of such a frame (render/GpuCreation.h, coveredCreationBudgetMs)
+// Frames under a held screen transition cover, and those of a headless run that holds the game (spec S32
+// deviation 8): nobody sees them, so the shader creation may spend more of such a frame
+// (render/GpuCreation.h, coveredCreationBudgetMs)
 namespace {
     // JASPER_COVERED_FRAMES=none|fixed (the benchmark, docs/testing.md): no covered budget, or its
     // floor alone; the adaptive budget by default
@@ -2947,9 +2950,11 @@ namespace {
     // lastFrameMs: the last frame's length
     double coveredCreationBudgetForFrame(double lastFrameMs){
         const CoveredFrames mode = coveredFramesMode();
-        if (mode == CoveredFrames::None || !pixelart::ScreenTransition::isEngineDrawEnabled() || !pixelart::ScreenTransition::isHolding())
+        const bool unseen = player::RunControl::isHeldUnseen();
+        const bool covered = pixelart::ScreenTransition::isEngineDrawEnabled() && pixelart::ScreenTransition::isHolding();
+        if (mode == CoveredFrames::None || (!unseen && !covered))
             return 0.0;
-        const bool drawnOver = !pixelart::ScreenTransition::isCoverUI() || DebugOverlay::getScene() != nullptr;
+        const bool drawnOver = !unseen && (!pixelart::ScreenTransition::isCoverUI() || DebugOverlay::getScene() != nullptr);
         if (mode == CoveredFrames::Fixed)
             return drawnOver ? COVERED_CREATION_SHOWN_MS : COVERED_CREATION_MIN_MS;
         // the last frame's creation: its start's update, as framePeriod measures from frame start to frame start
@@ -3099,6 +3104,8 @@ void Engine::runFrame(bool draw){
     // memory the last-but-one frame allocated per frame goes back now
     memory::frameArena().beginFrame();
     frameIndex++;
+    // the picking trees of meshes gone 30 s ago
+    PickCache::get().collectDue();
     // job results posted for the main thread, then (single-thread mode) the queued jobs:
     // everything urgent, Background work for the pump budget
     jobs::drainMainQueue();
@@ -3641,6 +3648,7 @@ void Engine::drawView(uint32_t viewId, Framebuffer* target, const std::vector<Vi
 
     drawSemaphore.acquire();
 
+    const ShaderManifests::DrawnScope drawsForks;   // as a scene's own systems do (Scene.cpp)
     JE_PROFILE_SCOPE("Draw View");
     // the frame statistics are the game's: a second view of it adds nothing to them
     const FrameStats gameFrameStats = currentFrameStats;
@@ -3995,11 +4003,12 @@ void Engine::systemFocus(bool hasFocus){
         const diag::journal::Field fields[] = {{"focused", hasFocus}};
         diag::journal::logEngine("engine.focus", fields);
     }
-    if (hasFocus)
+    if (hasFocus){
         PerfSampler::noteResumed();
-    // coming back, onResume goes before onFocus(true)
-    if (hasFocus)
+        AudioSystem::onWindowFocused();
+        // coming back, onResume goes before onFocus(true)
         updateBackgroundPause();
+    }
     // the key and button ups after a focus loss go to another window: the next frame sees them; the
     // UI presses end now (D6, cancelled)
     if (!hasFocus){
@@ -4256,7 +4265,7 @@ void Engine::applyFramePacing(){
     // the device tier's and the thermal response's cap on the game's rate (QualityResolver)
     framePacing = PlatformRules::computeFramePacing(getPlatform(), QualityResolver::targetFrameRate(targetFrameRate), vSyncCount,
                                                     system.getMaxRefreshRate(), system.getMaxSwapInterval(),
-                                                    system.canDisableVSync());
+                                                    system.canDisableVSync(), QualityResolver::frameRateCap());
     // (mobileFps: phones only) once for each rate asked for
     static int toldRate = 0;
     const int asked = QualityResolver::targetFrameRate(targetFrameRate);
