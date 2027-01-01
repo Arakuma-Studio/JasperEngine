@@ -14,6 +14,7 @@
 #include "Stream.h"
 #include "TestSystem.h"
 #include "asset/FileOpsTestProject.h"
+#include "command/CommandHandle.h"
 #include "component/ButtonComponent.h"
 #include "component/ImageComponent.h"
 #include "component/InputFieldComponent.h"
@@ -304,8 +305,15 @@ TEST_F(ScreenShapes, APhonesBuildTellsOfACoveredFieldUntilTheProjectChooses) {
     page("Gone", "<input type=\"text\" id=\"low\">");
     std::filesystem::remove(abs("assets/ui/Gone.html"));
     page("Login", "<input type=\"password\" id=\"low\"><script type=\"text/lua\">document:getElementById('low'):remove()</script>");
+    // the scene is the one the user has open, with native UI and a selection
+    const Entity ok = button("Ok", size(300, 40, AnchorPreset::BOTTOM_LEFT));
+    settle();
+    project->setSelectedEntity(hud->id, ok);
     hud->isModified = false;
     const std::string saved = YAML::Dump(Stream::encodeSceneProject(project.get(), hud));
+    const size_t steps = CommandHandle::get(hud->id)->position();
+    const Vector3 place = hud->scene->getComponent<Transform>(ok).worldPosition;
+    const Rect safeArea = Screen::getSafeArea();
     for (const BuildPlatform platform : {BuildPlatform::Android, BuildPlatform::IOS}) {
         const std::vector<BuildWarning> told = warnings(platform);
         ASSERT_EQ(told.size(), 1u);
@@ -314,6 +322,10 @@ TEST_F(ScreenShapes, APhonesBuildTellsOfACoveredFieldUntilTheProjectChooses) {
     }
     EXPECT_FALSE(hud->isModified);
     EXPECT_EQ(YAML::Dump(Stream::encodeSceneProject(project.get(), hud)), saved);
+    EXPECT_EQ(project->getSelectedEntities(hud->id), std::vector<Entity>{ok});
+    EXPECT_EQ(CommandHandle::get(hud->id)->position(), steps) << "nothing to undo";
+    EXPECT_EQ(hud->scene->getComponent<Transform>(ok).worldPosition, place);
+    EXPECT_TRUE(Screen::getSafeArea() == safeArea);
     EXPECT_TRUE(warnings(BuildPlatform::Linux).empty());
     for (const bool choice : {false, true}) {
         project->settings().setUIKeyboardAvoidance(choice);
