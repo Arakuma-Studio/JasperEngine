@@ -256,6 +256,11 @@ void WindowWin::show(bool maximized) {
     UpdateWindow(gWindow);
 }
 
+void WindowWin::hide() {
+    releaseCursorClip();
+    if (gWindow) ShowWindow(gWindow, SW_HIDE);
+}
+
 bool WindowWin::hasFocus() {
     HWND focused = GetForegroundWindow();
     if (!focused) return false;

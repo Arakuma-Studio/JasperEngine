@@ -57,6 +57,12 @@
 namespace {
     sgj_async_caps sgjCaps = {};
 
+#if defined(SOKOL_D3D11)
+    // for sgj_d3d11_compile: a thread in the compiler while sg_shutdown clears _sg uses these
+    pD3DCompile sgjD3DCompile = nullptr;
+    UINT sgjD3DCompileFlags = 0;
+#endif
+
 #if defined(_SOKOL_ANY_GL) && !defined(__EMSCRIPTEN__)
     // glMaxShaderCompilerThreadsKHR/ARB(0xFFFFFFFF): the driver's own compile threads. The
     // extension says the initial count is implementation-defined, and NVIDIA's is none: until an
@@ -145,6 +151,9 @@ extern "C" void sgj_async_setup(void){
     sgjCaps.shader_on_thread = false;
 #elif defined(SOKOL_D3D11)
     sgjCaps.shader_on_thread = _sg_d3d11_load_d3dcompiler_dll();
+    sgjD3DCompile = _sg.d3d11.D3DCompile_func;
+    sgjD3DCompileFlags = D3DCOMPILE_PACK_MATRIX_COLUMN_MAJOR |
+        (_sg.desc.d3d11.shader_debugging ? D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION : D3DCOMPILE_OPTIMIZATION_LEVEL3);
     sgjCaps.stage_bytecode = sgjCaps.shader_on_thread;
 #elif defined(SOKOL_VULKAN)
     sgjCaps.pipeline_on_thread = true;
@@ -239,16 +248,35 @@ extern "C" void sgj_pipeline_publish(void* slot, sg_pipeline pip_id, const sg_pi
 #if defined(SOKOL_D3D11)
 
 extern "C" bool sgj_d3d11_compile(const sg_shader_function* function, sgj_d3d11_code* out){
-    ID3DBlob* blob = _sg_d3d11_compile_shader(function);
+    // the call of _sg_d3d11_compile_shader (sokol_gfx.h), which reads _sg before it and logs after it
+    *out = {};
+    ID3DBlob* blob = nullptr;
+    ID3DBlob* messages = nullptr;
+    const HRESULT hr = sgjD3DCompile(function->source, std::strlen(function->source), function->d3d11_filepath, nullptr,
+                                     D3D_COMPILE_STANDARD_FILE_INCLUDE, function->entry ? function->entry : "main",
+                                     function->d3d11_target, sgjD3DCompileFlags, 0, &blob, &messages);
+    out->failed = FAILED(hr);
     out->blob = blob;
+    out->messages = messages;
     out->data = blob ? _sg_d3d11_GetBufferPointer(blob) : nullptr;
     out->size = blob ? (size_t)_sg_d3d11_GetBufferSize(blob) : 0;
-    return out->size > 0;
+    return !out->failed && out->size > 0;
+}
+
+extern "C" void sgj_d3d11_code_log(const sgj_d3d11_code* code){
+    if (code->failed)
+        _SG_ERROR(D3D11_SHADER_COMPILATION_FAILED);
+    if (code->messages){
+        _SG_WARN(D3D11_SHADER_COMPILATION_OUTPUT);
+        _SG_LOGMSG(D3D11_SHADER_COMPILATION_OUTPUT, (LPCSTR)_sg_d3d11_GetBufferPointer(static_cast<ID3DBlob*>(code->messages)));
+    }
 }
 
 extern "C" void sgj_d3d11_code_free(sgj_d3d11_code* code){
     if (code->blob)
         _sg_d3d11_Release(static_cast<ID3DBlob*>(code->blob));
+    if (code->messages)
+        _sg_d3d11_Release(static_cast<ID3DBlob*>(code->messages));
     *code = {};
 }
 
@@ -283,6 +311,7 @@ extern "C" bool sgj_d3d11_reset_shader(void* slot){
 #else
 
 extern "C" bool sgj_d3d11_compile(const sg_shader_function*, sgj_d3d11_code* out){ *out = {}; return false; }
+extern "C" void sgj_d3d11_code_log(const sgj_d3d11_code*){}
 extern "C" void sgj_d3d11_code_free(sgj_d3d11_code*){}
 extern "C" void sgj_d3d11_compiler_name(char* text, size_t capacity){ if (capacity > 0) text[0] = '\0'; }
 extern "C" bool sgj_d3d11_reset_shader(void*){ return false; }
