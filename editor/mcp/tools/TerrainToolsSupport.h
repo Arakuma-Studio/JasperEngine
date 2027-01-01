@@ -6,6 +6,10 @@
 #include "ecs/Entity.h"
 #include "mcp/McpCall.h"
 
+#include <string>
+#include <utility>
+#include <vector>
+
 namespace jasperengine {
     class Scene;
 }
@@ -30,5 +34,12 @@ namespace jasperengine::editor::mcp {
     // T4 R45: sample_terrain's world key: the world's status added to data, and its wait_for job; completes
     // the call (an error naming edit_terrain_world {create} on a plain Terrain)
     void sampleTerrainWorld(const CallPtr& call, Project* project, SceneProject* scene, Entity entity, Json data);
+
+    // The file of each map of the terrain, by the map's name ("height", "blend:0")
+    using TerrainMapFiles = std::vector<std::pair<std::string, std::string>>;
+    TerrainMapFiles terrainMapFiles(Scene* scene, Entity entity);
+    // Taken before an edit: says in data which maps the edit moved to files of the terrain's own (own_maps),
+    // and in its next that the files they had are as they were
+    void addOwnMaps(Json& data, Scene* scene, Entity entity, const TerrainMapFiles& before);
 
 }

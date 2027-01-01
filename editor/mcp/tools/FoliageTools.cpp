@@ -3,6 +3,7 @@
 
 #include "FoliageTools.h"
 #include "PlayViewCommon.h"
+#include "TerrainToolsSupport.h"
 
 #include "Project.h"
 #include "component/TerrainComponent.h"
@@ -230,8 +231,10 @@ void editFoliageFromOps(const CallPtr& call, const TerrainTarget& target, std::v
     const std::string undoName = request.undoName;
 
     std::shared_ptr<McpJob> job = call->ctx().jobs().create("edit_terrain", undoName);
-    std::shared_ptr<FoliageOpRunner> runner = FoliageOpRunner::start(target.project, std::move(request), [job, listed, space, undoName, dryRun](const FoliageOpRunner::Outcome& outcome) {
+    std::shared_ptr<FoliageOpRunner> runner = FoliageOpRunner::start(target.project, std::move(request), [job, listed, space, undoName, dryRun, project = target.project, sceneId = target.scene->id,
+                                                                                                             entity = target.entity, files = terrainMapFiles(scene, target.entity)](const FoliageOpRunner::Outcome& outcome) {
         Json data = foliageOutcomeJson(outcome, space, listed, undoName, dryRun);
+        if (SceneProject* now = project->getScene(sceneId)) addOwnMaps(data, now->scene, entity, files);
         if (!outcome.error.empty()) {
             job->fail(outcome.error, data);
         } else if (outcome.cancelled) {

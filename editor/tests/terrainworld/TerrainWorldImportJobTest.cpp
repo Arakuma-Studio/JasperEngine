@@ -7,6 +7,7 @@
 
 #include "../terrain/TerrainProjectFixture.h"
 
+#include "Out.h"
 #include "asset/EditedAssetFiles.h"
 #include "command/CommandGroup.h"
 #include "command/type/TerrainMapDeltaCmd.h"
@@ -25,6 +26,9 @@
 #include "terrainworld/TerrainWorldFiles.h"
 #include "terrainworld/TerrainWorldImport.h"
 #include "util/FileUtils.h"
+#include "window/TerrainEditWindow.h"
+
+#include "imgui.h"
 
 #include <algorithm>
 #include <fstream>
@@ -32,6 +36,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <tuple>
 
 namespace TerrainWorldImportJobTest_cpp {
 
@@ -262,6 +267,241 @@ TEST_F(TerrainWorldImportJobTest, UndoRightAfterAStrokesUndo) {
     EXPECT_EQ(EditedAssetFiles::get().waiting(), std::set<fs::path>{(folder / tile).lexically_normal()});
     EXPECT_EQ(importFolderFiles(folder), theirs);
     EditedAssetFiles::get().clear();
+}
+
+// A brush's first stroke of each map on a World, in the window: the World's own map, no image file
+class TerrainWorldBrushTest : public TerrainWorldImportJobTest {
+protected:
+    ImGuiContext* context = nullptr;
+    ImGuiContext* previous = nullptr;
+    std::unique_ptr<TerrainEditWindow> window;
+
+    void SetUp() override {
+        TerrainWorldImportJobTest::SetUp();
+        previous = ImGui::GetCurrentContext();
+        context = ImGui::CreateContext();
+        ImGui::SetCurrentContext(context);
+        ImGui::GetIO().IniFilename = nullptr;
+        ASSERT_NE(world, NULL_ENTITY);
+        component().foliageLayers.resize(1);
+        // the store the Console reads: main() starts it in the editor, and here whichever test needs it first
+        if (!Out::memorySinkId()) Out::startLogging();
+        ASSERT_NE(runtime(), nullptr);
+        window = std::make_unique<TerrainEditWindow>(project.get());
+    }
+
+    void TearDown() override {
+        window.reset();
+        ImGui::DestroyContext(context);
+        ImGui::SetCurrentContext(previous);
+        TerrainWorldImportJobTest::TearDown();
+    }
+
+    TerrainComponent& component() { return scene->scene->getComponent<TerrainComponent>(world); }
+
+    bool stroke(TerrainBrushMode mode, int layer, std::string& error) {
+        TerrainScriptedBrush brush;
+        brush.mode = mode;
+        brush.size = 6.0f;
+        brush.strength = 1.0f;
+        brush.secondsPerPoint = 1.0f;
+        brush.textureLayer = layer;
+        return window->scriptedStroke(scene->id, world, brush, {Vector3(20.0f, 0.0f, 20.0f)}, error);
+    }
+
+    static Ray down(float x, float z) { return Ray(Vector3(x, 100.0f, z), Vector3(0.0f, -200.0f, 0.0f)); }
+
+    // the stored texel under (20, 20), in tile (0, 0); empty while the World has no such map
+    std::vector<uint8_t> texel(MapId map) {
+        const TiledMapStore& store = runtime()->store();
+        const MapFormat format = store.format(map);
+        if (!format.exists) return {};
+        const Vector2 at = store.texelOfWorld(map, 20.0f, 20.0f);
+        std::vector<uint8_t> out(static_cast<size_t>(bytesPerTexel(format)));
+        EXPECT_TRUE(store.readBytes(map, TexelRect{static_cast<int>(at.x), static_cast<int>(at.y), 1, 1}, out));
+        return out;
+    }
+
+    void restart() {
+        ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+        scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+        ASSERT_NE(runtime(), nullptr);
+    }
+
+    std::vector<std::string> plainMaps() {
+        std::vector<std::string> out;
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(dir.path(), ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string name = FileUtils::pathToGenericUtf8(it->path().filename());
+            if (name.starts_with("terrain_edit_")) out.push_back(name);
+        }
+        return out;
+    }
+};
+
+TEST_F(TerrainWorldBrushTest, TheFirstStrokeMakesTheWorldsMap) {
+    struct Case {
+        const char* name;
+        TerrainBrushMode mode;
+        int layer;
+        MapId map;
+        std::vector<uint8_t> blank;
+    };
+    const std::vector<Case> cases = {
+        {"blend", TerrainBrushMode::PaintLayer, 1, MapId{MapKind::Blend, 0}, {0, 0, 0, 255}},
+        {"second blend", TerrainBrushMode::PaintLayer, 4, MapId{MapKind::Blend, 1}, {0, 0, 0, 255}},
+        {"density", TerrainBrushMode::PaintDensity, 0, MapId{MapKind::Density, 0}, {0}},
+        {"hole", TerrainBrushMode::CutHole, 0, MapId{MapKind::Hole, 0}, {255}},
+    };
+    for (const Case& made : cases) {
+        SCOPED_TRACE(made.name);
+        ASSERT_TRUE(texel(made.map).empty()) << "the World has the map already";
+        const size_t steps = history()->position();
+        std::string error;
+        ASSERT_TRUE(stroke(made.mode, made.layer, error)) << error;
+        EXPECT_EQ(history()->position(), steps + 1) << "the map and the stroke are one undo step";
+        const std::vector<uint8_t> painted = texel(made.map);
+        EXPECT_NE(painted, made.blank) << "the stroke painted nothing";
+        ASSERT_FALSE(painted.empty()) << "the World has no map";
+
+        ASSERT_TRUE(history()->undo());
+        EXPECT_EQ(texel(made.map), made.blank);
+        // the World starts again from its files, as Play and reopening the scene make it
+        ASSERT_NO_FATAL_FAILURE(restart());
+        ASSERT_TRUE(history()->redo());
+        EXPECT_EQ(texel(made.map), painted);
+        ASSERT_NO_FATAL_FAILURE(restart());
+        EXPECT_EQ(texel(made.map), painted) << "the tile's file does not hold the stroke";
+    }
+    EXPECT_EQ(plainMaps(), std::vector<std::string>()) << "an image file no World reads";
+}
+
+TEST_F(TerrainWorldBrushTest, TheMousePaintsAWorldWithNoMaps) {
+    window->openForEntity(world, scene->id);
+    for (const auto& [mode, map] : {std::pair{TerrainBrushMode::PaintLayer, MapId{MapKind::Blend, 0}}, {TerrainBrushMode::PaintDensity, MapId{MapKind::Density, 0}},
+                                    {TerrainBrushMode::CutHole, MapId{MapKind::Hole, 0}}, {TerrainBrushMode::Raise, MapId{MapKind::Height, 0}}}) {
+        SCOPED_TRACE(static_cast<int>(mode));
+        const std::vector<uint8_t> before = texel(map);
+        const size_t steps = history()->position();
+        window->armBrush(mode);
+        ASSERT_TRUE(window->isEditingScene(scene->scene)) << "the brush waits for a map the World does not need";
+        window->beginStroke(scene->scene, down(20.0f, 20.0f));
+        window->paintStroke(scene->scene, down(21.0f, 20.0f));
+        window->endStroke();
+        EXPECT_EQ(history()->position(), steps + 1);
+        EXPECT_NE(texel(map), before);
+        ASSERT_FALSE(texel(map).empty());
+    }
+    EXPECT_EQ(plainMaps(), std::vector<std::string>());
+}
+
+TEST_F(TerrainWorldBrushTest, AStrokeOnAWorldThatIsNotRunningSaysSo) {
+    scene->scene->getComponent<TerrainWorldComponent>(world).enabled = false;
+    scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+    scene->scene->getSystem<TerrainWorldSystem>()->ensureRuntime(world);
+    ASSERT_EQ(component().world, nullptr);
+    const size_t steps = history()->position();
+    std::string error;
+    EXPECT_FALSE(stroke(TerrainBrushMode::PaintLayer, 1, error)) << "a stroke that painted nothing passes for one that did";
+    EXPECT_NE(error.find("did not start"), std::string::npos) << error;
+
+    window->openForEntity(world, scene->id);
+    window->armBrush(TerrainBrushMode::PaintLayer);
+    for (int press = 0; press < 2; press++) {
+        const uint64_t cursor = Out::lastLogId();
+        EXPECT_FALSE(window->beginStroke(scene->scene, down(20.0f, 20.0f)));
+        EXPECT_FALSE(history()->hasOpenInteractive()) << "the press that failed holds an undo step open";
+        EXPECT_FALSE(window->paintStroke(scene->scene, down(21.0f, 20.0f)));
+        EXPECT_FALSE(window->paintStroke(scene->scene, down(22.0f, 20.0f)));
+        window->endStroke();
+        const std::vector<jasperengine::editor::LogEntry> said = Out::getLogsSince(cursor);
+        EXPECT_EQ(std::count_if(said.begin(), said.end(), [](const auto& entry) { return entry.message.find("did not start") != std::string::npos; }), 1)
+            << "once a press, with the reason";
+    }
+    EXPECT_EQ(history()->position(), steps);
+    EXPECT_EQ(plainMaps(), std::vector<std::string>());
+}
+
+// The image an older editor's stroke left in the World's component: the World's holes are not in it
+TEST_F(TerrainWorldBrushTest, AnImageLeftInTheComponentChangesNothing) {
+    giveFileMap(TerrainMapRef(TerrainMapTarget::HoleMap), 16, ColorFormat::RED, 1, [](size_t) { return 255; }, world);
+    settleFiles();
+    const std::vector<std::string> left = plainMaps();
+    ASSERT_EQ(left.size(), 1u);
+    std::string error;
+    ASSERT_TRUE(stroke(TerrainBrushMode::CutHole, 0, error)) << error;
+    EXPECT_EQ(texel(MapId{MapKind::Hole, 0}), std::vector<uint8_t>{0});
+    EXPECT_EQ(plainMaps(), left) << "the file stays as it was found";
+}
+
+TEST_F(TerrainWorldBrushTest, AnImageLeftInTheComponentStopsNoOp) {
+    giveFileMap(TerrainMapRef(TerrainMapTarget::BlendMap, 0), 16, ColorFormat::RGBA, 4, [](size_t i) { return i % 4 == 3 ? 255 : 0; }, world);
+    settleFiles();
+    const std::vector<std::string> left = plainMaps();
+    ASSERT_EQ(left.size(), 1u);
+    Op paint;
+    paint.type = OpType::PaintLayer;
+    paint.layer = 1;
+    paint.strength = 1.0f;
+    paint.shape.type = ShapeType::Circle;
+    paint.shape.center = Vector2(20.0f, 20.0f);
+    paint.shape.radius = 6.0f;
+    const TerrainOpResult preview = previewTerrainOps(project.get(), scene, world, {paint}, OpOptions());
+    ASSERT_TRUE(preview.ok) << preview.error;
+    TerrainOpResult reported;
+    std::string error;
+    EXPECT_TRUE(applyTerrainOpsWithUndo(project.get(), scene, world, {paint}, OpOptions(), preview, "Edit Terrain", reported, error)) << error;
+    const std::vector<uint8_t> painted = texel(MapId{MapKind::Blend, 0});
+    ASSERT_EQ(painted.size(), 4u) << "the World has no map";
+    EXPECT_GT(painted[1], 0);
+    EXPECT_EQ(plainMaps(), left);
+}
+
+// Images as large as a terrain edited in a job has, left in the component: edit_terrain's large op, by the
+// route the tool takes, paints the World's tiles
+TEST_F(TerrainWorldBrushTest, ALargeOpPaintsTheTilesWhateverImagesAreLeft) {
+    const TerrainMapRef height(TerrainMapTarget::HeightMap);
+    giveFileMap(height, 2100, ColorFormat::RED16, 1, [](size_t) { return 0x40; }, world);
+    giveFileMap(TerrainMapRef(TerrainMapTarget::BlendMap, 0), 16, ColorFormat::RGBA, 4, [](size_t i) { return i % 4 == 3 ? 255 : 0; }, world);
+    giveFileMap(TerrainMapRef(TerrainMapTarget::DensityMap, 0), 16, ColorFormat::RED, 1, [](size_t) { return 0; }, world);
+    giveFileMap(height, 2100, ColorFormat::RED16, 1, [](size_t) { return 0x40; });
+    settleFiles();
+    const std::vector<std::string> left = plainMaps();
+    for (const auto& [type, layer, map] : {std::tuple{OpType::PaintLayer, 1, MapId{MapKind::Blend, 0}}, std::tuple{OpType::PaintDensity, 0, MapId{MapKind::Density, 0}}}) {
+        SCOPED_TRACE(static_cast<int>(type));
+        Op paint;
+        paint.type = type;
+        paint.layer = layer;
+        paint.strength = 1.0f;
+        const std::vector<Op> ops = {paint};
+        ASSERT_TRUE(terrainOpsNeedJob(scene, terrainEntity, ops)) << "a plain terrain of that size is a job's";
+        const size_t steps = history()->position();
+        std::string error;
+        if (terrainOpsNeedJob(scene, world, ops)) {
+            const std::shared_ptr<TerrainOpsSnapshot> snapshot = snapshotTerrainMaps(project.get(), scene, world);
+            ASSERT_NE(snapshot, nullptr);
+            const TerrainOpResult result = applyOps(*snapshot->overlay, ops, OpOptions());
+            ASSERT_TRUE(result.ok) << result.error;
+            ASSERT_TRUE(commitTerrainOpsWithUndo(project.get(), scene, world, *snapshot, result, "Edit Terrain", error)) << error;
+        } else {
+            const TerrainOpResult preview = previewTerrainOps(project.get(), scene, world, ops, OpOptions());
+            ASSERT_TRUE(preview.ok) << preview.error;
+            TerrainOpResult reported;
+            ASSERT_TRUE(applyTerrainOpsWithUndo(project.get(), scene, world, ops, OpOptions(), preview, "Edit Terrain", reported, error)) << error;
+        }
+        EXPECT_EQ(history()->position(), steps + 1);
+        const std::vector<uint8_t> painted = texel(map);
+        ASSERT_FALSE(painted.empty()) << "the edit answered well and the World has no map";
+        const std::vector<uint8_t> blank = map.kind == MapKind::Blend ? std::vector<uint8_t>{0, 0, 0, 255} : std::vector<uint8_t>{0};
+        EXPECT_NE(painted, blank);
+        ASSERT_TRUE(history()->undo());
+        EXPECT_EQ(texel(map), blank);
+        ASSERT_TRUE(history()->redo());
+        ASSERT_NO_FATAL_FAILURE(restart());
+        EXPECT_EQ(texel(map), painted) << "the tile's file does not hold the edit";
+    }
+    EXPECT_EQ(plainMaps(), left);
+    EXPECT_EQ(snapshotTerrainMaps(project.get(), scene, world), nullptr) << "a copy of every place the World could have a tile";
 }
 
 // #1660: edit_terrain's first hole on a World makes the map as its tiles' sections, not a blank image of

@@ -512,7 +512,7 @@ async def test_rotation_one_convention(ed: Editor):
 
     await ed.call("save_scene", scene=sid)
     text = (ed.project / "scenes/OldTurn.scene").read_text(encoding="utf-8")
-    ed.check(text.startswith("formatVersion: 13\n"), f"saved in format 13: {text[:40]}")
+    ed.check(text.startswith("formatVersion: 14\n"), f"saved in format 14: {text[:40]}")
     saved = yaml.safe_load(text)["entities"][0]["components"]
     ed.check(near(saved["transform"]["rotation"], TURN_NAMED), f"saved by name: {saved['transform']}")
     ed.check("            rotation: {x: 0.1215465, y: -0.8648481, z: -0.0677909, w: 0.4823573}\n" in text,
@@ -521,7 +521,7 @@ async def test_rotation_one_convention(ed: Editor):
     # E1211: a Rotate Tracks' values read in the file's order too. A whole list in the tools' [x, y, z, w]
     # stores what the keys set one by one store (red before: identities); its tangents (derivatives)
     # keep each component, a zero or non-unit one too; what the tools wrote comes back the same after
-    # a save in format 13 and a load
+    # a save in the current format and a load
     keys = [as_named(v) for v in await value(ed, sid, "Track", "rotatetracks", "values")]
     ed.check(near(keys[0], TURN_NAMED) and near(keys[1], IDENTITY_NAMED), f"the track's [w, x, y, z] read in that order: {keys}")
     await ed.call("set_properties", scene=sid, entity="Track", values={"rotatetracks": {"values[0]": YAW, "values[1]": TURN}})

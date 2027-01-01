@@ -47,6 +47,8 @@ namespace {
 
     // whose files useProjectPaths last had the manifests of shader forks read from
     Project* forkReaderProject = nullptr;
+    // whose folders it last made the test System's paths
+    Project* pathsProject = nullptr;
 
     // a test's project paths end with it: the next test runs on the test System's own. So does the
     // work its edits left on its projects' asset databases (a cache save, content hashes): the
@@ -60,6 +62,7 @@ namespace {
         }
         void OnTestEnd(const ::testing::TestInfo&) override {
             jasperengine::test::TestSystem::get().clearPathProvider();
+            pathsProject = nullptr;
             for (Project* project : projectsOfTheTest()) project->getAssetDatabase().waitForBackgroundWork();
             projectsOfTheTest().clear();
         }
@@ -119,6 +122,7 @@ void editor::test::useProjectPaths(Project* project) {
     provider.lua = [project]() { return project->getLuaPath().string(); };
     provider.userData = [project]() { return project->getUserDataPath().string(); };
     jasperengine::test::TestSystem::get().setPathProvider(std::move(provider));
+    pathsProject = project;
     // a project's load installs the reader of its forks' manifests: another file's project, loaded since,
     // would read this one's forks from its own folder
     ShaderManifests::setForkReader([project](const std::string& relativePath, std::string& content) {
@@ -151,6 +155,11 @@ void editor::test::closeProject(Project& project) {
     project.getAssetDatabase().waitForBackgroundWork();
     std::erase(projectsToRelease(), &project);
     std::erase(projectsOfTheTest(), &project);
+    // (a file still loading reads the paths on the I/O threads)
+    if (pathsProject == &project) {
+        jasperengine::test::TestSystem::get().clearPathProvider();
+        pathsProject = nullptr;
+    }
     // (~Project takes back only the reader its own load installed)
     if (forkReaderProject == &project) {
         ShaderManifests::setForkReader(nullptr);

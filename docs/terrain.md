@@ -17,6 +17,17 @@ encoded and written; scene save, Auto Save, Play, export and closing the project
 crash loses at most that second and the encode. A failed write keeps the scene modified and is tried
 again at the next save.
 
+## Whose file an edit writes
+
+An edit writes only files of its terrain's own (`terrain_maps/terrain_edit_*`, named for the scene, the
+GameObject and the map). A terrain whose map is an image of the project, or that was duplicated and still
+shares the original's maps, gets its own copy of each map the first edit writes: a brush stroke, `edit_terrain`,
+Generate, Apply to Terrain, a scatter into a detail layer or Convert to 16-bit. The image and the other terrain keep
+their file and its content. Making the copy is part of the edit's undo step: undo binds the file the terrain
+had. An image that its import settings shrink is copied at the size of its file. When the copy cannot be written
+(a full disk, no permission) the edit is refused and nothing changes. The MCP tools name the copies in
+`own_maps`. A Terrain World's tiles are written in place.
+
 ## Edits from agents, scripts and the window
 
 `edit_terrain`, Lua's `Terrain:applyOps` and the Terrain window's Import Raw..., Keep World Heights and

@@ -203,6 +203,11 @@ jasperengine-editor call --project <dir> analyze_shader --shader shaders/water -
 The answer is **keep** (cheaper, and the same picture on every view it drew), **review** (cheaper, but
 worse on another GPU or not fully checked) or **revert**, with the reasons, the cycles before and after,
 and the picture of the view that differs most. `restore_shader` puts a snapshot's files back.
+Cheaper is fewer cycles on the longest path or, when that one does not fall, on the cheapest path, which
+every pixel takes at least: the reasons then name it.
+
+A copy of Lit made before Lit had its variant for directional lights draws a scene without point and spot lights
+with their code too. The answer, and the Shader Cost window where the mouse rests on the shader, say which line to add.
 
 It exits 1 when the program is missing, with the setup steps. Shaders and results stay on the computer.
 

@@ -122,6 +122,17 @@ std::wstring jasperengine::winUtf8ToWide(const std::string& text) {
     return result;
 }
 
+std::string jasperengine::winWideToUtf8(const wchar_t* text, int length) {
+    if (!text || length <= 0) return {};
+    const int count = WideCharToMultiByte(
+        CP_UTF8, 0, text, length, nullptr, 0, nullptr, nullptr);
+    if (count <= 0) return {};
+    std::string result(static_cast<size_t>(count), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text, length, result.data(), count,
+                        nullptr, nullptr);
+    return result;
+}
+
 // Awareness is a process property: a thread-scoped context leaves the process
 // unaware, so Windows draws the window at the unscaled size and stretches it
 // while an aware thread reads back the stretched sizes. Newest API to oldest.

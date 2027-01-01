@@ -22,6 +22,7 @@
 #include "subsystem/FoliageSystem.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "terrain/FoliageScatter.h"
+#include "terrain/TerrainOpsUndo.h"
 #include "terrainworld/TerrainWorldTrees.h"
 #include "util/Fnv.h"
 #include "util/Scheduler.h"
@@ -436,7 +437,7 @@ void editor::FoliageOpRunner::planTerrain(Work& work) {
     TerrainComponent& terrain = scene->getComponent<TerrainComponent>(runner.request.terrain);
     FoliageSystem* foliage = scene->getSystem<FoliageSystem>().get();
     work.snapshot = std::make_unique<terraincore::RawMapStore>(terrain.terrainSize, terrain.maxHeight);
-    TerrainComponentStore live(scene, runner.request.terrain, terrain);
+    EditorTerrainStore live(project, runner.request.sceneId, scene, runner.request.terrain, terrain);
     copyMap(live, *work.snapshot, terraincore::MapId{terraincore::MapKind::Height, 0});
     copyMap(live, *work.snapshot, terraincore::MapId{terraincore::MapKind::Hole, 0});
     if (wanted.blend) {
@@ -700,15 +701,11 @@ void editor::FoliageOpRunner::commit() {
                     if (work->snapshot->readBytes(change.map, change.rect, after)) overlay.writeBytes(change.map, change.rect, after);
                 }
                 auto delta = std::make_unique<TerrainMapDeltaCmd>(project, request.sceneId, request.terrain, request.terrain, overlay, false, request.undoName);
-                if (!delta->empty()) {
-                    Command* command = delta.release();
-                    command->setNoMerge();
-                    history->addCommand(command);
-                }
+                if (!delta->empty() && !TerrainMapDeltaCmd::record(*history, std::move(delta), outcome.error)) outcome.result.ok = false;
                 overlay.discard();
             }
 
-            if (work->host->touched() && store) {
+            if (outcome.result.ok && work->host->touched() && store) {
                 terraincore::TreeDelta delta = work->host->delta();
                 auto* command = new TreeEditCmd(project, request.sceneId, request.terrain, request.undoName, std::move(delta));
                 // a convert empties what it took, in the same step
@@ -768,18 +765,22 @@ void editor::FoliageOpRunner::commitWorld(Outcome& outcome) {
                 if (!format.exists) continue;
                 std::vector<uint8_t> after(static_cast<size_t>(change.rect.area()) * terraincore::bytesPerTexel(format));
                 if (!tile.snapshot->readBytes(change.map, change.rect, after)) continue;
+                if (!ensureTerrainWorldMap(writer, change.map, outcome.error)) {
+                    outcome.result.ok = false;
+                    return;
+                }
                 const terraincore::TexelRect global{lattice.densityOrigin() + tile.coord.x * lattice.densitySide() + change.rect.x,
                                        lattice.densityOrigin() + tile.coord.z * lattice.densitySide() + change.rect.y, change.rect.w, change.rect.h};
                 overlay.writeBytes(change.map, global, after);
             }
         }
         auto delta = std::make_unique<TerrainMapDeltaCmd>(project, request.sceneId, request.terrain, request.terrain, overlay, false, request.undoName);
-        if (!delta->empty()) {
-            Command* command = delta.release();
-            command->setNoMerge();
-            history->addCommand(command);
-        }
+        const bool applied = delta->empty() || TerrainMapDeltaCmd::record(*history, std::move(delta), outcome.error);
         overlay.discard();
+        if (!applied) {
+            outcome.result.ok = false;
+            return;
+        }
     }
 
     std::vector<std::string> converted;
