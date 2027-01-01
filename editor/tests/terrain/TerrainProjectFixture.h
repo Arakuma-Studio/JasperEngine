@@ -139,8 +139,10 @@ namespace terrainprojecttest {
 
         std::vector<unsigned char> bytesOf(terraincore::MapId map) {
             Texture* texture = terrainMapTexture(terrain(), map);
-            EXPECT_NE(texture, nullptr);
-            EXPECT_TRUE(TerrainMapUtils::hasLoadedData(*texture));
+            if (!texture || !TerrainMapUtils::hasLoadedData(*texture)) {
+                ADD_FAILURE() << "the map has no pixels loaded";
+                return {};
+            }
             TextureData& data = texture->getData();
             const unsigned char* pixels = static_cast<const unsigned char*>(data.getData());
             return std::vector<unsigned char>(pixels, pixels + data.getSize());
