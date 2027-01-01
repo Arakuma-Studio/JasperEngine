@@ -11,6 +11,7 @@
 #include "HeapTrimWait.h"
 #include "LogCapture.h"
 #include "LuaStackCheck.h"
+#include "MainQueueCheck.h"
 #include "PhysicsJobsWait.h"
 #include "PoolLeftovers.h"
 #include "TestPaths.h"
@@ -109,6 +110,7 @@ int main(int argc, char** argv){
     ::testing::UnitTest::GetInstance()->listeners().Append(new LogMarker());
     ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::PoolLeftoversCheck());
     ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::LuaStackCheck());
+    ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::MainQueueCheck());
     ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::PhysicsJobsWait());
     ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::HeapTrimWait());
     ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::GpuViewReset());
