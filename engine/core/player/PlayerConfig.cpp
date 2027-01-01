@@ -121,6 +121,7 @@ json PlayerConfig::toJson() const {
         out["prefabs"].push_back({{"guid", prefab.guid}, {"name", prefab.name}, {"file", prefab.file}});
     out["window"] = {{"mode", kWindowModes[std::clamp(windowMode, 0, 2)]}, {"width", windowWidth}, {"height", windowHeight},
                      {"resizable", resizable}, {"title", title}, {"vsync", vsync}, {"icon", icon}, {"storageId", storageId}};
+    if (!olderStorageIds.empty()) out["window"]["olderStorageIds"] = olderStorageIds;
     if (!userDataId.empty()) out["userData"] = {{"id", userDataId}};
     if (!saveLocation.empty()) out["userData"]["location"] = saveLocation;
     out["canvas"] = {{"width", canvasWidth}, {"height", canvasHeight}, {"scaling", nameOf(kScaling, scaling)},
@@ -364,6 +365,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.vsync = window->value("vsync", config.vsync);
             config.icon = window->value("icon", "");
             config.storageId = window->value("storageId", config.appId);
+            config.olderStorageIds = window->value("olderStorageIds", std::string());
         }
         if (const auto userData = in.find("userData"); userData != in.end() && userData->is_object()){
             config.userDataId = userData->value("id", std::string());

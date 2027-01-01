@@ -98,6 +98,12 @@ namespace jasperengine {
         static bool toUncompressed(const PreparedTexture& prepared, GpuTextureFormat format,
                                    std::vector<std::vector<uint8_t>>& levels, std::string& error);
 
+        // The texels x, y, w, h (tightly packed into `out`) of an 8-bit or 16-bit image as prepare() makes
+        // its level 0 when the size rules shrink it to width x height, a rounding step apart at most;
+        // `source` is read under them alone. Not for MipFilter::Nearest
+        static bool shrinkRect(const TextureData& source, const TextureProcessing& processing, int width, int height,
+                               int x, int y, int w, int h, std::vector<uint8_t>& out);
+
         // the size rules alone: maxSize (aspect kept), the strategy, the multiple, squaring
         static void targetSize(int width, int height, const TextureProcessing& processing, int& outWidth, int& outHeight);
     };
