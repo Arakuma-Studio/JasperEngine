@@ -4188,6 +4188,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticProperty("loadingSceneId", &SceneManager::getLoadingSceneId)
         .addStaticProperty("loadingDelay", &SceneManager::getLoadingDelay, &SceneManager::setLoadingDelay)
         .addStaticProperty("loadingTimeout", &SceneManager::getLoadingTimeout, &SceneManager::setLoadingTimeout)
+        .addStaticProperty("shaderLoadingBar", &SceneManager::isShaderLoadingBarEnabled, &SceneManager::setShaderLoadingBarEnabled)
         .addStaticProperty("loading", &SceneManager::isLoading)
         .addStaticProperty("loadingProgress", &SceneManager::getLoadingProgress)
         .addStaticFunction("holdLoading", &SceneManager::holdLoading)

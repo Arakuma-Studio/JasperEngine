@@ -2033,6 +2033,14 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 endSettingsRow("Exported games load resources on worker threads. The editor always does.");
             }
 
+            if (settingsui::beginRow("player.shader_loading_bar")) {
+                if (projectBeginSettingsRow("Shader Loading Bar", loading.shaderBar != defaults.shaderBar)) {
+                    loading.shaderBar = defaults.shaderBar;
+                }
+                ImGui::Checkbox("##ShaderLoadingBar", &loading.shaderBar);
+                endSettingsRow("Windows games: a plain progress bar when a scene load has compiled shaders for 2 seconds (the first start). Never over a loading scene.");
+            }
+
             ImGui::EndTable();
         }
 

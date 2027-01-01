@@ -545,6 +545,7 @@ void runGame(const PlayerConfig& game, const ProjectHooks& hooks, const std::str
     if (config.loadingScene != 0 && config.findScene(config.loadingScene)) SceneManager::setLoadingScene(config.loadingScene);
     if (config.loadingDelay != 0.0f) SceneManager::setLoadingDelay(config.loadingDelay);
     if (config.loadingTimeout != 5.0f) SceneManager::setLoadingTimeout(config.loadingTimeout);
+    if (!config.shaderLoadingBar) SceneManager::setShaderLoadingBarEnabled(false);
 
     const std::string& requested = RunControl::options().scene;
     // --scene may name a scene only a bundle file has: the player checked game.json's alone, so a

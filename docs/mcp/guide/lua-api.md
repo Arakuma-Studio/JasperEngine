@@ -1322,7 +1322,8 @@ Component path fields (`AudioSource.filename`, `Model.filename`...) stay plain s
 `getSceneId(name)`, `getSceneName(id)`, `getSceneNames()`, `getScenePtr(id)`,
 `clearAll()`. Properties (ro unless noted): `sceneCount`, `currentSceneId`,
 `currentSceneName`, `loadPending`, `loadingSceneId`, `loading`, `loadingProgress`,
-`loadingDelay` (rw), `loadingTimeout` (rw), `persistentScene` (the DontDestroyOnLoad scene, nil
+`loadingDelay` (rw), `loadingTimeout` (rw), `shaderLoadingBar` (rw, the bar of a
+Windows game whose load compiles shaders), `persistentScene` (the DontDestroyOnLoad scene, nil
 until the first `DontDestroyOnLoad`). `moveGameObjectToScene(obj, scene)` (2.8.1).
 With a loading scene (Project Settings > Loading), it covers the game's start scene too: the start
 loads under it from the first frame, so the loading scene's scripts start first.
