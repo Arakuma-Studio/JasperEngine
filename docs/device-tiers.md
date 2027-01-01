@@ -63,6 +63,44 @@ The engine embeds the JSON (`engine/core/device/GpuTiersData.cpp`, written by `-
 parses it once at startup. The script checks its acceptance table (Adreno 530/650/740, Mali-G52/G78,
 PowerVR, Apple A12/A15/M1, Intel UHD, RTX 3060, SwiftShader) before it writes anything.
 
+## Project Settings > Quality > Device Detection
+
+Which device gets which tier is the project's to change. It alone changes no picture: a tier lowers
+only what the project's Device Tiers table says.
+
+**Rules** is an ordered list, empty by default. The first rule that holds for a device picks its tier,
+before the database above. Every condition a rule gives has to hold:
+
+- **Platform**: Android, Apple (iOS and macOS), PC (Windows and Linux) or Web. A platform alone is a
+  rule: Web, Medium.
+- **GPU**: names or patterns separated by commas, as whole words of the GPU's name: `mali g57`,
+  `adreno 6[0-3]\d` (`\d` a digit, `[0-3]` one of a range, `.` any character). Upper case, `(TM)` and
+  dashes do not matter.
+- **Vendor**, as the database names it (`qualcomm`, `arm`, `apple`...).
+- **Memory (MB)** and **CPU Cores**, from and to, both included. Memory is what the device reports to
+  the game, less than its box says: a phone sold with 4 GB reports about 3600 MB. Firefox and Safari
+  report none; a range holds for no device that does not say.
+
+A rule that is wrong (an unfinished pattern, a range the wrong way round) shows why in red, and one
+that never holds because an earlier rule takes its devices says so. In a game a wrong rule is skipped
+with one error in the log, and the others apply. **Test** shows the tier a device would get, by name,
+memory and cores, and which rule picks it.
+
+The editor's previews follow the rules too: the Game view's simulated phone with its tier on Auto, and the
+tier Shader Cost measures at. They know a phone by its GPU alone. A rule with a memory or core range holds
+for none of them, and where it could give the phone another tier they say so beside it; **Test** takes
+the numbers.
+
+**Unknown Phone**, **Unknown Web GPU** and **Unknown PC** are the thresholds of a GPU neither a rule
+nor the database knows. Their defaults: on phones Low under 3072 MB, Medium under 6144 MB and when no
+memory is reported, else High; in a browser Low under 4096 MB, else Medium; on computers Medium up to
+2 cores, else High.
+
+Forced Tier, `Device.setTier` and `--device-tier` win over the rules. The GPU quirks read the real GPU,
+whatever a rule says. The log and `Device.tierReason` name the rule: `Adreno (TM) 650, project rule 2
+(adreno 6[4-5]\d), tier Low`. Agents: `quality.device_detection.rules` (the whole list) and
+`quality.device_detection.thresholds.*`, and `get_device_info {test: {gpu, platform, memory_mb, cores}}`.
+
 ## Project Settings > Quality > Device Tiers
 
 One table per platform family (Desktop, Mobile, Web): a row per setting, a column per tier. An
@@ -179,7 +217,7 @@ The Game view toolbar's **Device** menu: Auto, Low, Medium, High or Ultra, a pla
 macOS, Linux, Android, iOS or Web; Auto is the simulated phone's, else this computer's) and a thermal
 state (This Machine, Nominal, Fair, Serious, Critical). In Play the chosen tier's overrides apply, from
 the table of the platform's family. Auto is what an exported game does there: the project's Forced Tier of
-that family, else the tier the simulated phone detects from its GPU, else none. With no tier too, Play takes the quality the project gives that
+that family, else the tier the simulated phone detects from its GPU (the project's Device Detection rules, then the database), else none. With no tier too, Play takes the quality the project gives that
 platform: shadow tier, Light Mode's Automatic, Atmosphere Quality, Foliage Quality and Distance,
 Terrain Quality, Mobile PBR Tier, HTML UI MSAA's Auto and Realtime 3D Quality (`Device::getQualityPlatform`;
 a game always reads its own platform). It is the platform's quality, not its GPU or speed. The Stats

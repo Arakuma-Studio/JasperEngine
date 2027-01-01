@@ -3540,6 +3540,214 @@ namespace {
 
 }
 
+namespace {
+
+    // A text field over a std::string (grows with the text)
+    int growString(ImGuiInputTextCallbackData* data) {
+        if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
+            auto* text = static_cast<std::string*>(data->UserData);
+            text->resize(static_cast<size_t>(data->BufTextLen));
+            data->Buf = text->data();
+        }
+        return 0;
+    }
+
+    bool inputString(const char* id, std::string& text, const char* hint = nullptr) {
+        if (hint) return ImGui::InputTextWithHint(id, hint, text.data(), text.capacity() + 1, ImGuiInputTextFlags_CallbackResize, growString, &text);
+        return ImGui::InputText(id, text.data(), text.capacity() + 1, ImGuiInputTextFlags_CallbackResize, growString, &text);
+    }
+
+}
+
+// Quality > Device Detection: which devices get which tier
+void ProjectSettingsWindow::drawDeviceDetectionSettings() {
+    if (!settingsSection("Device Detection")) return;
+    const char* const rulesKey = "quality.device_detection.rules";
+    DeviceDetectionSettings& detection = m_deviceSettings.detection;
+    const DeviceDetectionSettings defaults;
+    const DeviceDetection& machine = Device::getDetection();
+    static const char* const tierLabels[] = {"Low", "Medium", "High", "Ultra"};
+    static const char* const platformLabels[] = {"Any", "Android", "Apple", "PC", "Web"};
+    const auto range = [](const char* id, int& from, int& to, int most) {
+        const float dash = ImGui::CalcTextSize("to").x + ImGui::GetStyle().ItemSpacing.x * 2.0f;
+        const float width = std::max(ImGui::GetFontSize() * 2.0f, (ImGui::GetContentRegionAvail().x - dash) * 0.5f);
+        ImGui::PushID(id);
+        ImGui::SetNextItemWidth(width);
+        ImGui::InputInt("##From", &from, 0, 0);
+        ImGui::SameLine();
+        ImGui::TextUnformatted("to");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputInt("##To", &to, 0, 0);
+        ImGui::PopID();
+        from = std::clamp(from, 0, most);
+        to = std::clamp(to, 0, most);
+    };
+    const char* const memoryHelp =
+        "Memory as the device reports it to the game, less than its box says: a phone sold with 4 GB reports about 3600 MB. "
+        "Firefox and Safari report none, and a range holds for no device that does not say.";
+
+    if (settingsui::beginRow(rulesKey)) {
+        if (projectBeginSettingsRow("Rules", detection.rules != defaults.rules, "Remove every rule")) detection.rules.clear();
+        if (ImGui::Button(ICON_FA_PLUS " Add Rule")) detection.rules.emplace_back();
+        UIProbe::item("quality.device_detection.add_rule");
+        endSettingsRow("The first rule that holds for a device picks its tier, before the engine's own list of GPUs. Forced Tier and "
+                       "Device.setTier still win.");
+        settingsui::subRow("");
+        if (m_deviceSettings.sameQualityCuts(DeviceSettings())) {
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextDisabled("A tier changes nothing until its cells are filled:");
+            ImGui::PopTextWrapPos();
+            settingsui::sameLineForButton("Device Tiers");
+        } else {
+            ImGui::TextDisabled("What a tier changes:");
+            settingsui::sameLineForButton("Device Tiers");
+        }
+        if (ImGui::SmallButton("Device Tiers##ShowTiers")) settingsui::requestReveal("quality.device_preset");
+    }
+
+    int remove = -1, duplicate = -1, up = -1, down = -1;
+    for (int i = 0; i < (int)detection.rules.size(); i++) {
+        if (!settingsui::beginRow(rulesKey)) break;
+        DeviceTierRule& rule = detection.rules[(size_t)i];
+        ImGui::PushID(i);
+        projectBeginSettingsRow(("Rule " + std::to_string(i + 1)).c_str());
+        const float button = ImGui::GetFrameHeight();
+        const auto tool = [button](const char* icon, const char* tip, bool enabled) {
+            ImGui::BeginDisabled(!enabled);
+            const bool pressed = ImGui::Button(icon, ImVec2(button, 0));
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("%s", tip);
+            ImGui::SameLine();
+            return pressed;
+        };
+        if (tool(ICON_FA_ARROW_UP, "Move up", i > 0)) up = i;
+        if (tool(ICON_FA_ARROW_DOWN, "Move down", i + 1 < (int)detection.rules.size())) down = i;
+        if (tool(ICON_FA_CLONE, "Duplicate", true)) duplicate = i;
+        if (tool(ICON_FA_TRASH, "Remove", true)) remove = i;
+        ImGui::NewLine();
+        std::string error;
+        const bool valid = rule.validate(error);
+        const int shadow = detection.shadowedBy((size_t)i);
+        ImGui::PushTextWrapPos(0.0f);
+        if (!valid)
+            ImGui::TextColored(Theme::Colors::ErrorText, "Skipped: %s", error.c_str());
+        else if (shadow >= 0)
+            ImGui::TextColored(Theme::Colors::WarningText, "Never used: rule %d already takes every device of it", shadow + 1);
+        else
+            ImGui::TextDisabled("%s: %s", rule.describe().c_str(), DeviceNames::tierLabel(rule.tier));
+        ImGui::PopTextWrapPos();
+        if (rule.unreadable.empty()) {
+            settingsui::subRow("Platform");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            int platform = (int)rule.platform;
+            if (textfit::combo("##Platform", &platform, platformLabels, IM_ARRAYSIZE(platformLabels))) rule.platform = (DeviceRulePlatform)platform;
+            ImGui::SetItemTooltip("Apple is iOS and macOS, PC is Windows and Linux.");
+            settingsui::subRow("GPU");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            inputString("##Gpu", rule.gpu, "any, or: adreno 6[0-3]\\d, mali g57");
+            ImGui::SetItemTooltip("Names, separated by commas, as whole words of the GPU's name. \\d is any digit, [0-3] one from 0 to 3, "
+                                  ". any character. Upper case, (TM) and dashes do not matter.");
+            settingsui::subRow("Vendor");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##Vendor", rule.vendor.empty() ? "Any" : rule.vendor.c_str())) {
+                if (ImGui::Selectable("Any", rule.vendor.empty())) rule.vendor.clear();
+                for (const std::string& vendor : GpuTierDatabase::builtIn().getVendorNames())
+                    if (ImGui::Selectable(vendor.c_str(), rule.vendor == vendor)) rule.vendor = vendor;
+                ImGui::EndCombo();
+            }
+            settingsui::subRow("Memory (MB)");
+            range("Memory", rule.memoryFromMB, rule.memoryToMB, DeviceRules::MAX_MEMORY_MB);
+            ImGui::SetItemTooltip("Both included; 0 is no limit. %s This machine: %d MB.", memoryHelp, machine.profile.memoryMB);
+            settingsui::subRow("CPU Cores");
+            range("Cores", rule.coresFrom, rule.coresTo, DeviceRules::MAX_CORES);
+            ImGui::SetItemTooltip("Both included; 0 is no limit. This machine: %d.", machine.profile.cores);
+            settingsui::subRow("Tier");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            int tier = (int)rule.tier;
+            if (textfit::combo("##Tier", &tier, tierLabels, DEVICE_TIER_COUNT)) rule.tier = (DeviceTier)tier;
+        }
+        ImGui::PopID();
+    }
+    if (remove >= 0) {
+        detection.rules.erase(detection.rules.begin() + remove);
+    } else if (duplicate >= 0) {
+        const DeviceTierRule copy = detection.rules[(size_t)duplicate];
+        detection.rules.insert(detection.rules.begin() + duplicate + 1, copy);
+    } else if (up > 0) {
+        std::swap(detection.rules[(size_t)up], detection.rules[(size_t)up - 1]);
+    } else if (down >= 0) {
+        std::swap(detection.rules[(size_t)down], detection.rules[(size_t)down + 1]);
+    }
+
+    // a device tried on the rules above, as they are now
+    if (settingsui::beginRow(rulesKey)) {
+        DetectionTest& test = m_detectionTest;
+        if (!test.typed) {
+            const std::string own = Device::databasePlatform(machine.profile.platform);
+            DeviceRulePlatform platform = DeviceRulePlatform::PC;
+            DeviceRules::platformFromName(own, platform);
+            test = {false, machine.profile.gpuName, (int)platform, machine.profile.memoryMB, machine.profile.cores};
+        }
+        if (projectBeginSettingsRow("Test", test.typed, "This machine")) test.typed = false;
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        bool typed = inputString("##TestGpu", test.gpu, "GPU name");
+        endSettingsRow("The tier a device gets from the rules above, before OK. It starts with what this machine reports.");
+        settingsui::subRow("Test Platform");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        int platform = test.platform - 1;
+        if (textfit::combo("##TestPlatform", &platform, platformLabels + 1, IM_ARRAYSIZE(platformLabels) - 1)) {
+            test.platform = platform + 1;
+            typed = true;
+        }
+        settingsui::subRow("Test Memory (MB)");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        typed = ImGui::InputInt("##TestMemory", &test.memoryMB, 0, 0) || typed;
+        test.memoryMB = std::clamp(test.memoryMB, 0, DeviceRules::MAX_MEMORY_MB);
+        ImGui::SetItemTooltip("%s 0: it reports none.", memoryHelp);
+        settingsui::subRow("Test CPU Cores");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        typed = ImGui::InputInt("##TestCores", &test.cores, 0, 0) || typed;
+        test.cores = std::clamp(test.cores, 0, DeviceRules::MAX_CORES);
+        test.typed = test.typed || typed;
+        settingsui::subRow("Test Result");
+        const DeviceDetection result = Device::detectTier(Device::specsOf(test.gpu, (DeviceRulePlatform)test.platform, test.memoryMB, test.cores),
+                                                          GpuTierDatabase::builtIn(), detection);
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(result.reason.c_str());
+        ImGui::PopTextWrapPos();
+    }
+
+    // the GPUs neither the rules nor the engine's list know
+    const struct { const char* key; const char* label; int DeviceTierThresholds::* field; int most; const char* help; } numbers[] = {
+        {"mobile_low_mb", "Unknown Phone: Low Under (MB)", &DeviceTierThresholds::mobileLowMB, DeviceRules::MAX_MEMORY_MB,
+         "A phone or tablet whose GPU nothing above knows is Low with less memory than this."},
+        {"mobile_medium_mb", "Unknown Phone: Medium Under (MB)", &DeviceTierThresholds::mobileMediumMB, DeviceRules::MAX_MEMORY_MB,
+         "Medium with less memory than this, High from it on."},
+        {"web_low_mb", "Unknown Web GPU: Low Under (MB)", &DeviceTierThresholds::webLowMB, DeviceRules::MAX_MEMORY_MB,
+         "In a browser that reports the memory (it rounds it, and never says more than 8192), Low with less than this; else Medium."},
+        {"desktop_medium_cores", "Unknown PC: Medium Up To (Cores)", &DeviceTierThresholds::desktopMediumCores, DeviceRules::MAX_CORES,
+         "A computer whose GPU nothing above knows is Medium with this many cores or fewer, High with more."}};
+    DeviceTierThresholds& at = detection.thresholds;
+    for (const auto& number : numbers) {
+        if (!settingsui::beginRow((std::string("quality.device_detection.thresholds.") + number.key).c_str())) continue;
+        int& value = at.*number.field;
+        if (projectBeginSettingsRow(number.label, value != defaults.thresholds.*number.field)) value = defaults.thresholds.*number.field;
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        ImGui::InputInt((std::string("##") + number.key).c_str(), &value, 0, 0);
+        value = std::clamp(value, 0, number.most);
+        endSettingsRow(number.most == DeviceRules::MAX_CORES ? number.help : (std::string(number.help) + " " + memoryHelp).c_str());
+    }
+    if (settingsui::beginRow("quality.device_detection.thresholds.mobile_unknown")) {
+        if (projectBeginSettingsRow("Unknown Phone: No Memory Reported", at.mobileUnknown != defaults.thresholds.mobileUnknown))
+            at.mobileUnknown = defaults.thresholds.mobileUnknown;
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        int tier = (int)at.mobileUnknown;
+        if (textfit::combo("##MobileUnknown", &tier, tierLabels, DEVICE_TIER_COUNT)) at.mobileUnknown = (DeviceTier)tier;
+        endSettingsRow("The tier of a phone whose GPU nothing above knows and that does not say how much memory it has.");
+    }
+}
+
 void ProjectSettingsWindow::drawDeviceTierSettings() {
     const DeviceSettings defaults;
     DeviceSettings& d = m_deviceSettings;
@@ -3675,6 +3883,8 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
                            "textures of Lower Textures on Low Memory get a mip back.");
         }
     }
+
+    drawDeviceDetectionSettings();
 
     if (!settingsSection("Device Tiers")) return;
     if (settingsui::beginRow("quality.device_preset")) {
@@ -6487,21 +6697,6 @@ void ProjectSettingsWindow::drawAndroidSettings() {
 // ---- Native Plugins
 
 namespace {
-
-    // A text field over a std::string (grows with the text)
-    int growString(ImGuiInputTextCallbackData* data) {
-        if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
-            auto* text = static_cast<std::string*>(data->UserData);
-            text->resize(static_cast<size_t>(data->BufTextLen));
-            data->Buf = text->data();
-        }
-        return 0;
-    }
-
-    bool inputString(const char* id, std::string& text, const char* hint = nullptr) {
-        if (hint) return ImGui::InputTextWithHint(id, hint, text.data(), text.capacity() + 1, ImGuiInputTextFlags_CallbackResize, growString, &text);
-        return ImGui::InputText(id, text.data(), text.capacity() + 1, ImGuiInputTextFlags_CallbackResize, growString, &text);
-    }
 
     bool inputMultiline(const char* id, std::string& text, float height) {
         return ImGui::InputTextMultiline(id, text.data(), text.capacity() + 1, ImVec2(-helpMarkerWidth(), Theme::dpi(height)),

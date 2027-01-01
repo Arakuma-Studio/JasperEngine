@@ -185,6 +185,34 @@ async def test_device_tier_settings_with_undo(ed: Editor):
     await ed.check_error("set_project_settings", values={hot[0]: 5}, contains="10 to 100")
     await ed.call("undo", scope="project")
 
+    # which devices get which tier: the project's rules, the first that holds, then the engine's list
+    rules_key = "quality.device_detection.rules"
+    out = await ed.call("get_device_info", test={"gpu": "Adreno (TM) 650", "memory_mb": 3600, "cores": 8})
+    ed.check_eq((out["detected_tier"], out["rule"]), ("medium", "name"), "no rules: the engine's list")
+    ed.check(rules_key in out.get("next", ""), f"where the rules are: {out}")
+    rules = [{"platform": "web", "tier": "medium"}, {"gpu": "adreno 6[0-5]\\d", "memory_to_mb": 4096, "tier": "low"},
+             {"gpu": "650", "tier": "ultra"}, {"platform": "web", "cores_to": 4, "tier": "low"}]
+    await ed.call("set_project_settings", values={rules_key: rules})
+    ed.check_eq((await settings_of(ed, rules_key))[rules_key], rules, "read back as written")
+    out = await ed.call("get_device_info", test={"gpu": "Adreno (TM) 650", "memory_mb": 3600, "cores": 8})
+    ed.check_eq((out["detected_tier"], out["rule"]), ("low", "project"), out["reason"])
+    ed.check("project rule 2" in out["reason"], out["reason"])
+    ed.check_eq([r["rule"] for r in out["rule_problems"]], [4], "rule 1 takes every browser")
+    out = await ed.call("get_device_info", test={"gpu": "Adreno (TM) 650", "memory_mb": 7000})
+    ed.check_eq(out["detected_tier"], "ultra", out["reason"])
+    await ed.check_error("set_project_settings", values={rules_key: [{"tier": "low"}]}, contains="Forced Tier")
+    await ed.check_error("set_project_settings", values={rules_key: [rules[0], {"gpu": "adreno [", "tier": "low"}]}, contains="rule 2")
+    await ed.check_error("set_project_settings", values={rules_key: [{"gpu": "adreno", "ram": 4, "tier": "low"}]}, contains="cannot read")
+    await ed.check_error("get_device_info", test={"gpu": "Adreno", "platform": "any"}, contains="platform")
+    await ed.check_error("get_device_info", test={"gpu": "Adreno", "ram": 4096}, contains="test.ram")
+    await ed.check_error("get_device_info", test={"gpu": "Adreno", "memory_mb": "4 GB"}, contains="whole number")
+    await ed.call("undo", scope="project")
+    ed.check("rules" not in yaml.read_text(), "undone on disk")
+    await ed.call("set_project_settings", values={"quality.device_detection.thresholds.mobile_low_mb": 5000})
+    out = await ed.call("get_device_info", test={"gpu": "Some GPU 9000", "memory_mb": 4096})
+    ed.check_eq((out["detected_tier"], out["rule"]), ("low", "heuristic"), out["reason"])
+    await ed.call("undo", scope="project")
+
     # one resolution on every device, off by default; a scene decides for itself
     fixed = ("quality.fixed_resolution.height", "quality.fixed_resolution.width", "quality.fixed_resolution.filter",
              "quality.thermal_min_render_scale")

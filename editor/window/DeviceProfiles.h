@@ -6,6 +6,7 @@
 #include "System.h"
 #include "AppSettings.h"
 #include "device/Device.h"
+#include "device/PhoneTier.h"
 #include "math/EdgeInsets.h"
 #include "math/Rect.h"
 
@@ -48,13 +49,15 @@ namespace jasperengine::editor {
     const std::vector<DeviceProfile>& deviceProfiles();
     // whose quality defaults the device takes: iOS or Android
     jasperengine::Platform profilePlatform(const DeviceProfile& profile);
-    // the Device Tier the phone detects at startup (Device::detectTier); none for the Custom device
-    std::optional<DeviceTier> profileTier(const DeviceProfile& profile);
+    // the Device Tier the phone detects at startup, by the project's rules too; none for the Custom device
+    std::optional<PhoneTier> profileTier(const DeviceProfile& profile, const DeviceDetectionSettings& detection);
     // What Play simulates for the Game view's choices (device: the simulated phone, or nullptr). The
     // platform: the one chosen, else the phone's, else none. The tier: the one chosen, else the one an
     // exported game would apply there without a detected GPU: the project's Forced Tier of that platform,
     // else the phone's own; none on this computer without a Forced Tier
     DeviceSimulation gameViewSimulation(const GameViewSettings& settings, const DeviceProfile* device, const DeviceSettings& project);
+    // what the Game view says beside that tier when a real phone may get another one (PhoneTier::unsureRule), else ""
+    std::string gameViewTierNote(const GameViewSettings& settings, const DeviceProfile* device, const DeviceSettings& project);
     // nullptr when there is no profile of that id; "custom" is the Custom device
     const DeviceProfile* findDeviceProfile(const std::string& id);
     // the Custom device's profile (id "custom"), as last set: the Game view's CustomDeviceSettings
