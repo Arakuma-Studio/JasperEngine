@@ -7,6 +7,7 @@
 
 #include "../terrain/TerrainProjectFixture.h"
 
+#include "Out.h"
 #include "asset/EditedAssetFiles.h"
 #include "command/CommandGroup.h"
 #include "command/type/TerrainMapDeltaCmd.h"
@@ -305,6 +306,8 @@ protected:
         return window->scriptedStroke(scene->id, world, brush, {Vector3(20.0f, 0.0f, 20.0f)}, error);
     }
 
+    static Ray down(float x, float z) { return Ray(Vector3(x, 100.0f, z), Vector3(0.0f, -200.0f, 0.0f)); }
+
     // the stored texel under (20, 20), in tile (0, 0); empty while the World has no such map
     std::vector<uint8_t> texel(MapId map) {
         const TiledMapStore& store = runtime()->store();
@@ -372,7 +375,6 @@ TEST_F(TerrainWorldBrushTest, TheFirstStrokeMakesTheWorldsMap) {
 
 TEST_F(TerrainWorldBrushTest, TheMousePaintsAWorldWithNoMaps) {
     window->openForEntity(world, scene->id);
-    const auto down = [](float x, float z) { return Ray(Vector3(x, 100.0f, z), Vector3(0.0f, -200.0f, 0.0f)); };
     for (const auto& [mode, map] : {std::pair{TerrainBrushMode::PaintLayer, MapId{MapKind::Blend, 0}}, {TerrainBrushMode::PaintDensity, MapId{MapKind::Density, 0}},
                                     {TerrainBrushMode::CutHole, MapId{MapKind::Hole, 0}}, {TerrainBrushMode::Raise, MapId{MapKind::Height, 0}}}) {
         SCOPED_TRACE(static_cast<int>(mode));
@@ -399,6 +401,20 @@ TEST_F(TerrainWorldBrushTest, AStrokeOnAWorldThatIsNotRunningSaysSo) {
     std::string error;
     EXPECT_FALSE(stroke(TerrainBrushMode::PaintLayer, 1, error)) << "a stroke that painted nothing passes for one that did";
     EXPECT_NE(error.find("did not start"), std::string::npos) << error;
+
+    window->openForEntity(world, scene->id);
+    window->armBrush(TerrainBrushMode::PaintLayer);
+    for (int press = 0; press < 2; press++) {
+        const uint64_t cursor = Out::lastLogId();
+        EXPECT_FALSE(window->beginStroke(scene->scene, down(20.0f, 20.0f)));
+        EXPECT_FALSE(history()->hasOpenInteractive()) << "the press that failed holds an undo step open";
+        EXPECT_FALSE(window->paintStroke(scene->scene, down(21.0f, 20.0f)));
+        EXPECT_FALSE(window->paintStroke(scene->scene, down(22.0f, 20.0f)));
+        window->endStroke();
+        const std::vector<jasperengine::editor::LogEntry> said = Out::getLogsSince(cursor);
+        EXPECT_EQ(std::count_if(said.begin(), said.end(), [](const auto& entry) { return entry.message.find("did not start") != std::string::npos; }), 1)
+            << "once a press, with the reason";
+    }
     EXPECT_EQ(history()->position(), steps);
     EXPECT_EQ(plainMaps(), std::vector<std::string>());
 }

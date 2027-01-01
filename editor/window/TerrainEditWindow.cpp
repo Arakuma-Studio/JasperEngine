@@ -3245,6 +3245,8 @@ bool editor::TerrainEditWindow::beginStroke(Scene* scene, const Ray& ray){
     std::string error;
     if (!openMapStroke(sceneProject, entity, ref, stroke.effectiveMode, localPoint, pickedHeight, false, error)){
         Out::error("The Terrain brush painted nothing: %s", error.c_str());
+        // the rest of the drag finds no stroke
+        clearStroke();
         return false;
     }
     return paintMapStroke(sceneProject, localPoint);
