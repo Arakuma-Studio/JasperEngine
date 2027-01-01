@@ -60,6 +60,7 @@ namespace jasperengine::editor {
         bool asyncLoading = false;
         // project.yaml says which: a project from before new ones had it on does not (ProjectNotices)
         bool asyncLoadingChosen = false;
+        bool shaderBar = true;
     };
 
     // Project Settings > Player > Threading (project.yaml `threading:`): game.json's, which a game

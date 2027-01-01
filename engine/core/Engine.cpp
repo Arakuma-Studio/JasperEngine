@@ -2113,6 +2113,7 @@ void Engine::clearUnusedPools(){
     AnimationClipPool::clearUnused();
     AnimatorAssetPool::clearUnused();
     PhysicsMaterialPool::clearUnused();
+    PickCache::get().clearUnused();
 }
 
 void Engine::removeSubscriptionsByTag(const std::string& substring) {
@@ -3113,6 +3114,8 @@ void Engine::runFrame(bool draw){
     // memory the last-but-one frame allocated per frame goes back now
     memory::frameArena().beginFrame();
     frameIndex++;
+    // the picking trees of meshes gone 30 s ago
+    PickCache::get().collectDue();
     // job results posted for the main thread, then (single-thread mode) the queued jobs:
     // everything urgent, Background work for the pump budget
     jobs::drainMainQueue();

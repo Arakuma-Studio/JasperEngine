@@ -4582,6 +4582,7 @@ void editor::App::updateHubCreation() {
             // S94 F51: and imports an FBX of one top node as Unity does (Preserve Hierarchy off)
             models.collapseSingleRoot = true;
             project.models().setModelSettings(models);
+            project.settings().applyNewProjectSaveLocation();
             project.saveProject();
             project.writeVersionControlMetadata();
             const std::filesystem::path start = done.dir / (done.info.startScene + ".scene");

@@ -828,7 +828,8 @@ TEST(AndroidMinSdk, AStoredLevelBelowTheFloorLoadsUnchangedAndBuildsAtTheFloor) 
     EXPECT_EQ(androidnative::Configure().minSdk, 24u);
     TestTempDir dir("android-min-sdk");
     fs::create_directories(dir / "old" / "assets");
-    std::ofstream(dir / "old" / "project.yaml") << "name: Old\nassetsDir: assets\nandroid:\n  minSdk: 21\n  targetSdk: 30\n";
+    // (a Save Location, whose reminder would be a desktop build's own warning)
+    std::ofstream(dir / "old" / "project.yaml") << "name: Old\nassetsDir: assets\nsaveLocation: user_folder\nandroid:\n  minSdk: 21\n  targetSdk: 30\n";
     Project project;
     project.setSkipProjectLock(true);
     ASSERT_TRUE(project.loadProject(dir / "old", false));

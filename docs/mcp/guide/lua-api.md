@@ -980,13 +980,15 @@ if not ok then Log.warn("save failed: " .. err) end
 local state = Json.readFile("data://garden.json") or {coins = 0, plots = {}}
 ```
 
-Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; a prebuilt
-desktop player its working directory (`run_build`'s: the build's folder); desktop Compile
-builds a per-user folder named by Project Settings `player.saved_data.save_folder` (the first
-desktop build stores the identifier, else the project's name): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`), Windows
-`%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (`SaveGame` slots and
-`UserSettings.xml` of the game's prebuilt builds are copied over once; other files they
-wrote are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
+Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; a desktop
+game with Project Settings `player.saved_data.save_location` `user_folder` (new projects), and
+every desktop Compile build, a per-user folder; a prebuilt desktop player of a project that
+has not chosen, its working directory (`run_build`'s: the build's folder). The per-user folder
+is named by Project Settings `player.saved_data.save_folder` (the first desktop build stores
+the identifier, else the project's name): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`),
+Windows `%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (`SaveGame` slots and
+`UserSettings.xml` of the game's prebuilt builds are copied over once; other files they wrote
+are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
 
 Web: files persist in IndexedDB. `File.writeText`, `Json.writeFile` and `File.remove` store
 within half a second (and when the tab is hidden); `System.syncFileSystem()` stores now.
@@ -1319,7 +1321,8 @@ Component path fields (`AudioSource.filename`, `Model.filename`...) stay plain s
 `getSceneId(name)`, `getSceneName(id)`, `getSceneNames()`, `getScenePtr(id)`,
 `clearAll()`. Properties (ro unless noted): `sceneCount`, `currentSceneId`,
 `currentSceneName`, `loadPending`, `loadingSceneId`, `loading`, `loadingProgress`,
-`loadingDelay` (rw), `loadingTimeout` (rw), `persistentScene` (the DontDestroyOnLoad scene, nil
+`loadingDelay` (rw), `loadingTimeout` (rw), `shaderLoadingBar` (rw, the bar of a
+Windows game whose load compiles shaders), `persistentScene` (the DontDestroyOnLoad scene, nil
 until the first `DontDestroyOnLoad`). `moveGameObjectToScene(obj, scene)` (2.8.1).
 With a loading scene (Project Settings > Loading), it covers the game's start scene too: the start
 loads under it from the first frame, so the loading scene's scripts start first.
@@ -4079,7 +4082,8 @@ previews), `randomStart` (each new run starts at a random point of one cycle, ov
 `startOffset`: copies of a looping tween or Animation stop moving in lockstep; the same every
 playthrough), `weight`; `setTarget(gameObjectOrEntity)`. A child of an Animation keeps its own
 offset across the Animation's loops; a Particle System's controller ignores both (its Start Delay
-and Prewarm do that).
+and Prewarm do that). A Sprite Animation with Loop off plays once in an Animation, and once in each
+turn of a looping one, then holds its last frame.
 `stop()` also cancels a `start()` asked for earlier in the same frame.
 
 Tween (Action): rw `duration`, `loop`, `pingPong` (forward and then back, in twice the

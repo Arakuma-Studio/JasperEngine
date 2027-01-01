@@ -169,6 +169,11 @@ namespace jasperengine{
 		std::vector<Entity> animationChildEntities(const AnimationComponent& animcomp);
 		void animationStopChildren(const std::vector<Entity>& children);
 		void animationPauseChildren(const std::vector<Entity>& children);
+		// a sprite animation, or a particle system's controller, with Loop off
+		bool isOneShotAction(Entity entity);
+		// starts the one-shot actions the animation's time reached, once per pass; false when a
+		// callback removed the animation
+		bool animationStartOneShots(Entity entity);
 		void animationApplyEnd(const AnimationComponent& animcomp, float time, int depth = 0);
 
 		// Sprite action functions

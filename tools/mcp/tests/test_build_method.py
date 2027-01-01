@@ -395,6 +395,12 @@ async def test_prebuilt_web_carries_plugins(ed: Editor):
     write(ed.project / "plugins" / "native" / "web" / "poki.js", "JasperNative.register('Poki', {start: function () {}});\n")
     sdk = "https://game-cdn.poki.com/scripts/v2/poki-sdk.js"
     await ed.call("set_project_settings", values={"web.script_urls": [sdk]})
+    # Clamp to Border, which a browser draws as Clamp to Edge: named by the build
+    scene = (await ed.call("list_scenes"))["selected_scene_id"]
+    write(ed.project / "assets" / "decal.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>\n')
+    decal = (await ed.call("create_entity", scene=scene, type="sprite", name="Border Decal", values={"mesh": {"submeshes[0].material.baseColorTexture": "assets/decal.svg"}}))["entity_id"]
+    await ed.call("set_texture_settings", scene=scene, entity=decal, component="mesh", property="submeshes[0].material.baseColorTexture", wrap_v="clamp_to_border")
+    await ed.call("save_project")
     try:
         platform = (await ed.call("get_build_info"))["platforms"]["web"]
         ed.check_eq(platform["method"], "prebuilt", f"{platform}")
@@ -404,6 +410,9 @@ async def test_prebuilt_web_carries_plugins(ed: Editor):
         ed.check_eq(r["status"], "succeeded", f"{r}")
         ed.check_eq(r["result"]["method_used"], "prebuilt")
         ed.check(any("web.script_urls" in item for item in r["result"]["carried"]), f"{r['result']['carried']}")
+        border = [n for n in r["result"].get("notes", []) if "Clamp to Border" in n]
+        ed.check(len(border) == 1 and "Border Decal" in border[0], f"one note names the GameObject: {r['result'].get('notes')}")
+        ed.check("Clamp to Border" not in str(r["result"].get("warnings")), "a note, not a warning")
         html = (out / "index.html").read_text()
         stub, sdk_at, plugin, loader = (html.find("window.JasperNative"), html.find(f'<script src="{sdk}">'),
                                         html.find('<script src="plugins/poki.js">'), html.find("player-loader.js"))
@@ -412,6 +421,8 @@ async def test_prebuilt_web_carries_plugins(ed: Editor):
         ed.check_eq((out / "plugins" / "poki.js").read_text(), (ed.project / "plugins" / "native" / "web" / "poki.js").read_text())
     finally:
         await ed.call("set_project_settings", values={"web.script_urls": []})
+        await ed.call("delete_entities", scene=scene, entities=[decal])
+        await ed.call("save_project")
         shutil.rmtree(ed.project / "plugins", ignore_errors=True)
 
 

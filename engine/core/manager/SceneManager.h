@@ -114,6 +114,10 @@ namespace jasperengine {
         static size_t loadingCount;
         // getShaderWorkStamp at the last progress
         static uint64_t loadingShaderWork;
+        // the shaders that had failed to compile when the load began
+        static uint64_t loadingFailedCompiles;
+        static bool shaderLoadingBarOn;
+        static float shaderLoadingBar;
         // a switch whose left scenes' texture decodes stop after the new scenes' first update
         static bool cancelLeftLoads;
         static double loadingProgressTime;
@@ -157,6 +161,10 @@ namespace jasperengine {
         static void startLoading(uint32_t id);
         static void resetLoadProgress();
         static bool isLoadProgressing(size_t loaded, double now);
+        // the seconds without progress this load waits now
+        static double getLoadPatience();
+        static void updateShaderLoadingBar();
+        static void resetShaderLoadingBar();
         // the first objects of the current stack still loading, by name
         static std::string describeStillLoading(size_t notLoaded);
         static void getLoadCount(uint32_t id, size_t& loaded, size_t& total);
@@ -221,9 +229,18 @@ namespace jasperengine {
 
         // Seconds without load progress (no object finishing, no shader or pipeline made, no texture
         // decoding; the app's paused frames do not count) before a load stops waiting: the scenes are
-        // shown, what is left goes on loading.
+        // shown, what is left goes on loading. While a shader compiles from source (Direct3D 11, seconds
+        // for a large one) it is at least SHADER_COMPILE_TIMEOUT, until one of the load's fails.
+        static constexpr double SHADER_COMPILE_TIMEOUT = 60.0;
         static void setLoadingTimeout(float seconds);
         static float getLoadingTimeout();
+
+        // Project Settings > Player > Shader Loading Bar: a player on Direct3D 11 draws a bar over a
+        // load that has compiled shaders for 2 s, unless a loading scene or a Transition covers it.
+        static void setShaderLoadingBarEnabled(bool enabled);
+        static bool isShaderLoadingBarEnabled();
+        // The bar to draw over this frame, from 0 to 1; negative: none.
+        static float getShaderLoadingBar();
         // The app is back from a pause (Engine): the timeout counts from now, not from the last frame
         // before the pause (a backgrounded app may run none).
         static void restartLoadTimeout();

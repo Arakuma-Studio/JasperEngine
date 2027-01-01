@@ -348,8 +348,12 @@ namespace jasperengine::editor {
         std::set<uint32_t> shippedScenes;
         bool prepareBuildProfile();
         bool prepareBuildProfileSettings();
-        // The first desktop build stores the name its players' data folder has, the one this build ships
+        // The first desktop build stores the name its players' data folder has, the one this build ships; the first
+        // compiled one, while Save Location is not chosen, that there was one
         void keepSaveFolder();
+        // Whether the method chosen, or what the project holds, compiles this build (Auto with no player installed
+        // may compile too: runPlayerBuild decides that)
+        bool isCompiledBuild() const;
         bool savesInDesktopFolder() const;
         // S103 R22: the drop-in native plugins merged into `settings` (made by prepareBuildProfile on
         // the main thread): what the plugin folders contribute, their Gradle modules and config files
@@ -746,6 +750,9 @@ namespace jasperengine::editor {
         // What to know before a release, when the stored folder came from the project's name and the game has an
         // identifier since: another game of that name shares it. Empty: nothing
         static std::string saveFolderNotice(const Project& settings);
+        // The reminder of each desktop build while Save Location is not chosen; hidesSaves: a prebuilt build of a
+        // project that made compiled ones. Empty: it is chosen
+        static std::string saveLocationNotice(const Project& settings, bool hidesSaves);
         // Whether a project file (project-relative) ships in the lua or the assets tree, by the rules
         // copyLua and copyAssets walk with: below the Lua root or the assets root, outside their
         // non-asset top-level folders and the test root, never an editor-only script nor a match of

@@ -179,6 +179,10 @@ namespace jasperengine { namespace particles {
         // stops emitting; clear also removes the particles
         void stop(bool clear);
         void restart();
+        // The emission begins again, Start Delay and bursts included, as at a looping effect's next
+        // cycle; the living particles stay. A stopped system waits for its play. false: an Analytic
+        // effect with living particles cannot (one clock places them all)
+        bool restartEmission();
         // removes the particles and trails (its children's too), the clocks and the emission
         // going on as they were (Unity's Clear)
         void clear();

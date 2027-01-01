@@ -27,6 +27,7 @@ final class JasperAudioFocus {
 	private static final int FULL = 0;
 	private static final int LOWERED = 1;
 	private static final int LOST = 2;
+	private static final int REFUSED = 3;
 
 	// (the UI thread's) what is asked for now: an AudioFocusRequest from API 26 on, else the listener
 	private static AudioManager manager;
@@ -39,11 +40,14 @@ final class JasperAudioFocus {
 	@SuppressWarnings("deprecation")
 	static void ask(Activity activity, int choice) {
 		try {
+			// (audioFocus is set once, by the answer: the game thread reads it, and asking again during a call
+			// must not sound for a moment)
 			giveBack();
-			JasperPlatform.audioFocus = FULL;
-			if (choice == NONE) return;
-			manager = (AudioManager) activity.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
-			if (manager == null) return;
+			manager = choice == NONE ? null : (AudioManager) activity.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
+			if (manager == null) {
+				JasperPlatform.audioFocus = FULL;
+				return;
+			}
 			listener = new AudioManager.OnAudioFocusChangeListener() {
 				@Override
 				public void onAudioFocusChange(int change) {
@@ -57,8 +61,10 @@ final class JasperAudioFocus {
 			final int gain = choice == LOWER_OTHERS ? AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK : AudioManager.AUDIOFOCUS_GAIN;
 			final int answer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? Request.ask(gain)
 					: manager.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, gain);
-			// refused or put off: a call is on, and the game is silent until the focus comes
-			if (answer != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) JasperPlatform.audioFocus = LOST;
+			// not granted: a call is on, and the game is silent. Put off, the listener hears when it ends; refused,
+			// nobody tells, and the engine asks again (AudioSystem::retryFocus)
+			JasperPlatform.audioFocus = answer == AudioManager.AUDIOFOCUS_REQUEST_GRANTED ? FULL
+					: answer == AudioManager.AUDIOFOCUS_REQUEST_FAILED ? REFUSED : LOST;
 		} catch (RuntimeException e) {
 			Log.w(TAG, "audio focus: " + e);
 			JasperPlatform.audioFocus = FULL;

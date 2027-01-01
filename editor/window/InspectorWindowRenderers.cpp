@@ -342,6 +342,14 @@ void editor::InspectorWindow::drawTextureSettingsPopup(const char* popupId, Comp
 
     endTable();
 
+    if (current->getWrapU() == TextureWrap::CLAMP_TO_BORDER || current->getWrapV() == TextureWrap::CLAMP_TO_BORDER){
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 20.0f * ImGui::GetFontSize());
+        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Browsers, Android and older iPhones draw "
+                           "Clamp to Border as Clamp to Edge. An empty border in the image looks the same everywhere.");
+        ImGui::PopTextWrapPos();
+        UIProbe::item("texset.border.note");
+    }
+
     if (isSvg){
         beginTable(cpType, getLabelSize("Alpha Border"), "texsettings_svg_" + id);
 
