@@ -312,6 +312,8 @@ TEST_F(TestScriptEvents, DataTransferEndsInsideItsOwnEvents){
             });
             const uint64_t end = document->getElementById("src").addEventListener("dragend", [&](UIEvent&){ ends++; });
             test.use();
+            // (what a pointer's drag leaves goes with the next update)
+            update();
             EXPECT_TRUE(ended);
             EXPECT_EQ(ends, 1);
             EXPECT_EQ(DragDropSession::programmaticActive(), next);
