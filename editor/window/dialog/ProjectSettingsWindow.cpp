@@ -2063,11 +2063,13 @@ void ProjectSettingsWindow::drawPlayerSettings() {
             }
 
             if (settingsui::beginRow("player.async_loading")) {
-                if (projectBeginSettingsRow("Async Loading", loading.asyncLoading != defaults.asyncLoading)) {
-                    loading.asyncLoading = defaults.asyncLoading;
+                // on in new projects; a project without the key has it off
+                if (projectBeginSettingsRow("Async Loading", !loading.asyncLoading)) {
+                    loading.asyncLoading = true;
                 }
                 ImGui::Checkbox("##AsyncLoading", &loading.asyncLoading);
-                endSettingsRow("Exported games load resources on worker threads. The editor always does.");
+                endSettingsRow("Load scenes, models, textures and sounds in the background, in Play and in exported games: objects appear once loaded. "
+                               "Off, the game pauses for each load.");
             }
 
             if (settingsui::beginRow("player.shader_loading_bar")) {

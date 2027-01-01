@@ -6172,6 +6172,7 @@ void editor::Project::Impl::cleanupPlaySession(const std::shared_ptr<PlaySession
     if (!session) {
         return;
     }
+    if (Engine::isAsyncLoadingOutsideGame()) endPlayLoading();
 
     std::vector<PlayRuntimeScene> runtimeScenes;
     {
@@ -7920,6 +7921,21 @@ void editor::Project::deleteSceneProject(SceneProject* sceneProject){
     sceneProject->missingPrefabs.clear();
 }
 
+// Project Settings > Player > Async Loading as the exported game starts with it (GameRunner), so a
+// load that stalls the game stalls Play too. What the editor loads meanwhile stays in the background
+void editor::Project::Impl::beginPlayLoading() {
+    // a host that loads in the call (a test) keeps doing so
+    if (!Engine::isAsyncLoading()) return;
+    Engine::setAsyncLoadingOutsideGame(true);
+    Engine::setAsyncLoading(loadingSettings.asyncLoading);
+}
+
+void editor::Project::Impl::endPlayLoading() {
+    // a game may have turned it off
+    Engine::setAsyncLoading(true);
+    Engine::setAsyncLoadingOutsideGame(false);
+}
+
 void editor::Project::Impl::resetEngineConfigs(bool executeViewChanged) {
     Engine::setScalingMode(Scaling::NATIVE);
     Engine::setDefaultTextureFilter(TextureFilter::LINEAR);
@@ -7942,8 +7958,7 @@ void editor::Project::Impl::resetEngineConfigs(bool executeViewChanged) {
     // a game's VisualEffect.reduceFlashing lasts as long as its Play
     VisualEffect::setReduceFlashing(ProjectSettings::defaultVfxReduceFlashing);
     Engine::setSimulationHeld(false);
-    // a game may have turned it off
-    Engine::setAsyncLoading(true);
+    endPlayLoading();
     // T5 R21, R66: a game's choice lasts as long as its Play
     Engine::resetFoliageQuality();
     Engine::resetFoliageDistanceScale();
@@ -9067,6 +9082,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
                     Out::warning("%s", audioError.c_str());
                 }
             }
+            // ... and loads assets in the background, in Play and exported (off without the key)
+            loadingSettings.asyncLoading = loadingSettings.asyncLoadingChosen = true;
             facade().openAssetDatabase();
             if (watchFiles) HotReloadService::get().startWatching(facade());
             startProjectFileList();
@@ -14194,7 +14211,7 @@ void editor::Project::Impl::runPlayStartup(const std::shared_ptr<PlaySession>& s
                 Engine::setTextureStrategy(textureStrategy);
                 Engine::systemViewChanged();
 
-                // asyncLoading is only for exports, the editor always loads asynchronously
+                beginPlayLoading();
                 if (facade().getScene(loadingSettings.sceneId)) {
                     SceneManager::setLoadingScene(loadingSettings.sceneId);
                 }

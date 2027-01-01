@@ -323,7 +323,7 @@ MB on desktops, 8 on mobile, 6 on the web) is how much of their data a frame upl
 - a second update of the same resource in one frame waits for the next (sokol's rule);
 - the cleanups that free a load's pixels run after the upload that reads them.
 
-Objects loaded on the main thread (Async Loading off, the players' default) share the frame's
+Objects loaded on the main thread (Async Loading off, as in projects from before it was on by default) share the frame's
 bytes, the queue's uploads counted first: the textures and buffers of the meshes, the textures of
 the UI elements, points and sky, and the images of HTML UI documents. Past them an object's load
 waits for the next frame, as for a texture still loading, and the files of the textures that wait

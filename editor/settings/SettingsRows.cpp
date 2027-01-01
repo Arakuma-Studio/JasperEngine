@@ -1722,7 +1722,7 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
-        add(boolField("player.async_loading", "Load the start scene asynchronously behind the loading scene.",
+        add(boolField("player.async_loading", "Load scenes, models, textures and sounds in the background, in Play and exported games; off: the game pauses for each load.",
                       [](Project& p) -> bool& { return p.settings().getLoadingSettings().asyncLoading; }));
         add(boolField("player.shader_loading_bar", "Windows games on Direct3D 11: a plain progress bar over a scene load that has compiled shaders for 2 s; never over a loading scene.",
                       [](Project& p) -> bool& { return p.settings().getLoadingSettings().shaderBar; }));

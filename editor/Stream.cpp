@@ -3665,7 +3665,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (loading.sceneId != defaults.sceneId) loadingNode["sceneId"] = loading.sceneId;
         if (loading.delay != defaults.delay) loadingNode["delay"] = loading.delay;
         if (loading.timeout != defaults.timeout) loadingNode["timeout"] = loading.timeout;
-        if (loading.asyncLoading != defaults.asyncLoading) loadingNode["asyncLoading"] = loading.asyncLoading;
+        if (loading.asyncLoading || loading.asyncLoadingChosen) loadingNode["asyncLoading"] = loading.asyncLoading;
         if (loading.shaderBar != defaults.shaderBar) loadingNode["shaderBar"] = loading.shaderBar;
         if (loadingNode.size()) root["loading"] = loadingNode;
     }
@@ -4987,7 +4987,10 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         if (loadingNode["sceneId"]) loading.sceneId = YamlNumbers::as<uint32_t>(loadingNode["sceneId"]);
         loading.delay = std::max(0.0f, decodeFinite(loadingNode["delay"], loading.delay));
         loading.timeout = std::max(0.0f, decodeFinite(loadingNode["timeout"], loading.timeout));
-        if (loadingNode["asyncLoading"]) loading.asyncLoading = YamlNumbers::as<bool>(loadingNode["asyncLoading"]);
+        if (loadingNode["asyncLoading"]) {
+            loading.asyncLoading = YamlNumbers::as<bool>(loadingNode["asyncLoading"]);
+            loading.asyncLoadingChosen = true;
+        }
         if (loadingNode["shaderBar"]) loading.shaderBar = YamlNumbers::as<bool>(loadingNode["shaderBar"]);
     }
 

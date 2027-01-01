@@ -9,7 +9,9 @@
 #include "Engine.h"
 #include "Scene.h"
 #include "io/AssetIOService.h"
+#include "io/StrippedAssets.h"
 #include "object/Model.h"
+#include "pool/TextureDataPool.h"
 #include "subsystem/MeshSystem.h"
 #include "thread/ResourceProgress.h"
 
@@ -20,6 +22,7 @@
 
 #include <fstream>
 #include <iterator>
+#include <optional>
 
 namespace AsyncModelLoadTest_cpp {
 
@@ -131,6 +134,57 @@ TEST(AsyncModelLoad, ALoadAGameObjectWaitsForIsNeverCollected){
     EXPECT_FALSE(component.needUpdateModel);
     EXPECT_EQ(component.loadedFilename, MeshSystem::getModelFilenameKey(file));
     EXPECT_FALSE(buildOpen("waited_model.gltf"));
+}
+
+// The editor's Play with Async Loading off: a Model of the game and its image load on the update that asks,
+// as in the exported game, and leave no load behind; the editor's own Model beside it waits for its job
+TEST(AsyncModelLoad, AGamesModelAndItsImageLoadInTheCallInPlay){
+    const std::string source = JASPER_TEST_REPO_DIR "/tools/fixtures/shader-library/assets/models/";
+    TempDir dir;
+    dir.write("normal.png", asyncModelLoadReadFile(source + "normal.png"));
+    const std::string box = asyncModelLoadReadFile(source + "bumpy_box.gltf");
+    ASSERT_FALSE(box.empty());
+
+    AsyncModelLoadAsyncLoadingScope async;
+    Engine::setAsyncLoading(false);
+    Engine::setAsyncLoadingOutsideGame(true);
+    for (const bool inGame : {true, false}){
+        const std::string file = dir.write(inGame ? "game_box.gltf" : "editor_box.gltf", box).generic_string();
+        Scene scene;
+        Model model(&scene);
+        const Entity entity = model.getEntity();
+        std::shared_ptr<MeshSystem> meshSystem = scene.getSystem<MeshSystem>();
+        ModelComponent& component = scene.getComponent<ModelComponent>(entity);
+        component.filename = file;
+        component.needUpdateModel = true;
+        {
+            std::optional<StrippedAssets::GameScope> game;
+            if (inGame) game.emplace();
+            // the background slot is taken: a load that needs it can't end here
+            meshSystem->update(0);
+        }
+        EXPECT_EQ(scene.getComponent<ModelComponent>(entity).needUpdateModel, !inGame);
+        EXPECT_EQ(meshSystem->isAsyncModelLoadPending(entity, file), !inGame);
+        if (!inGame){
+            async.background.drain();
+            meshSystem->update(0);
+            EXPECT_FALSE(scene.getComponent<ModelComponent>(entity).needUpdateModel);
+        }
+        int images = 0;
+        auto meshes = scene.getComponentArray<MeshComponent>();
+        for (size_t i = 0; i < meshes->size(); i++){
+            MeshComponent& mesh = meshes->getComponentFromIndex(i);
+            for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
+                const Texture& normal = mesh.submeshes[s].material.normalTexture;
+                if (normal.empty()) continue;
+                images++;
+                EXPECT_GT(normal.getWidth(), 0u);
+                EXPECT_FALSE(TextureDataPool::isLoading(normal.getId()));
+            }
+        }
+        EXPECT_GT(images, 0);
+    }
+    Engine::setAsyncLoadingOutsideGame(false);
 }
 
 }  // namespace AsyncModelLoadTest_cpp
