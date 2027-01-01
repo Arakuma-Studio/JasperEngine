@@ -20,6 +20,7 @@
 #include "shadercost/HalfPrecisionProbe.h"
 #include "shadercost/ShaderCostTargets.h"
 #include "shadercost/ShaderPreviewScene.h"
+#include "subsystem/RenderSystem.h"
 #include "texture/Framebuffer.h"
 
 #include <algorithm>
@@ -311,6 +312,17 @@ const char* verdictName(CompareVerdict verdict) {
         case CompareVerdict::Revert: return "revert";
     }
     return "revert";
+}
+
+ShaderKey comparedVariant(ShaderKey key) {
+    const std::string name = ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key));
+    const std::vector<std::string> features = ShaderReference::getFeatures(name);
+    if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || sourceOf(key) != ShaderSource::Project ||
+        std::any_of(features.begin(), features.end(), ShaderReference::isBlendDefine))
+        return key;
+    // the manifest's features alone pass it, and a fork of Lit has no manifest: the engine's defines go back in
+    const std::string blended = RenderSystem::withEngineDefines(ShaderReference::getColorVariantReference(name, {}, MaterialBlendMode::AUTO), features);
+    return ShaderPool::getShaderKey(ShaderType::MESH, ShaderPool::getPropertiesFromKey(key), ShaderPool::registerCustomShader(blended));
 }
 
 CompareCost compareCost(const std::string& gpu, CostStage stage, size_t variant, const ShaderStageCost* before, const ShaderStageCost* after) {
@@ -1101,13 +1113,7 @@ std::shared_ptr<ShaderComparison> ShaderComparison::start(Project* project, cons
         return comparison;
     };
     if (request.shaders.empty()) return refuse("There is no shader to compare.");
-    // one asked for by name has no material: it blends as its manifest says, as the preview draws it
-    for (ShaderKey& key : d.request.shaders) {
-        const std::string name = ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key));
-        const std::vector<std::string> features = ShaderReference::getFeatures(name);
-        if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || sourceOf(key) != ShaderSource::Project || std::any_of(features.begin(), features.end(), ShaderReference::isBlendDefine)) continue;
-        key = ShaderPool::getShaderKey(ShaderType::MESH, ShaderPool::getPropertiesFromKey(key), ShaderPool::registerCustomShader(ShaderReference::getColorVariantReference(name, {}, MaterialBlendMode::AUTO)));
-    }
+    for (ShaderKey& key : d.request.shaders) key = comparedVariant(key);
     const std::string base = shaderBase(request.shaders.front());
     for (ShaderKey key : request.shaders) {
         if (sourceOf(key) != ShaderSource::Project)
@@ -1119,11 +1125,15 @@ std::shared_ptr<ShaderComparison> ShaderComparison::start(Project* project, cons
                       " at most, by the entity that draws with it.");
     d.type = ShaderPool::getShaderTypeFromKey(request.shaders.front());
     report.shader = base;
-    for (ShaderKey key : request.shaders) {
-        // the variant without the shader's name, which is the same for all
+    const auto featuresOf = [](ShaderKey key) { return ShaderReference::getFeatures(ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key))); };
+    const std::vector<std::string> firstFeatures = featuresOf(d.request.shaders.front());
+    const bool sameFeatures = std::all_of(d.request.shaders.begin(), d.request.shaders.end(), [&](ShaderKey key) { return featuresOf(key) == firstFeatures; });
+    for (ShaderKey key : d.request.shaders) {
+        // the variant without what is the same for all: the shader's name, and its features when none differ
         std::string spec;
         const std::string text = ShaderPool::getShaderStr(d.type, ShaderPool::getPropertiesFromKey(key));
-        report.variants.push_back(ShaderPool::getShaderCliSpec(text, spec) ? spec : text);
+        if (!ShaderPool::getShaderCliSpec(text, spec)) spec = text;
+        report.variants.push_back(sameFeatures ? spec : ShaderReference::withFeatures(spec, featuresOf(key)));
     }
     const bool mesh = d.type == ShaderType::MESH, effect = d.type == ShaderType::UI_EFFECT;
     report.view = request.view.value_or(mesh ? CompareView::Preview : effect ? CompareView::None : CompareView::Scene);

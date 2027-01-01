@@ -387,9 +387,22 @@ async def test_compare_in_a_scene(ed: Editor):
     await written(ed, "Seen", stripes(WAVE))
     baked = await compare(ed, scene=scene, entity=cube, compare_to=scaled, view="scene")
     ed.check_eq((baked["images"]["failed"], baked["images"]["worst"]["noise_255"]), (0, 0.0), f"a property made a constant: {baked}")
+    # a fork of Lit has no manifest to name the engine's defines: what is measured is what the scene draws with,
+    # and the preview draws that one too
+    await ed.call("set_properties", scene=scene, entity=cube, values={"mesh": {"customShader": ""}})
+    fork = await ed.call("fork_shader", target="component", entity=cube, scene=scene, name="Mine", fork_includes=True)
+    source = (ed.project / fork["frag_path"]).read_text()
+    for quality, view in (("high", "none"), ("standard", "preview")):
+        await ed.call("set_scene_settings", scene=scene, settings={"lit_quality": quality})
+        drawn = (await ed.call("analyze_shader", scene=scene, entity=cube))["shaders"][0]
+        source += "// the same\n"
+        await ed.call("write_file", path=fork["frag_path"], content=source)
+        same = await compare(ed, scene=scene, entity=cube, compare_to=drawn["snapshot"], view=view)
+        before = next(c["before"] for c in same["costs"] if (c["gpu"], c["stage"]) == ("Mali-G57", "fragment"))
+        ed.check_eq((before, why(same) - {"not_looked_at"}), (drawn["cycles"], {"not_cheaper"}), f"{quality}: {drawn['variant']} {same}")
     # nothing to see is no proof of anything
     await ed.call("set_properties", scene=scene, entity=cube, values={"transform": {"position": [0, 0, 5000]}})
-    await ed.check_error("analyze_shader", {"scene": scene, "entity": cube, "compare_to": snapshot, "view": "scene"}, contains="shows nothing", timeout=600)
+    await ed.check_error("analyze_shader", {"scene": scene, "entity": cube, "compare_to": drawn["snapshot"], "view": "scene"}, contains="shows nothing", timeout=600)
 
 
 async def test_a_thumbnail_never_shows_the_other_version(ed: Editor):

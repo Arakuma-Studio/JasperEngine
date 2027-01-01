@@ -67,6 +67,10 @@ namespace jasperengine::editor::shadercost {
     };
     inline constexpr size_t kCompareVariants = 8;
 
+    // The variant that is measured and drawn for a mesh shader of the project: one asked for by name has no material, and
+    // blends as its manifest says. What a scene draws comes back as it is, with the engine's own defines.
+    ShaderKey comparedVariant(ShaderKey key);
+
     // One stage of one variant on one GPU, before and after, read from the same basis (CostBasis)
     struct CompareCost {
         std::string gpu;

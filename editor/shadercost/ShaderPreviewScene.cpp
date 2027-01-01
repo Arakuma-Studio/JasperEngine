@@ -22,6 +22,7 @@
 #include "shadercost/ShaderCostTargets.h"
 #include "subsystem/MeshSystem.h"
 #include "texture/Framebuffer.h"
+#include "texture/MaterialPbr.h"
 #include "texture/TextureData.h"
 #include "texture/TexturePrepare.h"
 #include "util/Angle.h"
@@ -363,6 +364,9 @@ ShaderPreviewScene::ShaderPreviewScene(Project* project, ShaderKey key, const st
     d.camera->setPosition(0.0f, 0.0f, 3.0f);
     d.camera->setTarget(0.0f, 0.0f, 0.0f);
     d.scene->setCamera(d.camera.get());
+
+    const std::vector<std::string> features = ShaderReference::getFeatures(shader);
+    d.scene->setLitQuality(std::find(features.begin(), features.end(), MaterialPbr::LIT_QUALITY_DEFINE) != features.end() ? LitQuality::HIGH : LitQuality::STANDARD);
 
     if (bits & (kLightsBit | kVertexLightsBit)) {
         d.sun = std::make_unique<Light>(d.scene);

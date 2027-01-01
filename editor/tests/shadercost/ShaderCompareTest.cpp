@@ -145,6 +145,50 @@ TEST(ShaderCompare, WhatIsNotKept) {
     }
 }
 
+// What a scene draws is what is measured: the engine's defines are in no manifest, and a fork of Lit has none
+TEST(ShaderCompare, AForkKeepsTheDefinesItDrawsWith) {
+    ShaderManifests::setForkReader([](const std::string& path, std::string& content) {
+        content = path.find("glow") == std::string::npos ? "#version 450\nvoid main() {}\n"
+                                                         : "#version 450\n// @shader mesh\n// @state blend=additive\n// @feature RIM \"Rim\" default=on\nvoid main() {}\n";
+        return path == "shaders/lit.frag" || path == "shaders/glow.frag";
+    });
+    const auto variantOf = [](const std::string& name, ShaderType type = ShaderType::MESH) {
+        const ShaderKey key = comparedVariant(ShaderPool::getShaderKey(type, 5, ShaderPool::registerCustomShader(name)));
+        EXPECT_EQ(ShaderPool::getPropertiesFromKey(key), 5u) << name;
+        return ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key));
+    };
+    struct Variant {
+        const char* asked;
+        const char* measured;
+    };
+    const Variant variants[] = {
+        {"shaders/lit", "shaders/lit"},
+        {"shaders/lit#USE_LIT_QUALITY", "shaders/lit#USE_LIT_QUALITY"},
+        {"shaders/lit#FOG_SLICES,PBR_CLEARCOAT,USE_AREA_LIGHTS,USE_LIT_QUALITY", "shaders/lit#FOG_SLICES,PBR_CLEARCOAT,USE_AREA_LIGHTS,USE_LIT_QUALITY"},
+        // by name alone: as its manifest says
+        {"shaders/glow", "shaders/glow#BLEND_ADDITIVE,RIM"},
+        {"shaders/glow#FOG_SLICES", "shaders/glow#BLEND_ADDITIVE,FOG_SLICES,RIM"},
+        {"shaders/glow#BLEND_NONE", "shaders/glow#BLEND_NONE"},
+        {"library:unlit", "library:unlit"},
+    };
+    for (const Variant& variant : variants) EXPECT_EQ(variantOf(variant.asked), variant.measured);
+    EXPECT_EQ(variantOf("shaders/glow", ShaderType::UI), "shaders/glow") << "no mesh shader";
+
+    // two that differ in nothing else have two names in the answer
+    ShaderCompareRequest request;
+    for (const char* name : {"shaders/lit#USE_LIT_QUALITY", "shaders/lit#PBR_CLEARCOAT,USE_LIT_QUALITY"})
+        request.shaders.push_back(ShaderPool::getShaderKey(ShaderType::MESH, 0, ShaderPool::registerCustomShader(name)));
+    request.compareTo = "s000000000000";
+    request.view = CompareView::None;
+    const std::shared_ptr<ShaderComparison> comparison = ShaderComparison::start(nullptr, request);
+    const std::vector<std::string> names = comparison->report().variants;
+    comparison->cancel();
+    ASSERT_EQ(names.size(), 2u);
+    EXPECT_NE(names[0].find("#USE_LIT_QUALITY"), std::string::npos) << names[0];
+    EXPECT_NE(names[1].find("#PBR_CLEARCOAT,USE_LIT_QUALITY"), std::string::npos) << names[1];
+    ShaderManifests::setForkReader(nullptr);
+}
+
 // Loops counted at another maximum: the cycles alone are never a gain, and never a keep
 TEST(ShaderCompare, AnotherLoopMaximum) {
     using Loops = std::vector<ShaderLoop>;
