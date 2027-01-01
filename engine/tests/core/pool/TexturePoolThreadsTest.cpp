@@ -30,7 +30,9 @@
 
 #include "AssetIORetryClock.h"
 #include "AsyncReceipts.h"
+#include "BackgroundSlots.h"
 #include "GpuEnvironment.h"
+#include "JobsTestUtil.h"
 #include "LogCapture.h"
 #include "TestTempDir.h"
 #include "TextureLoadTestAccess.h"
@@ -354,15 +356,11 @@ TEST(TextureDataPoolThreads, AStalledLoadSaysItsState){
             retry.wait();
         }
     });
-    jobs::BackgroundGate& gate = jobs::system().getGate();
-    const int oldMax = gate.getMaxOverride();
-    gate.setMaxOverride(1);
-    const bool held = gate.tryAcquire(jobs::GateClass::Default);
-    EXPECT_TRUE(held);
+    // (the load of the test before this one may be ready with its slot not given back yet)
+    OnlyBackgroundSlot slot(testsupport::hangGuardSeconds());
     EXPECT_EQ(TextureDataPool::loadFromFile(file, paths, 1).state, ResourceLoadState::Loading);
     describes("file read queued");
-    if (held) gate.release(jobs::GateClass::Default);
-    gate.setMaxOverride(oldMax);
+    slot.release();
     reading.wait();
     describes("file read running");
 
