@@ -138,9 +138,10 @@ something missing.
 **D3D11 shaders** ship as bytecode when the build runs on Windows (the game skips compiling them);
 a Windows build made on Linux or macOS ships their HLSL source and warns `W-D3D11-SOURCE`. The first
 start on each PC then compiles them, on several threads while the game runs: what uses them appears
-as they are ready, which can take a minute or more in a scene with lights and shadows. A loading
-scene that waits for them covers it (`docs/rendering/async-shaders.md`). Later starts load the
-result from the game's compiled-shader cache.
+as they are ready, which can take a minute or more in a scene with lights and shadows. A plain
+progress bar shows meanwhile (Project Settings > Player > Shader Loading Bar), or the game's loading
+scene (`docs/rendering/async-shaders.md`). Later starts load the result from the game's
+compiled-shader cache.
 
 ## Building an exported source project
 
