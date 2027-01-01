@@ -304,7 +304,7 @@ namespace {
         CommandHistory* history = CommandHandle::get(sceneId);
         const size_t start = history->mark();
         auto fail = [&](const std::string& why) {
-            result.error = undoTerrainWorldCreate(*history, start, result.folder, why, &result.left);
+            result.error = undoTerrainWorldEdit(*history, start, result.folder, why, &result.left);
             result.entity = NULL_ENTITY;
             return result;
         };
