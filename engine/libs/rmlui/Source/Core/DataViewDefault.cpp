@@ -565,6 +565,10 @@ bool DataViewFor::Update(DataModel& model)
 			new_element->SetInnerRML(rml_contents ? *rml_contents : "");
 
 			RMLUI_ASSERT(i < (int)elements.size());
+
+			// Fork (FX-OPTIONS): a selected option in the row sends 'change', whose listeners may destroy this view's element.
+			if (!GetElement() || !element->GetParentNode())
+				return true;
 		}
 		if (i >= size)
 		{

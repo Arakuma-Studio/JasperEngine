@@ -393,10 +393,12 @@ void editor::Exporter::runPlayerBuild() {
             const std::string toolchain = Generator::checkBuildTools();
             if (!toolchain.empty()) {
                 setError("needs a C++ toolchain (" + choice.reasons.front() + "): " + toolchain);
+                toolsFailed();
                 return;
             }
         } else if (!detectEmsdk(config.emsdkPath).found) {
             setError("needs a C++ toolchain (" + choice.reasons.front() + "): the web build of native code needs emsdk (EMSDK or emcc on PATH)");
+            toolsFailed();
             return;
         }
         config.mode = config.platform == BuildPlatform::Web ? ExportMode::Web : ExportMode::Desktop;
@@ -432,12 +434,14 @@ void editor::Exporter::runPlayerBuild() {
         stagingDir = config.destinationDir;
         // the executable shipped stripped; its symbols (the build tree's symbols/) kept per build
         const fs::path executable = config.destinationDir / (getAppName() + (config.platform == BuildPlatform::Windows ? ".exe" : ""));
-        if (config.mode == ExportMode::Desktop && !keepBuildSymbols(executable)) return;
+        if (config.mode == ExportMode::Desktop && !keepBuildSymbols(executable)) { toolsFailed(); return; }
         if (config.mode == ExportMode::Desktop &&
             !checkReleaseSymbols(releaseBinariesUnder(config.destinationDir), true,
                                  "the link did not split its symbols off into .jasperengine/symbols (JASPERENGINE_SPLIT_SYMBOLS needs objcopy and "
-                                 "strip: install binutils, or use the pinned Linux toolchain), or make a Development Build"))
+                                 "strip: install binutils, or use the pinned Linux toolchain), or make a Development Build")) {
+            toolsFailed();
             return;
+        }
         // (a web build's protected content was packed before its link, into the preloaded data)
         if (protection && config.mode == ExportMode::Web) {
             std::lock_guard<std::mutex> lock(progressMutex);
@@ -469,6 +473,7 @@ void editor::Exporter::runPlayerBuild() {
         else if (config.platform == hostBuildPlatform() && config.method == BuildMethod::Auto)
             error += "; or install a C++ toolchain to compile it (" + Generator::checkBuildTools() + ")";
         setError(error);
+        toolsFailed();
         return;
     }
     if (!runPrebuilt()) {
@@ -766,7 +771,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     if (!checkMissingAssets()) return false;
     // (the list first: what it cannot be sure of needs a player with the shader compiler)
     if (!resolveShaders()) return false;
-    if (selectPlayer && !selectPlayerVariant()) return false;
+    if (selectPlayer && !selectPlayerVariant()) return toolsFailed();
     reportUnshippedShaders();
     if (cancelled()) return false;
     if (!planAssetStripping()) return false;
@@ -795,7 +800,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     if (!writeDataAssetIndex()) return false;
     if (!copyCustomShaderSources()) return false;
     if (cancelled()) return false;
-    if (!buildAndSaveShaders()) return false;
+    if (!buildAndSaveShaders()) return toolsFailed();
     if (!writeEffectLicense()) return false;
     if (cancelled()) return false;
 

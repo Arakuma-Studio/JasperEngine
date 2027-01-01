@@ -296,6 +296,11 @@ TERRAIN_EDIT_RESULT = {
                               "mean_delta": 41.2, "max_delta": 80.0},
     "next": "Check the result with sample_terrain (stats, hash) or look with visualize_terrain.",
 }
+TERRAIN_OWN_MAP_RESULT = TERRAIN_EDIT_RESULT | {
+    "own_maps": [{"map": "height", "file": "terrain_maps/terrain_edit_1_12_height_4.png", "was": "maps/valley.png"}],
+    "next": "The terrain has its own copy now: height in terrain_maps/terrain_edit_1_12_height_4.png (was maps/valley.png). The files it "
+            "had are unchanged. Check the result with sample_terrain (stats, hash) or look with visualize_terrain.",
+}
 TERRAIN_SAMPLE_RESULT = {
     "terrain": TERRAIN_ENTITY, "space": "world",
     "stats": {"texels": 1050625, "stride": 1, "height": {"min": 0.0, "max": 80.0, "mean": 3.1, "p05": 0.0, "p50": 0.0, "p95": 41.0,
