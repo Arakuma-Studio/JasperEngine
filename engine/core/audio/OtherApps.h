@@ -20,8 +20,9 @@ namespace jasperengine {
     enum class AudioOtherApps : int { PlatformDefault, Mix, TakeOver, LowerOthers };
 
     // What the OS left of a focus it gave: another app took it (a call, a video) or only needs the game
-    // quieter for a moment (a navigation voice). Android; iOS stops the output itself
-    enum class AudioFocus : int { Full, Lowered, Lost };
+    // quieter for a moment (a navigation voice). Refused: it gave none (a call is on) and will not tell
+    // when it would. Android; iOS stops the output itself
+    enum class AudioFocus : int { Full, Lowered, Lost, Refused };
 
 }
 

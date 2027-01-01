@@ -132,6 +132,7 @@ json PlayerConfig::toJson() const {
     if (!uiDefaultFont.empty())
         out["ui"] = {{"defaultFont", uiDefaultFont}};
     out["loading"] = {{"scene", loadingScene}, {"delay", loadingDelay}, {"timeout", loadingTimeout}, {"async", asyncLoading}};
+    if (!shaderLoadingBar) out["loading"]["shaderBar"] = false;
     out["threading"] = {{"workers", threading.workers}, {"reservedFrameWorkers", threading.reservedFrameWorkers},
                         {"ioThreads", threading.ioThreads}, {"webPumpBudgetMs", threading.webPumpBudgetMs}};
     if (particleWorldBudget != 0)
@@ -370,6 +371,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.loadingDelay = loading->value("delay", config.loadingDelay);
             config.loadingTimeout = loading->value("timeout", config.loadingTimeout);
             config.asyncLoading = loading->value("async", config.asyncLoading);
+            config.shaderLoadingBar = loading->value("shaderBar", config.shaderLoadingBar);
         }
         config.particleWorldBudget = in.value("particleWorldBudget", config.particleWorldBudget);
         config.maxDecals = in.value("maxDecals", config.maxDecals);
