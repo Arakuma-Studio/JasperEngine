@@ -370,6 +370,9 @@ bool recoverLostDevice() {
         nextDeviceTry = 0;
         gamepads.release();
         Engine::systemPause();
+        // (a pause without the focus lets go of nothing)
+        Engine::systemFocusChanged(false);
+        inputRouter.forgetHeld();
         Engine::systemViewDestroyed();
         destroyContext();
     }

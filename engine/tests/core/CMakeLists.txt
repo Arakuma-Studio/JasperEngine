@@ -172,8 +172,23 @@ jasperengine_skip_unity_build(
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/../../../editor/procmat/SpirvInterpreter.cpp PROPERTIES
     INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/shadercompiler/libs/glslang)
 
+# a game's window input on Windows, which the player compiles and the library does not hold
+# (platform/WinInputRouterTest.cpp)
+set(CORE_TEST_WINDOWS_SOURCES "")
+set(CORE_TEST_WINDOWS_INCLUDES "")
+set(CORE_TEST_WINDOWS_LIBS "")
+if(WIN32)
+    set(CORE_TEST_WINDOWS_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../../platform/win)
+    set(CORE_TEST_WINDOWS_SOURCES ${CORE_TEST_WINDOWS_INCLUDES}/WinInputRouter.cpp ${CORE_TEST_WINDOWS_INCLUDES}/WindowWin.cpp)
+    set(CORE_TEST_WINDOWS_LIBS user32 gdi32 imm32)
+    jasperengine_skip_unity_build(
+        REASON "windows.h's macros (near, far, ERROR, DELETE...) would reach every later source of the batch"
+        SOURCES ${CORE_TEST_WINDOWS_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/platform/WinInputRouterTest.cpp)
+endif()
+
 jasperengine_add_test_target(jasperengine-core-tests
     SOURCES ${CORE_TEST_SOURCES} ${CORE_TEST_ALLOCATION_COUNTER} ${CORE_TEST_NOISE_SOURCES} ${CORE_TEST_PROCMAT_SOURCES} ${CORE_TEST_SHADERCOST_SOURCES}
+        ${CORE_TEST_WINDOWS_SOURCES}
         # the animation clip tests' asset root (a temporary directory around each of them)
         ${CMAKE_CURRENT_SOURCE_DIR}/animation/AnimTestEnvironment.cpp
         # the vertex animation tests' asset root, and their asset and GLB fixtures
@@ -181,6 +196,7 @@ jasperengine_add_test_target(jasperengine-core-tests
     # (platform/android: the soft keyboard's text conversions, plain C++, AndroidTextInputTest,
     # and the lifecycle waits, AndroidLifecycleWaitsTest)
     INCLUDES ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/support ${CMAKE_CURRENT_SOURCE_DIR}/noise ${CMAKE_CURRENT_BINARY_DIR}
+        ${CORE_TEST_WINDOWS_INCLUDES}
         ${CMAKE_CURRENT_SOURCE_DIR}/../../platform/android
         # WebKeyMap.h, the web platform's key map (plain C++)
         ${CMAKE_CURRENT_SOURCE_DIR}/../../platform/emscripten
@@ -190,7 +206,7 @@ jasperengine_add_test_target(jasperengine-core-tests
         # the repository root: the fixture projects of tools/fixtures (pose and clip tests' models)
         JASPER_TEST_REPO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../.."
     # the KTX2 tests write Zstandard supercompressed files (games link the decoder only)
-    LINK zstd
+    LINK zstd ${CORE_TEST_WINDOWS_LIBS}
     DEFINITIONS
         JASPER_TEST_CRASH_TEST_BINARY="$<TARGET_FILE:jasperengine-crash-test>"
 )
