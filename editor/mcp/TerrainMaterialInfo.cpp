@@ -10,12 +10,16 @@
 #include "object/TerrainEdit.h"
 #include "physics/JoltShapeBuilder.h"
 #include "subsystem/TerrainRenderInfo.h"
+#include "subsystem/TerrainWorldRuntime.h"
 #include "terrain/TerrainHoles.h"
 #include "terrain/TerrainLayers.h"
+#include "terrain/world/WorldChunkSamples.h"
 #include "texture/TextureData.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <memory>
 #include <vector>
 
 using namespace jasperengine;
@@ -35,6 +39,13 @@ namespace {
 
     Json fetchesJson(const terraincore::MaterialCost& cost) {
         return Json{{"flat", cost.flat}, {"slope", cost.slope}, {"worst", cost.worst}};
+    }
+
+    // Jolt splits a square along (x, y)-(x+1, y+1): the triangle under the point loses it if a corner of its own went
+    template<typename Missing>
+    bool triangleMissing(Missing&& missing, int i, int j, float u, float v) {
+        const bool upper = v - static_cast<float>(j) > u - static_cast<float>(i);
+        return missing(i, j) || missing(i + 1, j + 1) || (upper ? missing(i, j + 1) : missing(i + 1, j));
     }
 
     // the blend map texels of a layer's weight at a local point, nearest: enough for the agent's answer,
@@ -61,6 +72,67 @@ namespace {
         }
     }
 
+    bool terrainHasHoles(const TerrainComponent& component) {
+        return component.world ? component.world->store().maps().hasHoles : !component.holeMap.empty();
+    }
+
+    // The World's tile under a local point, null where it has none or not in memory: a look reads no files
+    std::shared_ptr<const terraincore::WorldTile> worldTileAt(const TerrainWorldRuntime& runtime, float localX, float localZ) {
+        const float size = runtime.lattice().tileSize();
+        const terraincore::TileCoord tile(terraincore::tileOfLocal(localX, size), terraincore::tileOfLocal(localZ, size));
+        return tile.addressable() ? runtime.resident(tile) : nullptr;
+    }
+
+    // paintedWeights of a World, from a tile's blend maps or what the World has where the tile has none
+    void worldPaintedWeights(TerrainComponent& component, const terraincore::WorldTile& tile, float localX, float localZ, std::vector<float>& weights) {
+        const terraincore::WorldMaps& maps = component.world->store().maps();
+        const float size = component.world->lattice().tileSize();
+        const int layers = std::min(static_cast<int>(component.surfaceLayers.size()), terraincore::TERRAIN_MAX_LAYERS);
+        weights.assign(static_cast<size_t>(layers), 0.0f);
+        for (int layer = 0; layer < layers; layer++) {
+            const terraincore::LayerChannel channel = terraincore::terrainLayerChannel(layer);
+            if (channel.map >= maps.blendMaps) continue;
+            float stored = maps.blendFill[channel.map][channel.channel];
+            if (channel.map < static_cast<int>(tile.blend.size()) && !tile.blend[static_cast<size_t>(channel.map)].empty()) {
+                // its texels are samples from border to border
+                const terraincore::TileMap& map = tile.blend[static_cast<size_t>(channel.map)];
+                const auto nearest = [&](float local, int tileAt, int side) {
+                    return std::clamp(static_cast<int>(std::lround((local / size - static_cast<float>(tileAt)) * static_cast<float>(side - 1))), 0, side - 1);
+                };
+                stored = static_cast<float>(map.texel(nearest(localX, tile.coord.x, map.width), nearest(localZ, tile.coord.z, map.height))[channel.channel]) / 255.0f;
+            }
+            weights[static_cast<size_t>(layer)] = channel.inverted ? 1.0f - stored : stored;
+        }
+    }
+
+    // The collider's rule (terraincore::worldChunkSamples) and the navmesh's for the lattice square under a point
+    void worldPointHoles(const TerrainWorldRuntime& runtime, const terraincore::WorldTile& tile, float localX, float localZ, bool& gap, bool& excluded) {
+        const terraincore::WorldLattice& lattice = runtime.lattice();
+        std::array<std::shared_ptr<const terraincore::WorldTile>, 9> keep;
+        terraincore::TileNeighbourhood near;
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                const terraincore::TileCoord coord(tile.coord.x + dx, tile.coord.z + dz);
+                std::shared_ptr<const terraincore::WorldTile>& held = keep[static_cast<size_t>((dz + 1) * 3 + dx + 1)];
+                if (coord.addressable()) held = runtime.resident(coord);
+                near.tiles[dz + 1][dx + 1] = held.get();
+            }
+        }
+        const float u = localX / lattice.spacing - static_cast<float>(tile.coord.x * lattice.tileQuads);
+        const float v = localZ / lattice.spacing - static_cast<float>(tile.coord.z * lattice.tileQuads);
+        const int i = std::clamp(static_cast<int>(std::floor(u)), 0, lattice.tileQuads - 1);
+        const int j = std::clamp(static_cast<int>(std::floor(v)), 0, lattice.tileQuads - 1);
+        const auto missing = [&](int x, int y) {
+            return worldSquareOpen(near, lattice, x - 1, y - 1) && worldSquareOpen(near, lattice, x, y - 1) &&
+                   worldSquareOpen(near, lattice, x - 1, y) && worldSquareOpen(near, lattice, x, y);
+        };
+        gap = triangleMissing(missing, i, j, u, v);
+        if (tile.holes.empty()) return;
+        std::vector<uint8_t> cells;
+        terraincore::navHoleCells(terraincore::HoleMapView{tile.holes.bytes.data(), tile.holes.width, tile.holes.height}, lattice.tileQuads + 1, cells);
+        excluded = cells[static_cast<size_t>(j) * lattice.tileQuads + i] != 0;
+    }
+
 }
 
 terraincore::TerrainMaterialInputs terrainMaterialInputs(const TerrainComponent& component, bool postColor) {
@@ -77,7 +149,7 @@ terraincore::TerrainMaterialInputs terrainMaterialInputs(const TerrainComponent&
         inputs.layers[i].stochastic = layer.stochasticTiling;
     }
     inputs.limitLayersPerPixel = component.limitLayersPerPixel;
-    inputs.holes = !component.holeMap.empty();
+    inputs.holes = terrainHasHoles(component);
     inputs.macroNormal = component.macroNormal;
     inputs.resample = component.resampleEnabled;
     inputs.postColor = postColor;
@@ -136,10 +208,10 @@ Json terrainMaterialJson(Scene* scene, Entity entity) {
     feature(component.heightBlendSharpness > 0.0f, "height_blend");
     feature(component.macroNormal && tier.macroNormal, "macro_normal");
     feature(hasTerrainCliffLayers(component), "cliff_projection");
-    feature(!component.holeMap.empty(), "holes");
+    feature(inputs.holes, "holes");
     // R21, R14: what a feature took from the base material, so nobody wonders where it went
     if (MeshComponent* mesh = scene->findComponent<MeshComponent>(entity); mesh && mesh->numSubmeshes > 0) {
-        feature(!component.holeMap.empty() && !mesh->submeshes[0].material.occlusionTexture.empty(), "base_occlusion_dropped");
+        feature(inputs.holes && !mesh->submeshes[0].material.occlusionTexture.empty(), "base_occlusion_dropped");
         feature(component.macroNormal && tier.macroNormal && !mesh->submeshes[0].material.normalTexture.empty(), "base_normal_replaced");
     }
 
@@ -155,7 +227,11 @@ Json terrainMaterialJson(Scene* scene, Entity entity) {
 }
 
 Json terrainHolesJson(TerrainComponent& component) {
-    if (component.holeMap.empty()) return nullptr;
+    if (!terrainHasHoles(component)) return nullptr;
+    if (component.world) {
+        const int side = component.world->lattice().holeSide();
+        return Json{{"tile_resolution", {side, side}}};
+    }
     const terraincore::HoleMapView view = terrainSurfaceView(component).holes;
     const int64_t holes = terraincore::countHoleTexels(view, 0, 0, view.width, view.height);
     const int64_t total = static_cast<int64_t>(view.width) * view.height;
@@ -167,15 +243,26 @@ Json terrainHolesJson(TerrainComponent& component) {
                 {"collision_cell", samples > 1 ? component.terrainSize / static_cast<float>(samples - 1) : component.terrainSize}};
 }
 
-void addTerrainPointMaterial(Scene* scene, Entity entity, float localX, float localZ, bool full, Json& sample) {
+bool addTerrainPointMaterial(Scene* scene, Entity entity, float localX, float localZ, bool full, Json& sample) {
     TerrainComponent& component = scene->getComponent<TerrainComponent>(entity);
     const terraincore::SurfaceSample surface = querySurface(component, localX, localZ);
     sample["hole"] = surface.hole;
-    if (!full) return;
+    if (!full) return true;
+
+    std::shared_ptr<const terraincore::WorldTile> tile;
+    if (component.world) {
+        tile = worldTileAt(*component.world, localX, localZ);
+        if (!tile) {
+            for (const char* unknown : {"collision_gap", "nav_excluded", "layers_painted", "layers_drawn", "fetches"}) sample[unknown] = nullptr;
+            return false;
+        }
+    }
 
     bool gap = false;
     bool excluded = false;
-    if (!component.holeMap.empty() && surface.inside) {
+    if (tile) {
+        worldPointHoles(*component.world, *tile, localX, localZ, gap, excluded);
+    } else if (!component.holeMap.empty() && surface.inside) {
         const terraincore::HoleMapView view = terrainSurfaceView(component).holes;
         const int samples = static_cast<int>(JoltShapeBuilder::defaultHeightFieldSamples(component));
         std::vector<uint8_t> open;
@@ -190,16 +277,15 @@ void addTerrainPointMaterial(Scene* scene, Entity entity, float localX, float lo
         const int i = std::clamp(static_cast<int>(std::floor(u)), 0, spans - 1);
         const int j = std::clamp(static_cast<int>(std::floor(v)), 0, spans - 1);
         const auto missing = [&](int x, int y) { return gaps[static_cast<size_t>(y) * samples + x] != 0; };
-        // Jolt splits a square along (x, y)-(x+1, y+1): the triangle under the point loses it if a corner of its own went
-        const bool upper = v - static_cast<float>(j) > u - static_cast<float>(i);
-        gap = missing(i, j) || missing(i + 1, j + 1) || (upper ? missing(i, j + 1) : missing(i + 1, j));
+        gap = triangleMissing(missing, i, j, u, v);
         excluded = cells[static_cast<size_t>(j) * spans + i] != 0;
     }
     sample["collision_gap"] = gap;
     sample["nav_excluded"] = excluded;
 
     std::vector<float> weights;
-    paintedWeights(component, localX, localZ, weights);
+    if (tile) worldPaintedWeights(component, *tile, localX, localZ, weights);
+    else paintedWeights(component, localX, localZ, weights);
     Json painted = Json::array();
     for (size_t layer = 0; layer < weights.size(); layer++) {
         if (weights[layer] > 0.0f) painted.push_back({{"layer", layer}, {"weight", weights[layer]}});
@@ -230,6 +316,7 @@ void addTerrainPointMaterial(Scene* scene, Entity entity, float localX, float lo
         }
     }
     sample["fetches"] = fetches;
+    return true;
 }
 
 Json terrainCoverageJson(TerrainComponent& component, float minX, float minZ, float maxX, float maxZ) {
@@ -250,12 +337,23 @@ Json terrainCoverageJson(TerrainComponent& component, float minX, float minZ, fl
     // the histogram of how many layers a point has painted, over a grid of the rectangle
     constexpr int GRID = 64;
     int histogram[terraincore::TERRAIN_MAX_LAYERS + 1] = {};
+    int known = GRID * GRID, holes = 0;
     std::vector<float> weights;
     for (int j = 0; j < GRID; j++) {
         const float z = minZ + (maxZ - minZ) * (static_cast<float>(j) + 0.5f) / GRID;
         for (int i = 0; i < GRID; i++) {
             const float x = minX + (maxX - minX) * (static_cast<float>(i) + 0.5f) / GRID;
-            paintedWeights(component, x, z, weights);
+            if (component.world) {
+                const std::shared_ptr<const terraincore::WorldTile> tile = worldTileAt(*component.world, x, z);
+                if (!tile) {
+                    known--;
+                    continue;
+                }
+                worldPaintedWeights(component, *tile, x, z, weights);
+                holes += querySurface(component, x, z).hole ? 1 : 0;
+            } else {
+                paintedWeights(component, x, z, weights);
+            }
             int count = 0;
             for (float weight : weights) count += weight > 0.0f ? 1 : 0;
             histogram[count]++;
@@ -263,9 +361,13 @@ Json terrainCoverageJson(TerrainComponent& component, float minX, float minZ, fl
     }
     Json layerCounts = Json::object();
     for (int count = 0; count <= terraincore::TERRAIN_MAX_LAYERS; count++) {
-        if (histogram[count] > 0) layerCounts[std::to_string(count)] = static_cast<double>(histogram[count]) / (GRID * GRID);
+        if (histogram[count] > 0) layerCounts[std::to_string(count)] = static_cast<double>(histogram[count]) / known;
     }
     out["layer_count_histogram"] = layerCounts;
+    if (component.world) {
+        out["hole_fraction"] = known > 0 ? Json(static_cast<double>(holes) / known) : Json(nullptr);
+        out["unknown_fraction"] = 1.0 - static_cast<double>(known) / (GRID * GRID);
+    }
     return out;
 }
 
