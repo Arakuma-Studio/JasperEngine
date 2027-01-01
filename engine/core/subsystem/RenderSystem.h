@@ -3392,7 +3392,6 @@ namespace jasperengine{
 			terraincore::RowRange rows;
 			int nextRow = 0;
 			uint64_t revision = 0;
-			jobs::Task<void> task;
 		};
 		struct TerrainMacroNormalMap{
 			TextureRender render;
