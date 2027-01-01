@@ -229,8 +229,9 @@ editable `includes/` folder beside the fork.
   added later would not be drawn right. Library shaders and forks with manifest lines never get it.
 - In a scene of one Light component (disabled ones count) every lit variant without shadows,
   library shaders and forks included, compiles with `LIGHT_CAPACITY 1` (variant bit `Lim`), so
-  loop to `LIGHT_CAPACITY` and break at `pixelLightCount()`. A second light switches to the
-  variants for several until the scene loads again; builds ship both.
+  loop to `LIGHT_CAPACITY` and break at `pixelLightCount()`. A fork whose own copy of
+  `includes/lights.glsl` has no `LIGHT_BLOCK_CAPACITY` draws right but gains nothing. A second
+  light switches to the variants for several until the scene loads again; builds ship both.
 - A fork of Lit keeps Mesh LOD, its Cross Fade and GPU Instancing while its vertices stay the
   engine's: change only the `.frag`, and leave the `.vert` and the copied includes it reads
   byte for byte as `fork_shader` wrote them (a comment counts as an edit; a fork of an earlier
