@@ -141,8 +141,7 @@ system gives it:
 - Linux: the mouse's own counts (XInput 2, also under XWayland). Without XInput 2: with the
   desktop's acceleration.
 - macOS: points, with the system's acceleration.
-- Android: from Android 13 on without acceleration; before, with Android's pointer speed. A locked
-  touchpad gives its finger's movement.
+- Android, iOS: nothing locks the pointer, so the setting changes nothing.
 - Web: Chrome and Edge without acceleration where the system allows it, else with it. The unit
   differs by browser (CSS or physical pixels): offer a sensitivity setting.
 

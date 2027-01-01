@@ -278,7 +278,7 @@ namespace {
         double pinchScale = 1.0;
         Display* rawDisplay = nullptr;      // a connection of their own for the raw movements (penSelectRaw)
         bool rawSelected = false;
-        bool rawSeen = false;               // a relative device sent some since
+        bool rawSeen = false;               // the last raw movement is a relative device's
         double rawX = 0.0;
         double rawY = 0.0;
     };
@@ -376,27 +376,34 @@ namespace {
     }
 
     // x is valuator 0 and y valuator 1; raw_values holds only the ones that moved, in order
-    void penRawMotion(PenState& s, const PenXIRawEvent& event){
-        for (const PenDevice& device : s.devices)
-            if (device.id == event.sourceid && device.absolute) return;
+    // A VNC server's pointer says it is relative and sends places: one that is where the pointer now is
+    // gives it away
+    void penRawMotion(PenState& s, const PenXIRawEvent& event, int rootX, int rootY){
         const double* value = event.raw_values;
         double moved[2] = {0.0, 0.0};
         for (int axis = 0; axis < 2 && axis < event.valuators.mask_len * 8; axis++)
             if (penMaskIsSet(event.valuators.mask, axis)) moved[axis] = *value++;
         if (moved[0] == 0.0 && moved[1] == 0.0) return;   // (a wheel)
-        s.rawSeen = true;
+        // places are no movement: a tablet used after the mouse moves by the pointer's own movement
+        const auto device = std::find_if(s.devices.begin(), s.devices.end(), [&event](const PenDevice& one){ return one.id == event.sourceid; });
+        if (device != s.devices.end() && moved[0] == rootX && moved[1] == rootY) device->absolute = true;
+        s.rawSeen = device == s.devices.end() || !device->absolute;
+        if (!s.rawSeen){
+            s.rawX = s.rawY = 0.0;
+            return;
+        }
         s.rawX += moved[0];
         s.rawY += moved[1];
     }
 
-    void penReadRaw(PenState& s){
+    void penReadRaw(PenState& s, int rootX, int rootY){
         // the movement being handled came on the other connection: its raw event may still be on the way
         if (!XPending(s.rawDisplay)) XSync(s.rawDisplay, False);
         while (XPending(s.rawDisplay)){
             XEvent event;
             XNextEvent(s.rawDisplay, &event);
             if (event.type != GenericEvent || event.xcookie.extension != s.opcode || !XGetEventData(s.rawDisplay, &event.xcookie)) continue;
-            if (event.xcookie.evtype == PEN_XI_RAW_MOTION) penRawMotion(s, *static_cast<const PenXIRawEvent*>(event.xcookie.data));
+            if (event.xcookie.evtype == PEN_XI_RAW_MOTION) penRawMotion(s, *static_cast<const PenXIRawEvent*>(event.xcookie.data), rootX, rootY);
             XFreeEventData(s.rawDisplay, &event.xcookie);
         }
     }
@@ -591,11 +598,11 @@ bool X11Pen::takeTouchpadGestures(TouchpadGestures& gestures){
     return gestures.scrollX != 0.0f || gestures.scrollY != 0.0f || gestures.magnify != 1.0f || gestures.rotate != 0.0f;
 }
 
-bool X11Pen::takeRawMotion(float& dx, float& dy){
+bool X11Pen::takeRawMotion(float& dx, float& dy, int rootX, int rootY){
     PenState& s = penState();
     if (!s.display) return false;
     if (!s.rawSelected) penSelectRaw(s, true);
-    if (s.rawDisplay) penReadRaw(s);
+    if (s.rawDisplay) penReadRaw(s, rootX, rootY);
     if (!s.rawSeen) return false;
     dx = (float)s.rawX;
     dy = (float)s.rawY;

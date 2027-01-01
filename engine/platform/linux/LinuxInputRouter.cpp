@@ -202,7 +202,7 @@ bool LinuxInputRouter::handleEvent(XEvent& event) {
                 if (dx == 0 && dy == 0) return true; // our own warp
                 const Vector2 moved(static_cast<float>(dx), static_cast<float>(dy));
                 Vector2 raw = moved;
-                if (Input::isRawMouseDelta()) X11Pen::takeRawMotion(raw.x, raw.y);
+                if (Input::isRawMouseDelta()) X11Pen::takeRawMotion(raw.x, raw.y, event.xmotion.x_root, event.xmotion.y_root);
                 else X11Pen::stopRawMotion();   // (switched off during a capture)
                 const Vector2 step = Engine::capturedMouseStep(moved, raw);
                 mousePosX += step.x;
