@@ -255,11 +255,10 @@ void registerDeviceTools(McpRegistry& registry){
         tool.name = "get_device_info";
         tool.title = "Get Device Info";
         tool.description =
-            "GPU, quirks, thermal, memory, the Device Tier, why, and what it changes (none in the editor until simulated); "
-            "with a platform or tier simulated, what differs in the game and its settings. Tier table: "
-            "quality.device_tiers.* in set_project_settings. jasper://docs/device";
+            "GPU, quirks, thermal, memory, Device Tier and why; with a platform or tier simulated, what differs in the game and its "
+            "settings. Tier table: quality.device_tiers.* in set_project_settings. jasper://docs/device";
         tool.inputSchema = object({
-            {"test", anyObject("Another device by the project's rules: {gpu, platform, memory_mb, cores}")},
+            {"test", anyObject("Another device: {gpu, platform, memory_mb, cores}")},
         });
         tool.annotations.readOnly = true;
         tool.annotations.idempotent = true;
@@ -275,7 +274,7 @@ void registerDeviceTools(McpRegistry& registry){
         tool.description =
             "Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play "
             "(auto: the Forced Tier, else the simulated phone's), the platform whose quality defaults and tier table apply (auto: the phone's) "
-            "and the thermal state (device: the machine's). Applies at once while playing.";
+            "and the thermal state (device: the machine's).";
         tool.inputSchema = object({
             {"tier", stringEnum("", {"auto", "low", "medium", "high", "ultra"})},
             {"platform", stringEnum("", {"auto", "windows", "macos", "linux", "android", "ios", "web", "desktop", "mobile"})},
