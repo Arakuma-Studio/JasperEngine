@@ -2133,6 +2133,13 @@ namespace jasperengine{
 			bool skyIbl = false;     // the Skybox's environment maps light the meshes (made from its faces)
 		};
 		LightingStats getLightingStats() const;
+		// MSAA of the scene's camera: the samples asked for and the samples it draws with (1: none).
+		// Fewer where the device has fewer, or none so that Order Independent transparency can draw
+		struct MsaaStats{
+			int requested = 1;
+			int used = 1;
+		};
+		MsaaStats getMsaaStats() const{ return {msaaRequestedSamples, msaaPipelineSamples}; }
 		// the shadow quality tier the scene renders with
 		ShadowTier getEffectiveShadowTier() const{ return shadowTier; }
 		// the atlases as a colour image (the Atlas debug view): null unless that view is on
@@ -2567,6 +2574,11 @@ namespace jasperengine{
 		// MSAA of the post-processed camera (PostProcessingSettings::msaaSamples, as the device
 		// has it): the sample count the objects' PIP_MSAA pipelines are made with (1: none)
 		int msaaPipelineSamples = 1;
+		// what the settings ask for, after the device tier (1: none)
+		int msaaRequestedSamples = 1;
+		// the last (requested, used) pair the log named
+		int msaaWarnedPair = 0;
+		void updateMsaaSamples();
 		// exported builds drawing to the swapchain: the multisampled scene resolves offscreen
 		// and is blitted (updateSwapchainRedirect)
 		bool msaaRedirect = false;
@@ -3530,6 +3542,9 @@ namespace jasperengine{
 		// the swapchain has no stencil (a WebGL canvas or an EGL config without one) and an
 		// Outline is drawn: the main camera draws offscreen (updateSwapchainRedirect, F-PB2)
 		bool outlinesNeedStencilTarget() const;
+		// the swapchain's depth buffer has fewer bits than a 3D camera needs for far surfaces: it
+		// draws offscreen too (SystemRender::setSwapchainDepthBits)
+		bool needsDeeperDepth(const CameraComponent& camera) const;
 		// the vertex attributes of the submesh (its buffers, its own attributes, the instance
 		// buffer) bound to a render; the index count when indexed, else the mesh's vertex count
 		// The batch variants (spec S55 R1): their shaders asked for with the submesh's others

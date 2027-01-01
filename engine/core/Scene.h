@@ -95,6 +95,7 @@ namespace jasperengine{
         std::unique_ptr<DebugDrawState> debugDrawState;
         void notifyPickStructure(Signature components);
         void notifyPickDirty(Entity entity);
+        void notifyPickRemoved(Entity entity, Signature components);
 
     protected:
 
@@ -121,7 +122,7 @@ namespace jasperengine{
             if (pickBvh) {
                 Signature removed;
                 removed.set(componentId);
-                notifyPickStructure(removed);
+                notifyPickRemoved(entity, removed);
             }
         }
 
@@ -147,7 +148,7 @@ namespace jasperengine{
                 });
             }
             if (pickBvh) {
-                notifyPickStructure(signature);
+                notifyPickRemoved(entity, signature);
             }
         }
 

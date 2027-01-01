@@ -1685,10 +1685,13 @@ void editor::ShaderVariantCollector::scanUiEffects(const std::string& textIn, bo
 
 void editor::ShaderVariantCollector::addUiEffectKeys(const UiEffectUses& uses, std::set<ShaderKey>& keys){
     fx::EffectRegistry& registry = fx::EffectRegistry::get();
-    auto add = [&](const std::string& name, bool paintForm, bool filterForm){
+    std::function<void(const std::string&, bool, bool)> add = [&](const std::string& name, bool paintForm, bool filterForm){
         const fx::EffectManifest* m = registry.find(name);
         if (!m)
             return;
+        // the stateless effect drawn where the device cannot render to its states
+        if (const fx::EffectManifest* fallback = registry.fallbackOf(*m))
+            add(fallback->name, paintForm, filterForm);
         // a filter effect has the filter form only
         if (m->kind == fx::EffectKind::Filter){
             paintForm = false;

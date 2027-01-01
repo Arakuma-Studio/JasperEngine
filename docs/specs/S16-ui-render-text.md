@@ -202,6 +202,12 @@ Licences:
   - `SHADOW_OUTER` and `SHADOW_INSET`: rect, radii, spread, sigma, colour; an outer shadow is
     multiplied by `1 − coverage(border box)`.
   - `MSDF_GLYPH`: see R16.
+
+  It is two programs (#1891): the general one draws every mode; the simple one (property `Smp`,
+  define `HTMLUI_PRIM_SIMPLE`) has no gradients and no blurred shadows, so text and flat boxes do
+  not pay for their registers. A run where an instance needs the general program draws with it, but
+  for a stretch of simple instances over at least 65,536 target pixels for each draw that adds.
+  Both load, and make their pipelines, together: a page's first gradient waits for nothing.
 - **R9** Fork patch S16-F1:
   - `ElementBackgroundBorder::GenerateGeometry`, `GenerateOutline` and `GeometryBoxShadow` emit
     `BoxPrimitive`s through `RenderManager::RenderPrimitives(span, translation)` →

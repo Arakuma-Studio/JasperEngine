@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 using namespace jasperengine;
 
@@ -92,7 +93,7 @@ namespace {
     MipChainOptions prepChainOptions(PreparedTexture::Layout layout, const TextureProcessing& p){
         MipChainOptions options;
         options.filter = p.mipFilter;
-        options.wrap = p.type == TextureImportType::Default || p.type == TextureImportType::Normal || p.type == TextureImportType::SingleChannel;
+        options.wrap = !p.clampEdges && (p.type == TextureImportType::Default || p.type == TextureImportType::Normal || p.type == TextureImportType::SingleChannel);
         options.maxLevels = p.mipmaps ? p.mipLimit : 1;
         switch (layout){
             case PreparedTexture::Layout::RGBA8:
@@ -224,7 +225,8 @@ void TexturePrepare::targetSize(int width, int height, const TextureProcessing& 
         w = prepNextPowerOfTwo(w);
         h = prepNextPowerOfTwo(h);
     }
-    const int maxSize = std::max(1, processing.maxSize);
+    // (0: no limit)
+    const int maxSize = processing.maxSize == 0 ? std::numeric_limits<int>::max() : std::max(1, processing.maxSize);
     if (w > maxSize || h > maxSize){
         // the longer side becomes maxSize, the other keeps the aspect (at least 1)
         if (w >= h){

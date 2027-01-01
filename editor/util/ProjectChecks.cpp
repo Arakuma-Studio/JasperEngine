@@ -1421,6 +1421,8 @@ namespace {
                                     {"replay", m.replaySeconds}, {"reseed", m.reseedParams}};
             if (m.warmupSteps > 0)
                 state["warmup"] = {{"steps", m.warmupSteps}, {"dt", m.warmupDt}};
+            if (!m.fallback.empty())
+                state["fallback"] = m.fallback;
             entry["state"] = std::move(state);
         }
         // @preset: the options of the `preset` parameter and the values each one sets

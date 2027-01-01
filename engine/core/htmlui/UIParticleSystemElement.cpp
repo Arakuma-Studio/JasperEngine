@@ -509,6 +509,13 @@ void UIParticleSystemElement::OnRender(){
         renderQuads(renderManager, childBatches[b].material, childBatches[b].quads, childDraws[b]);
 }
 
+void UIParticleSystemElement::OnContextChange(){
+    Rml::Element::OnContextChange();
+    // the old context's render manager made them
+    rootDraw = DrawState();
+    childDraws.clear();
+}
+
 void UIParticleSystemElement::renderQuads(Rml::RenderManager* renderManager, const UIParticleMaterial& quadMaterial, const std::vector<UIParticleQuad>& quadList, DrawState& state){
     if (quadList.empty())
         return;

@@ -697,6 +697,7 @@ void prepare<FluidSimulationComponent>(FluidSimulationComponent& fluid, Entity s
     // textures showing the original's output show its output), else one made when it runs
     auto it = ctx.fluidSimulators.find(sourceEntity);
     fluid.simulator = it != ctx.fluidSimulators.end() ? it->second : nullptr;
+    fluid.fallbackObject = ctx.remap(fluid.fallbackObject);
     fluid.pendingSplats.clear();
     fluid.pendingBursts.clear();
     fluid.pendingSteps = 0;

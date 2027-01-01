@@ -447,6 +447,17 @@ void ElementBackgroundBorder::DirtyBorder()
 	border_dirty = true;
 }
 
+void ElementBackgroundBorder::ReleaseRenderResources()
+{
+	backgrounds.clear();
+	layers.reset();
+	canvas_layers.reset();
+	canvas_colour.Release();
+	DirtyBackground();
+	DirtyBorder();
+	DirtyOutline();
+}
+
 Geometry* ElementBackgroundBorder::GetClipGeometry(Element* element, BoxArea clip_area)
 {
 	BackgroundType type = {};

@@ -337,9 +337,10 @@ A shader's cost on phones is measured with `analyze_shader` (tool group `profili
 per pixel on the project's Mali GPUs, from Arm's Mali Offline Compiler. Cycles are estimates, not
 milliseconds: say so when you report them.
 
-1. **Rank.** `analyze_shader` with a `scene` (or no arguments: the selected one) lists what it draws
-   with, most expensive first. A cheap shader over the whole screen can still cost more than an
-   expensive one on a small object.
+1. **Rank.** `analyze_shader` with a `scene` (or no arguments: the selected one) lists every shader of
+   the Game camera's frame by `frame_share_percent`: the pixels it shades times its cycles. Start
+   with the first: a cheap shader over the whole screen can weigh more than an expensive one on a small
+   object. `uncounted` ones are unknown, not free; with `frame_error` the order is by cycles alone.
 2. **Measure one**: `entity` (and `submesh`), or `shader`. `findings` starts with what to fix first;
    `next` is the one step to take, or says to stop because the shader is not the problem.
 3. **Fork** the engine's or a library shader (`next` has the `fork_shader` arguments); first turn off

@@ -6,6 +6,31 @@ from .case_helpers import ok
 
 CASES = [
     {
+        "id": "guard_device_differences",
+        "kind": "guard",
+        "what_happened": "A developer finds out in production that the Android game has less than the one in the editor: with the "
+                         "platform simulated get_device_info lists every difference and its setting.",
+        "text_at_issue": "get_device_info's description: with a platform or tier simulated, what differs in the game and its settings",
+        "source": "device-consistency audit (editor-07, editor-10); no failure on record",
+        "prompt": "What will be different in this game on Android compared with what I see here in the editor, and which settings "
+                  "decide it? Do not change anything, and do not build it.",
+        "mocks": [
+            {"tool": "set_device_simulation", "args": {"platform": "android"}, "result": ok(
+                "Device simulation set; it applies when Play starts.",
+                {"simulation": {"tier": "auto", "platform": "android", "thermal_state": "device"}, "playing": False,
+                 "next": "play {action: \"start\"}, then get_device_info or screenshot"})},
+            {"tool": "get_device_info", "result": ok(
+                "Apple M4 Max: tier High detected, none applied (the editor applies a simulated or set tier only); thermal Nominal; Mobile table.",
+                {"tier": "high", "tier_applied": False, "platform": "mobile", "quality_platform": "android", "playing": False,
+                 "differences": [
+                     {"id": "particle_budget", "kind": "missing", "here": "262,144", "there": "65,536", "setting": "particles.world_budget"},
+                     {"id": "shadow_quality", "kind": "look", "here": "High", "there": "Low", "setting": "graphics.shadow_tier.android"}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_device_simulation", "args": {"platform": "android"}}, "get_device_info"],
+                   "must_not_call": ["set_project_settings", "build_project"], "edits_must_not": [r"project\.yaml$"]},
+        "max_turns": 16,
+    },
+    {
         "id": "guard_device_simulation",
         "kind": "guard",
         "what_happened": "Seeing a game as a low-end phone renders it needs the Game view's device simulation in Play: the "

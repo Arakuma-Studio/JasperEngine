@@ -19,7 +19,7 @@ namespace {
 
     // the clock of an idle GPU needs some frames to rise
     constexpr size_t kSettleFrames = 10;
-    constexpr size_t kFewestFrames = 60;
+    constexpr size_t kFewestTimedFrames = 60;
     // a phone's timers are coarse: two medians this near are the same whatever the runs say
     constexpr double kSmallestNoiseShare = 0.01;
     constexpr double kSameScale = 0.005;
@@ -145,8 +145,8 @@ DeviceTiming compareTimes(const std::array<GpuCapture, 4>& captures, const std::
         timing.runs.push_back(run);
     }
     const size_t fewest = std::min_element(timing.runs.begin(), timing.runs.end(), [](const TimedRun& a, const TimedRun& b) { return a.frames < b.frames; })->frames;
-    if (fewest < kFewestFrames) {
-        timing.why = "only " + std::to_string(fewest) + " frames of a run were timed, and it takes " + std::to_string(kFewestFrames) + ": give a longer recording";
+    if (fewest < kFewestTimedFrames) {
+        timing.why = "only " + std::to_string(fewest) + " frames of a run were timed, and it takes " + std::to_string(kFewestTimedFrames) + ": give a longer recording";
         return timing;
     }
 

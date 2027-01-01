@@ -19,6 +19,10 @@ How JasperEngine turns texture files into what each platform's GPU samples (spec
    `assets/je-cooked/<family>/<k>.ktx2` with `index.json`; the sources they replace stay out.
 5. **The runtime** looks a texture path up in its family's `index.json`; anything not there (user
    files, svg, ktx2, files only read from their source) loads raw.
+6. **A device's size limit** (4096 on many phones and browsers): a larger cooked texture is drawn at
+   its first mip that fits and pixels a script made are shrunk to it, with one line in the log. One
+   without mip maps is not drawn. The Inspector warns about a mobile or web cook past 4096, and a
+   build for phones or browsers names those textures, import pages included, in `W-TEXTURE-SIZE`.
 
 ## Source formats
 
@@ -100,11 +104,20 @@ or RGBA8 with Zstandard (a float source: RGBA16F, which the CPU reads as floats)
 a texture an open scene's terrain reads on the CPU is cooked so while it does, as an export
 would, even if it was cooked as a colour texture before; its import settings do not change. Cube
 maps that light the scene (IBL) also get a 256 px RGBA8 copy.
+A terrain's height, hole, blend and density maps end at their border: shrunk to Max Size and in their
+mips, their filter repeats the border's texels, where an image that may tile (default, normal,
+single_channel) reads the opposite edge. The references decide this at each cook; nothing is stored.
 Files only read from their source by their references (HTML UI images, terrain surface layers)
 are not cooked; when some reference reads the source, the export ships it next to the cooks. A
 glTF's external images are cooked by the slots its materials sample them with (normal, occlusion,
 metallic-roughness, colour) and the model loads the cooks, so they ship cooked only; images
 embedded in a `.glb` or a data URI stay in the model.
+
+A terrain map the editor paints (`terrain_maps/terrain_edit_*.png`) is loaded in the editor as its file
+holds it, whatever its import settings say: a stroke edits those pixels and they are written back to the
+file. Max Size, the type and the format are for its cook, which a build ships. An edit that would change
+the file's size, or take bits or channels from it, is not written: the Console says why, and the edit
+stays unsaved. A resize, an import and the conversion to 16 bits may.
 
 ## Import settings
 

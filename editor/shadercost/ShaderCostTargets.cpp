@@ -27,6 +27,8 @@
 #include "subsystem/ParticleSubsystem.h"
 #include "subsystem/RenderSystem.h"
 #include "subsystem/SplineSystem.h"
+#include "subsystem/UIDocumentSystem.h"
+#include "subsystem/UISystem.h"
 #include "texture/MaterialPbr.h"
 #include "util/FileUtils.h"
 #include "util/ProjectChecks.h"
@@ -48,13 +50,28 @@ namespace {
     // One variant once, with everything that draws it
     class TargetList {
     public:
-        explicit TargetList(ShaderTargets& targets): targets(targets) {}
+        explicit TargetList(ShaderTargets& targets): targets(targets) {
+            for (size_t i = 0; i < targets.shaders.size(); i++) index[targets.shaders[i].key] = i;
+        }
+
+        // the scene of the entities added from here on (DrawnShader::sceneId)
+        void useScene(uint32_t id) { sceneId = id; }
+        DrawnShader* find(ShaderKey key) {
+            const auto it = index.find(phoneVariant(key));
+            return it != index.end() ? &targets.shaders[it->second] : nullptr;
+        }
 
         void add(ShaderKey key, const std::string& pass, Entity entity = NULL_ENTITY, int submesh = -1, bool material = false) {
             key = phoneVariant(key);
             const auto [it, inserted] = index.try_emplace(key, targets.shaders.size());
-            if (inserted) targets.shaders.push_back({key, pass, {}, submesh, material});
-            std::vector<Entity>& entities = targets.shaders[it->second].entities;
+            if (inserted) {
+                targets.shaders.push_back({key, pass, {}, submesh, material});
+                targets.shaders.back().sceneId = sceneId;
+            }
+            DrawnShader& row = targets.shaders[it->second];
+            std::vector<Entity>& entities = row.entities;
+            // an id names a GameObject of one scene
+            if (row.sceneId != sceneId) return;
             if (entity != NULL_ENTITY && std::find(entities.begin(), entities.end(), entity) == entities.end()) entities.push_back(entity);
         }
         void unlisted(const std::string& what) {
@@ -64,7 +81,16 @@ namespace {
     private:
         ShaderTargets& targets;
         std::map<ShaderKey, size_t> index;
+        uint32_t sceneId = 0;
     };
+
+    // The variant of a mesh without what one draw of it adds: batched instances, a level's fade, the transparency mode
+    ShaderKey withoutDrawBits(ShaderKey key) {
+        if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH)
+            key.properties &= ~(ShaderPool::getAutoInstancingProperty(ShaderType::MESH) | ShaderPool::getLodFadeProperty() |
+                                ShaderPool::getLightingProperty(ShaderPool::LightingFeature::OIT));
+        return phoneVariant(key);
+    }
 
     // The variants RenderSystem derives for a component carry the built-in one a fork falls back to when it does not
     // build: the fork is what draws
@@ -238,6 +264,34 @@ ShaderSource sourceOf(ShaderKey key) {
                                                                                                                       : ShaderSource::Project;
 }
 
+std::string shaderName(ShaderKey key) {
+    const std::string base = shaderBase(key);
+    if (!base.empty()) return base;
+    const std::string text = ShaderPool::getShaderStr(ShaderPool::getShaderTypeFromKey(key), ShaderPool::getPropertiesFromKey(key), ShaderPool::getCustomIdFromKey(key));
+    std::string spec;
+    return ShaderPool::getShaderCliSpec(text, spec) ? spec : text;
+}
+
+std::string shaderFile(Project* project, ShaderKey key) {
+    if (sourceOf(key) != ShaderSource::Project) return "";
+    const std::string base = shaderBase(key);
+    // a UI effect is its .frag alone
+    return ShaderPool::getShaderTypeFromKey(key) == ShaderType::UI_EFFECT ? base : project->shaders().resolveCustomShaderFiles(base).frag;
+}
+
+std::string usersText(Project* project, uint32_t sceneId, const DrawnShader& drawn) {
+    if (drawn.entities.empty()) {
+        std::string pass = drawn.pass;
+        std::replace(pass.begin(), pass.end(), '_', ' ');
+        return drawn.pass == "color" ? "no open scene" : "the " + pass + " pass";
+    }
+    const SceneProject* scene = project->getScene(drawn.sceneId != 0 ? drawn.sceneId : sceneId);
+    std::string text = scene && scene->scene && scene->scene->isEntityCreated(drawn.entities.front()) ? scene->scene->getEntityName(drawn.entities.front()) : "a deleted GameObject";
+    if (drawn.entities.size() > 1) text += " and " + std::to_string(drawn.entities.size() - 1) + " more";
+    if (scene && drawn.sceneId != 0) text += " (" + scene->name + ")";
+    return text;
+}
+
 bool sceneLoaded(Scene* scene) {
     const std::shared_ptr<RenderSystem> renderer = scene->getSystem<RenderSystem>();
     return !renderer || renderer->isAllLoaded();
@@ -288,6 +342,114 @@ ShaderTargets sceneShaders(Project* project, SceneProject* sceneProject) {
     TargetList list(targets);
     for (Entity entity : sceneProject->entities) addWithGenerated(list, project, sceneProject->scene, entity, -1);
     addPasses(list, sceneProject->scene);
+    return targets;
+}
+
+ShaderTargets frameShaders(Project* project, const std::vector<SceneProject*>& scenes, const std::vector<FrameShader>& drawn, double framePixels) {
+    ShaderTargets targets;
+    TargetList list(targets);
+    // what the editor draws a mesh with, by the variant a phone draws it with: its built-in Lit has the desktop's lobes
+    std::map<ShaderKey, ShaderKey> phoneKeys;
+    std::map<std::pair<const Scene*, Entity>, Entity> owners;
+    for (SceneProject* open : scenes) {
+        Scene* scene = open->scene;
+        list.useScene(open == scenes.front() ? 0 : open->id);
+        for (Entity entity : open->entities) {
+            addWithGenerated(list, project, scene, entity, -1);
+            std::vector<Entity> drawers = generatedEntities(scene, entity);
+            drawers.push_back(entity);
+            for (Entity drawer : drawers) {
+                owners[{scene, drawer}] = entity;
+                const MeshComponent* mesh = scene->findComponent<MeshComponent>(drawer);
+                for (unsigned int s = 0; mesh && s < mesh->numSubmeshes; s++) {
+                    const std::optional<ShaderKey> phone = submeshShader(project, scene, *mesh, s);
+                    if (!phone) continue;
+                    const std::string here = RenderSystem::getSubmeshShaderReference(*mesh, mesh->submeshes[s], scene->getDefaultCustomShader(ShaderType::MESH));
+                    phoneKeys[withoutDrawBits(ShaderPool::getShaderKey(ShaderType::MESH, mesh->submeshes[s].shaderProperties, ShaderPool::registerCustomShader(here)))] =
+                        withoutDrawBits(*phone);
+                }
+            }
+        }
+        addPasses(list, scene);
+    }
+
+    std::set<ShaderKey> met;
+    const auto cover = [&met](DrawnShader& row, const FrameShader& shader) {
+        // drawn as several variants (instanced and not): all of them are the row's
+        if (met.insert(row.key).second) {
+            row.fragments = shader.fragments;
+            row.uncounted = shader.uncounted;
+            return;
+        }
+        if (row.fragments && shader.fragments) *row.fragments += *shader.fragments;
+        else row.fragments.reset();
+        if (row.uncounted.empty()) row.uncounted = shader.uncounted;
+    };
+    std::vector<std::pair<const FrameShader*, ShaderKey>> unmatched;
+    for (const FrameShader& shader : drawn) {
+        ShaderKey key = withoutDrawBits(shader.key);
+        if (const auto phone = phoneKeys.find(key); phone != phoneKeys.end()) key = phone->second;
+        if (DrawnShader* row = list.find(key)) cover(*row, shader);
+        else unmatched.push_back({&shader, key});
+    }
+    for (const auto& [shader, key] : unmatched) {
+        const auto owner = owners.find({shader->scene, shader->entity});
+        const Entity entity = owner != owners.end() ? owner->second : NULL_ENTITY;
+        uint32_t sceneId = 0;
+        for (SceneProject* open : scenes)
+            if (open != scenes.front() && open->scene == shader->scene) sceneId = open->id;
+        // a variant the list derives with other bits (a particle's): the GameObject's own row of that shader
+        const auto row = std::find_if(targets.shaders.begin(), targets.shaders.end(), [&](const DrawnShader& listed) {
+            return entity != NULL_ENTITY && listed.key.type == key.type && shaderBase(listed.key) == shaderBase(key) && listed.sceneId == sceneId &&
+                   !met.count(listed.key) && std::find(listed.entities.begin(), listed.entities.end(), entity) != listed.entities.end();
+        });
+        if (row != targets.shaders.end()) {
+            cover(*row, *shader);
+            continue;
+        }
+        list.useScene(sceneId);
+        list.add(key, shader->fullScreen ? ShaderPool::getShaderTypeName(ShaderPool::getShaderTypeFromKey(key), true) : "color", entity);
+        cover(*list.find(key), *shader);
+    }
+    for (DrawnShader& row : targets.shaders)
+        if (!met.count(row.key)) row.fragments = 0.0;
+    targets.framePixels = framePixels;
+    return targets;
+}
+
+void countedWhileLoading(ShaderTargets& targets) {
+    for (DrawnShader& shader : targets.shaders) {
+        if (!shader.fragments || *shader.fragments > 0.0) continue;
+        shader.fragments.reset();
+        shader.uncounted = "the scene was still loading";
+    }
+    targets.unlisted.push_back("The scene was still loading: shaders can be missing and the shares can change.");
+}
+
+ShaderTargets projectShaders(Project* project) {
+    ShaderTargets targets;
+    TargetList list(targets);
+    for (SceneProject* open : project->getScenesAndPrefabStages()) {
+        if (!open->scene) continue;
+        list.useScene(open->id);
+        for (Entity entity : open->entities) addWithGenerated(list, project, open->scene, entity, -1);
+        addPasses(list, open->scene);
+    }
+    list.useScene(0);
+    const std::string assets = FileUtils::pathToUtf8(project->settings().getAssetsDir().lexically_normal()) + "/";
+    for (ProjectChecks::ShaderUse& use : ProjectChecks::shaderForksInProject(project)) {
+        // by the name a material would give it: a fork nobody uses is named by its path in the project
+        if (use.base.rfind(assets, 0) == 0) {
+            const std::string name = use.base.substr(assets.size());
+            if (project->shaders().resolveCustomShaderFiles(name).frag == project->shaders().resolveCustomShaderFiles(use.base).frag) use.base = name;
+        }
+        const bool drawn = std::any_of(targets.shaders.begin(), targets.shaders.end(), [&use](const DrawnShader& shader) {
+            return shaderBase(shader.key) == ShaderReference::getBase(use.base);
+        });
+        if (drawn || use.shaderType == static_cast<int>(ShaderType::DEPTH)) continue;
+        const ShaderKey key = ProjectChecks::prepareShaderCheck(project, use);
+        list.add(key, ShaderPool::getShaderTypeFromKey(key) == ShaderType::POSTPROCESS ? "post_process" : "color");
+    }
     return targets;
 }
 
@@ -349,6 +511,25 @@ ShaderTargets namedShaders(Project* project, const std::string& shader, std::str
     const ShaderKey key = ProjectChecks::prepareShaderCheck(project, use);
     targets.shaders.push_back({phoneVariant(key), ShaderPool::getShaderTypeFromKey(key) == ShaderType::POSTPROCESS ? "post_process" : "color", {}, -1});
     return targets;
+}
+
+std::vector<int> submeshesUsing(Scene* scene, Entity entity, const std::string& shader) {
+    std::vector<int> found;
+    const MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
+    for (unsigned int s = 0; mesh && s < mesh->numSubmeshes; s++)
+        if (ShaderReference::getBase(mesh->submeshes[s].material.shader) == shader) found.push_back(static_cast<int>(s));
+    return found;
+}
+
+void updateForDrawing(Scene* scene) {
+    scene->getSystem<MeshSystem>()->update(0);
+    scene->getSystem<UISystem>()->update(0);
+    scene->getSystem<UIDocumentSystem>()->update(0);
+    scene->getSystem<RenderSystem>()->update(0);
+}
+
+void releaseView(Scene* scene, uint32_t viewId) {
+    scene->getSystem<RenderSystem>()->releaseView(viewId);
 }
 
 }

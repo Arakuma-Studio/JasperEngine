@@ -952,7 +952,8 @@ int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
         case ShaderType::PASS_PREVIEW: return 3;
         // ShaderPool::getParticlesProperties
         case ShaderType::PARTICLES: return 17;
-        case ShaderType::HTMLUI_PRIM: return 0;
+        // 'Smp': without gradients and blurred shadows
+        case ShaderType::HTMLUI_PRIM: return 1;
         // 'Oir': the OIT resolve, else the contact shadows' mask
         case ShaderType::LIGHTING_PASS: return 1;
         // one program: the kind is a uniform
@@ -1178,6 +1179,10 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
     } else if (shaderType == ShaderType::HTMLUI) {
         switch (bit) {
             case 0: return shortName ? "Tex" : "Texture";
+        }
+    } else if (shaderType == ShaderType::HTMLUI_PRIM) {
+        switch (bit) {
+            case 0: return shortName ? "Smp" : "Simple Shapes";
         }
     } else if (shaderType == ShaderType::HTMLUI_POST) {
         // exclusive: a variant has exactly one of them
@@ -1661,6 +1666,8 @@ std::vector<uint64_t> ShaderPool::getFallbackProperties(ShaderType shaderType, u
     static const int meshBits[] = {62, 60, 61, 55, 43, 42, 44, 21, 12, 23, 4, 20, 19, 7, 8, 2, 1}; // Lpt Bk1 Bk2 Lst Wwk Wex Dlo Sao Fog S2d Shw Mir Ibl Nmp Tan Uv2 Uv1
     static const int depthBits[] = {7, 0};                               // Ams Tex
     static const int gbufferBits[] = {16, 17, 8, 0};                     // Occ Uv2 Mrt Bct
+    // the general program draws every instance the simple one does
+    static const int htmlUIPrimBits[] = {0};                             // Smp
 
     const int* bits = nullptr;
     size_t bitCount = 0;
@@ -1673,6 +1680,9 @@ std::vector<uint64_t> ShaderPool::getFallbackProperties(ShaderType shaderType, u
     }else if (shaderType == ShaderType::GBUFFER){
         bits = gbufferBits;
         bitCount = sizeof(gbufferBits) / sizeof(gbufferBits[0]);
+    }else if (shaderType == ShaderType::HTMLUI_PRIM){
+        bits = htmlUIPrimBits;
+        bitCount = sizeof(htmlUIPrimBits) / sizeof(htmlUIPrimBits[0]);
     }
 
     std::vector<uint64_t> present;
@@ -2445,6 +2455,10 @@ uint64_t ShaderPool::getHtmlUIProperties(bool texture){
     return prop;
 }
 
+uint64_t ShaderPool::getHtmlUIPrimProperties(bool simple){
+    return simple ? shaderPropertyBit(0) : 0;
+}
+
 uint64_t ShaderPool::getHtmlUIPostProperties(HtmlUIPostVariant variant){
     return shaderPropertyBit(static_cast<int>(variant));
 }
@@ -2454,7 +2468,8 @@ std::vector<std::pair<ShaderType, uint64_t>> ShaderPool::getHtmlUIVariants(){
     variants.push_back({ShaderType::HTMLUI, getHtmlUIProperties(false)});
     variants.push_back({ShaderType::HTMLUI, getHtmlUIProperties(true)});
     variants.push_back({ShaderType::HTMLUI_GRADIENT, 0});
-    variants.push_back({ShaderType::HTMLUI_PRIM, 0});
+    variants.push_back({ShaderType::HTMLUI_PRIM, getHtmlUIPrimProperties(false)});
+    variants.push_back({ShaderType::HTMLUI_PRIM, getHtmlUIPrimProperties(true)});
     for (int variant = 0; variant < HTMLUI_POST_VARIANT_COUNT; variant++){
         variants.push_back({ShaderType::HTMLUI_POST, getHtmlUIPostProperties((HtmlUIPostVariant)variant)});
     }

@@ -315,6 +315,39 @@ TEST(OtherApps, AnotherAppsSoundLowersOrSilencesTheGame) {
     AudioSystem::setGlobalVolume(1.0f);
 }
 
+// During a call Android refuses the focus and never says when it ends: the game asks again, a few seconds
+// apart. A focus lost to an app the player started is not asked for
+TEST(OtherApps, ARefusedFocusIsAskedForAgainAndALostOneIsNot) {
+    std::vector<AudioOtherApps>& requests = test::TestSystem::get().focusRequests;
+    {
+        AudioSystem::setOtherApps(AudioOtherApps::LowerOthers);
+        FakeOutput output;
+        requests.clear();
+        const auto tenSeconds = [](double from) {
+            for (int frame = 0; frame <= 600; frame++) AudioSystem::retryFocus(from + frame / 60.0);
+        };
+        AudioSystem::setFocus(AudioFocus::Refused);
+        EXPECT_TRUE(AudioMixer::isPlatformPaused());
+        tenSeconds(100.0);
+        EXPECT_EQ(requests, std::vector<AudioOtherApps>(3, AudioOtherApps::LowerOthers)) << "every 3 seconds, not every frame";
+        AudioSystem::setPlatformPaused(true);
+        requests.clear();
+        tenSeconds(200.0);
+        EXPECT_TRUE(requests.empty()) << "the game is not on the screen";
+        AudioSystem::setPlatformPaused(false);
+
+        requests.clear();
+        AudioSystem::setFocus(AudioFocus::Lost);
+        tenSeconds(300.0);
+        EXPECT_TRUE(requests.empty()) << "another app has the sound";
+        AudioSystem::setFocus(AudioFocus::Full);
+        EXPECT_FALSE(AudioMixer::isPlatformPaused());
+        tenSeconds(400.0);
+        EXPECT_TRUE(requests.empty()) << "the game has it";
+        AudioSystem::setOtherApps(AudioOtherApps::PlatformDefault);
+    }
+}
+
 TEST(OtherApps, TheIosSessionFollowsBothSettings) {
     using enum AudioOtherApps;
     using Session = IosAudioSession;

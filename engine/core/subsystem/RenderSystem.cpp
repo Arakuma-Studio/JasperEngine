@@ -21205,6 +21205,44 @@ bool RenderSystem::isFixedResolutionActive() const{
     return !disableFixedResolution && Engine::getBaseScene() == scene;
 }
 
+// MSAA (phase 4): the sample count the objects' PIP_MSAA pipelines take, as the device has it;
+// another count than they were made with reloads them (getScenePipelines adds the type)
+void RenderSystem::updateMsaaSamples(){
+    msaaRequestedSamples = Engine::isViewLoaded() ? std::max(postTiers.msaaSamples, 1) : 1;
+    int msaa = msaaRequestedSamples > 1 ? FramebufferRender::getMaxMsaaSamples(msaaRequestedSamples) : 1;
+    // Order Independent transparency shares the camera's depth, so its samples: where the device has
+    // its targets but not multisampled, the right order matters more than the smooth edges
+    bool forOit = false;
+    if (msaa > 1 && !OrderIndependentTransparency::isSupported(msaa) && OrderIndependentTransparency::isSupported(1)){
+        const CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getFrameCamera());
+        forOit = camera && camera->transparencyMode == TransparencyMode::ORDER_INDEPENDENT && camera->depthTest && !camera->invertCulling;
+        if (forOit)
+            msaa = 1;
+    }
+    const int pair = msaaRequestedSamples * 16 + msaa;
+    if (msaa < msaaRequestedSamples && pair != msaaWarnedPair){
+        msaaWarnedPair = pair;
+        const std::string used = msaa > 1 ? std::to_string(msaa) + "x" : std::string("none");
+        Log::warn("MSAA %dx was asked for, the scene draws with %s: %s", msaaRequestedSamples, used.c_str(),
+                  forOit ? "this device has no multisampled targets for Order Independent transparency" : "this device has no more samples");
+    }
+    if (msaa == msaaPipelineSamples)
+        return;
+    const bool countChanged = msaa > 1 && msaaPipelineSamples > 1;
+    msaaPipelineSamples = msaa;
+    if (countChanged){
+        needReloadMeshes();
+        needReloadUIs();
+        needReloadPoints();
+        needReloadLines();
+        needReloadSky();
+    }
+}
+
+bool RenderSystem::needsDeeperDepth(const CameraComponent& camera) const{
+    return !SystemRender::hasDeepSwapchain() && camera.depthTest && camera.type != CameraType::CAMERA_UI;
+}
+
 void RenderSystem::updateSwapchainRedirect(){
     // SSR and the post-process chain need the scene in an offscreen color buffer. Without
     // a framebuffer destination (exported builds) the color pass is redirected into it and
@@ -21252,10 +21290,13 @@ void RenderSystem::updateSwapchainRedirect(){
         // and so does a Visual Effect's Impact Frame, whose frame copy is that target's (drawVfxScreen)
         // and so does the volumetric fog, which reads the surfaces it replaces the fog of
         const bool fogReadsTarget = atmosphere.hasVolumetricFog();
+        // and so does a 3D camera on a swapchain with a 16-bit depth buffer
+        const CameraComponent* frameCamera = scene->findComponent<CameraComponent>(scene->getFrameCamera());
+        const bool shallowDepth = frameCamera && needsDeeperDepth(*frameCamera);
 #if JASPERENGINE_VFX_ENABLED
-        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || fogReadsTarget || outlinesNeedStencilTarget() || vfxImpactPossible());
+        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || fogReadsTarget || shallowDepth || outlinesNeedStencilTarget() || vfxImpactPossible());
 #else
-        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || fogReadsTarget || outlinesNeedStencilTarget());
+        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || fogReadsTarget || shallowDepth || outlinesNeedStencilTarget());
 #endif
     }else{
         sceneColorRedirectAllowed = false;
@@ -21346,6 +21387,8 @@ void RenderSystem::updateSceneColorRedirect(CameraComponent& mainCamera){
         seen = true;
     // an Outline's stencil masks, which the swapchain cannot hold (S94 F-PB2)
     if (!seen && outlinesNeedStencilTarget())
+        seen = true;
+    if (!seen && needsDeeperDepth(mainCamera))
         seen = true;
 #if JASPERENGINE_VFX_ENABLED
     // a live Impact Frame reads the finished frame: the blit to the swapchain hands it over
@@ -22138,22 +22181,7 @@ void RenderSystem::update(double dt){
         needReloadSky();
     }
 
-    // MSAA (phase 4): the sample count the objects' PIP_MSAA pipelines take, as the device has
-    // it; another count than they were made with reloads them (getScenePipelines adds the type)
-    {
-        const int msaa = (postTiers.msaaSamples > 1 && Engine::isViewLoaded()) ? FramebufferRender::getMaxMsaaSamples(postTiers.msaaSamples) : 1;
-        if (msaa != msaaPipelineSamples){
-            const bool countChanged = msaa > 1 && msaaPipelineSamples > 1;
-            msaaPipelineSamples = msaa;
-            if (countChanged){
-                needReloadMeshes();
-                needReloadUIs();
-                needReloadPoints();
-                needReloadLines();
-                needReloadSky();
-            }
-        }
-    }
+    updateMsaaSamples();
 
     auto transforms = scene->getComponentArray<Transform>();
     auto cameras = scene->getComponentArray<CameraComponent>();

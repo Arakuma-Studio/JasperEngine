@@ -784,6 +784,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     if (!cookModels()) return false;
     if (cancelled()) return false;
     if (!copyAssets()) return false;
+    warnTexturesOverDeviceLimit();
     if (!writeVisualEffects()) return false;
     if (!writeTitleArtRuntime()) return false;
     if (!writeAudioImports()) return false;
@@ -879,10 +880,12 @@ bool editor::Exporter::writeGameConfig() {
     player::PlayerConfig game;
     fillGameConfig(game);
     // the project icon, at the content root: the window and taskbar icon of every platform
+    const fs::path icon = settings->settings().getWindowIcon();
     if (!game.icon.empty()) {
-        fs::path icon = settings->settings().getWindowIcon();
-        if (icon.is_relative()) icon = project->getProjectPath() / icon;
-        if (!copyOrFail(icon, contentDir / "icon.png")) return false;
+        if (!writeOrFail(contentDir / game.icon, windowIconPng())) return false;
+    } else if (!icon.empty()) {
+        warn("W-ICON", "The Default Icon " + FileUtils::pathToGenericUtf8(icon) + " is not an image the build can read: the game shows the "
+                       "engine's icon. Choose a PNG in Project Settings > Player.");
     }
     std::string error;
     if (!writeText(contentDir / "game.json", game.toJson().dump(2) + "\n", error)) {
@@ -927,10 +930,7 @@ void editor::Exporter::fillGameConfig(player::PlayerConfig& game) {
     }
 
     // the project icon, which writeGameConfig copies to the content root
-    fs::path icon = settings->settings().getWindowIcon();
-    if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
-    std::error_code ec;
-    if (!icon.empty() && fs::is_regular_file(icon, ec) && icon.extension() == ".png") game.icon = "icon.png";
+    if (!windowIconPng().empty()) game.icon = "icon.png";
 }
 
 bool editor::Exporter::stagePlayer() {

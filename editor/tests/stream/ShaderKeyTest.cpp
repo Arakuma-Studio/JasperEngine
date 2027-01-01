@@ -486,6 +486,8 @@ TEST(ShaderKeyNames, ExistingVariantsKeepTheirNames) {
         {ShaderType::HTMLUI, 1, "htmlui_Tex"},
         {ShaderType::HTMLUI_GRADIENT, 0, "htmluigradient"},
         {ShaderType::HTMLUI_POST, 1u << 6, "htmluipost_Yuv"},
+        {ShaderType::HTMLUI_PRIM, 0, "htmluiprim"},
+        {ShaderType::HTMLUI_PRIM, 1, "htmluiprim_Smp"},
         {ShaderType::PROBE_FILTER, 0, "probefilter"},
     };
     for (const Case& c : cases) {

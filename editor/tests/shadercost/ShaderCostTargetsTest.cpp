@@ -5,9 +5,11 @@
 // without a device: a loaded mesh is one whose submeshes hold what a draw leaves on them.
 
 #include "shadercost/ShaderCostTargets.h"
+#include "shadercost/ShaderCostFork.h"
 
 #include "Project.h"
 #include "Scene.h"
+#include "command/type/ForkShaderCmd.h"
 #include "component/MeshComponent.h"
 #include "component/PointsComponent.h"
 #include "component/Transform.h"
@@ -24,6 +26,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ShaderCostTargetsTest_cpp {
@@ -215,6 +218,180 @@ TEST_F(ShaderCostTargets, ByName) {
     error.clear();
     EXPECT_TRUE(namedShaders(&project, "shaders/Nope", error).shaders.empty());
     EXPECT_NE(error.find("list_shaders"), std::string::npos) << error;
+}
+
+// A counted frame lands on the scene's list: every variant one draw adds is the shader's, a listed one the frame did not
+// draw shades nothing, and one it drew that no GameObject lists is added (R37, R38)
+TEST_F(ShaderCostTargets, FrameShadersJoinTheScenesList) {
+    const Entity crates = addMesh({kTexture});
+    const Entity behind = addMesh({0});
+    const Entity rock = addMesh({kTexture}, NULL_ENTITY, "shaders/Rock");
+    const Entity points = addObject();
+    open->scene->addComponent<PointsComponent>(points, {});
+    const ShaderKey crate = ShaderPool::getShaderKey(ShaderType::MESH, kTexture);
+    ShaderKey instanced = crate;
+    instanced.properties |= ShaderPool::getAutoInstancingProperty(ShaderType::MESH);
+    ShaderKey fading = crate;
+    fading.properties |= ShaderPool::getLodFadeProperty();
+    const ShaderKey bloom = ShaderPool::getShaderKey(ShaderType::BLOOM, 0);
+    ShaderKey otherPoints = *componentShader(open->scene, points, ShaderType::POINTS);
+    otherPoints.properties ^= shaderPropertyBit(0);
+
+    std::vector<FrameShader> drawn;
+    const auto draw = [&](ShaderKey key, std::optional<double> fragments, Entity entity, const std::string& uncounted = {}) {
+        FrameShader shader;
+        shader.key = key;
+        shader.fragments = fragments;
+        shader.uncounted = uncounted;
+        shader.entity = entity;
+        shader.scene = open->scene;
+        shader.fullScreen = entity == NULL_ENTITY;
+        drawn.push_back(shader);
+    };
+    draw(crate, 100.0, crates);
+    draw(instanced, 50.0, crates);
+    draw(fading, 7.0, crates);
+    draw(ShaderPool::getShaderKey(ShaderType::MESH, kTexture, ShaderPool::registerCustomShader("shaders/Rock")), std::nullopt, rock, "it does not compile");
+    draw(otherPoints, 30.0, points);
+    draw(bloom, 640.0, NULL_ENTITY);
+    const ShaderTargets targets = frameShaders(&project, {open}, drawn, 1000.0);
+
+    EXPECT_EQ(targets.framePixels, 1000.0);
+    const DrawnShader* shared = drawnBy(targets, crates);
+    ASSERT_NE(shared, nullptr);
+    EXPECT_EQ(shared->fragments, 157.0) << "instanced and fading draws are the same shader";
+    ASSERT_NE(drawnBy(targets, behind), nullptr);
+    EXPECT_EQ(drawnBy(targets, behind)->fragments, 0.0);
+    ASSERT_NE(drawnBy(targets, rock), nullptr);
+    EXPECT_FALSE(drawnBy(targets, rock)->fragments) << "unknown, never zero";
+    EXPECT_EQ(drawnBy(targets, rock)->uncounted, "it does not compile");
+    ASSERT_NE(drawnBy(targets, points), nullptr);
+    EXPECT_EQ(drawnBy(targets, points)->fragments, 30.0) << "the GameObject's own row, whatever bits the list derived";
+    const auto pass = std::find_if(targets.shaders.begin(), targets.shaders.end(), [&bloom](const DrawnShader& row) { return row.key == bloom; });
+    ASSERT_NE(pass, targets.shaders.end());
+    EXPECT_EQ(pass->fragments, 640.0);
+    EXPECT_TRUE(pass->entities.empty());
+    EXPECT_EQ(targets.shaders.size(), sceneShaders(&project, open).shaders.size() + 1) << "only the pass is new";
+}
+
+// The HUD scene the game draws over the level: its shaders are the frame's, its GameObjects its own
+TEST_F(ShaderCostTargets, FrameShadersOfALayerScene) {
+    const uint32_t levelId = open->id;
+    addMesh({kTexture});
+    // as a scene opened for its level: the new scene of the menu closes the one before it
+    SceneProject hud;
+    hud.id = levelId + 1;
+    hud.name = "Hud";
+    hud.scene = new Scene();
+    hud.sceneType = SceneType::SCENE_UI;
+    project.getScenes().push_back(hud);
+    open = project.getScene(hud.id);
+    const Entity gauge = addMesh({0});
+    SceneProject* level = project.getScene(levelId);
+    FrameShader shader;
+    shader.key = ShaderPool::getShaderKey(ShaderType::MESH, 0);
+    shader.fragments = 12.0;
+    shader.entity = gauge;
+    shader.scene = open->scene;
+    const ShaderTargets targets = frameShaders(&project, {level, open}, {shader}, 100.0);
+    const auto row = std::find_if(targets.shaders.begin(), targets.shaders.end(), [&shader](const DrawnShader& listed) { return listed.key == shader.key; });
+    ASSERT_NE(row, targets.shaders.end());
+    EXPECT_EQ(row->sceneId, open->id);
+    EXPECT_EQ(row->entities, std::vector<Entity>{gauge});
+    EXPECT_EQ(row->fragments, 12.0);
+}
+
+// Scope Project: what the open scenes draw, then the project's own shaders nothing draws
+TEST_F(ShaderCostTargets, ProjectListsShadersNoSceneDraws) {
+    const Entity crate = addMesh({kTexture});
+    const ShaderTargets targets = projectShaders(&project);
+    ASSERT_NE(drawnBy(targets, crate), nullptr);
+    EXPECT_EQ(drawnBy(targets, crate)->sceneId, open->id);
+    const auto rock = std::find_if(targets.shaders.begin(), targets.shaders.end(), [](const DrawnShader& row) { return shaderBase(row.key) == "shaders/Rock"; });
+    ASSERT_NE(rock, targets.shaders.end());
+    EXPECT_TRUE(rock->entities.empty());
+    EXPECT_EQ(shaderFile(&project, rock->key), "assets/shaders/Rock.frag");
+    EXPECT_EQ(shaderFile(&project, drawnBy(targets, crate)->key), "");
+    EXPECT_EQ(shaderName(drawnBy(targets, crate)->key), "mesh:Uv1");
+}
+
+// What Fork copies and what it then points at the copy: every GameObject of the row
+TEST_F(ShaderCostTargets, ForkTargets) {
+    const Entity first = addMesh({kTexture});
+    const Entity second = addMesh({kTexture});
+    ShaderTargets targets = sceneShaders(&project, open);
+    ForkTarget fork = forkTarget(open, *drawnBy(targets, first));
+    EXPECT_EQ(fork.kind, ForkTarget::Kind::Component);
+    EXPECT_EQ(fork.library, "");
+    ASSERT_EQ(fork.uses.size(), 2u);
+    EXPECT_EQ(fork.uses[0].entity, first);
+    EXPECT_EQ(fork.uses[1].entity, second);
+
+    // a library shader is the material's
+    const Entity water = addMesh({kTexture, kTexture});
+    open->scene->getComponent<MeshComponent>(water).submeshes[1].material.shader = "library:toon";
+    targets = entityShaders(&project, open, water, 1);
+    ASSERT_EQ(targets.shaders.size(), 1u);
+    fork = forkTarget(open, targets.shaders[0]);
+    EXPECT_EQ(fork.kind, ForkTarget::Kind::Material);
+    EXPECT_EQ(fork.library, "library:toon");
+    ASSERT_EQ(fork.uses.size(), 1u);
+    EXPECT_EQ(fork.uses[0].submesh, 1);
+
+    const Entity rock = addMesh({kTexture}, NULL_ENTITY, "shaders/Rock");
+    targets = sceneShaders(&project, open);
+    EXPECT_EQ(forkTarget(open, *drawnBy(targets, rock)).kind, ForkTarget::Kind::None) << "the project's own already";
+    PostProcessPass crt;
+    crt.shader = "library:crt";
+    open->scene->setPostProcessPasses({crt});
+    for (const DrawnShader& drawn : sceneShaders(&project, open).shaders) {
+        if (drawn.pass != "post_process") continue;
+        fork = forkTarget(open, drawn);
+        EXPECT_EQ(fork.kind, ForkTarget::Kind::PostProcess);
+        EXPECT_EQ(fork.pass, 0);
+    }
+}
+
+// Fork is one step: the files and every user, and undo takes both back
+TEST_F(ShaderCostTargets, ForkIsOneUndoStep) {
+    const Entity first = addMesh({kTexture});
+    const Entity second = addMesh({kTexture});
+    const ShaderTargets targets = sceneShaders(&project, open);
+    std::unique_ptr<ForkShaderCmd> command = forkCommand(&project, open, forkTarget(open, *drawnBy(targets, first)), "shaders", "Crate", false);
+    ASSERT_NE(command, nullptr);
+    ASSERT_TRUE(command->isValid()) << command->getError();
+    ASSERT_TRUE(command->execute());
+    for (Entity entity : {first, second}) EXPECT_EQ(open->scene->getComponent<MeshComponent>(entity).customShader, "shaders/Crate");
+    EXPECT_TRUE(fs::exists(dir.path() / "shaders" / "Crate.frag"));
+    command->undo();
+    for (Entity entity : {first, second}) EXPECT_EQ(open->scene->getComponent<MeshComponent>(entity).customShader, "");
+    EXPECT_FALSE(fs::exists(dir.path() / "shaders" / "Crate.frag"));
+}
+
+// A material linked to a .material file is written there by the caller, for every GameObject of the row: by the undo
+// too, which deletes the copy the file would go on naming, and by the redo
+TEST_F(ShaderCostTargets, ForkTellsOfItsMaterialsOnUndoToo) {
+    const Entity water = addMesh({kTexture});
+    const Entity pond = addMesh({kTexture});
+    for (Entity entity : {water, pond}) open->scene->getComponent<MeshComponent>(entity).submeshes[0].material.shader = "library:toon";
+    const ShaderTargets targets = sceneShaders(&project, open);
+    std::vector<std::pair<Entity, std::string>> written;
+    const auto changed = [&](const ForkTarget::Use& use) {
+        written.emplace_back(use.entity, open->scene->getComponent<MeshComponent>(use.entity).submeshes[use.submesh].material.shader);
+    };
+    const auto told = [&written](const std::vector<std::pair<Entity, std::string>>& expected) {
+        std::sort(written.begin(), written.end());
+        EXPECT_EQ(written, expected);
+        written.clear();
+    };
+    std::unique_ptr<ForkShaderCmd> command = forkCommand(&project, open, forkTarget(open, *drawnBy(targets, water)), "shaders", "Ink", false, changed);
+    ASSERT_NE(command, nullptr);
+    ASSERT_TRUE(command->execute());
+    told({{water, "shaders/Ink"}, {pond, "shaders/Ink"}});
+    command->undo();
+    told({{water, "library:toon"}, {pond, "library:toon"}});
+    ASSERT_TRUE(command->execute());
+    told({{water, "shaders/Ink"}, {pond, "shaders/Ink"}});
 }
 
 }
