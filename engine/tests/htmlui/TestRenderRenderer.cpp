@@ -329,12 +329,12 @@ TEST(RmlRendererTest, WaitsForShaders){
         ShaderPool::remove(variant.first, variant.second);
     }
 
-    // a builder that reports "still compiling" for the first requests: the 8 variants of the
+    // a builder that reports "still compiling" for the first requests: the 12 variants of the
     // first frame and 4 of the second
     int requests = 0;
     ShaderPool::setShaderBuilder([&requests](ShaderKey key){
         requests++;
-        if (requests <= 12)
+        if (requests <= 16)
             return ShaderBuildResult({}, ResourceLoadState::Loading);
         ShaderData data;
         if (!ShaderVariantCompiler::compile(key, ShaderPool::getShaderBackend(), nullptr, data))

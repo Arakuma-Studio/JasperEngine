@@ -29,6 +29,7 @@ namespace jasperengine {
 
 namespace jasperengine::editor {
     class Project;
+    struct ModuleScan;
     struct PrefabSceneInfo;
     struct SceneProject;
 
@@ -95,5 +96,13 @@ namespace jasperengine::editor::cook {
         // one component's write context (the flags the scene codec and the exported code look at)
         static void describe(const EntityRegistry* registry, Entity entity, ::jasperengine::cook::WriteContext& ctx);
     };
+
+    // Textures whose Wrap U or Wrap V is Clamp to Border in a build for devices without it: OpenGL ES 3
+    // and WebGL2 have no border colour, Metal has one from the A14 on. sokol draws Clamp to Edge there,
+    // so the last row of texels is dragged out instead of ending in the border's black.
+    // Whether a platform (buildPlatformName's names) has players, or some of them, that draw it so
+    bool lacksClampToBorder(const std::string& platform);
+    // one line for each scene or prefab of the build with such a texture, naming up to three GameObjects
+    std::vector<std::string> clampToBorderUses(const ModuleScan& scan);
 
 }

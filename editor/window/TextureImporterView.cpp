@@ -462,7 +462,7 @@ void TextureImporterView::drawPlatform(const ResolvedTextureSettings& r){
     }
     ImGui::BeginDisabled(!overrides);
     comboField("Max Size", prefix + "maxSize", sizes, sizes, std::to_string(r.maxSize),
-               "A larger source is shrunk to this on its longest side (Resize Filter).");
+               "A larger source is shrunk to this on its longest side (Resize Filter). Many phones and browsers take 4096 at most.");
     if (platformTab){
         std::vector<std::string> formats = {""};
         std::vector<std::string> labels = {"Automatic"};
