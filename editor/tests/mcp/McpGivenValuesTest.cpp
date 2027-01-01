@@ -25,6 +25,7 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -213,6 +214,17 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
             }
         }
     };
+    const auto firstChange = [](const std::string& before, const std::string& after) {
+        std::istringstream was(before), is(after);
+        std::string old, now;
+        do {
+            old.clear();
+            now.clear();
+            std::getline(was, old);
+            std::getline(is, now);
+        } while (old == now && (was || is));
+        return "changed \"" + old + "\" to \"" + now + "\"";
+    };
     size_t taken = 0, lists = 0;
     std::vector<std::string> odd;
     for (const reflect::ComponentDesc* desc : reflect::all()) {
@@ -220,7 +232,10 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
             SCOPED_TRACE(std::string(desc->key) + (filled ? ", filled" : ""));
             const size_t takenBefore = taken;
             const Entity entity = make(desc->type);
-            ASSERT_NE(desc->find(scene->scene, entity), nullptr);
+            if (!desc->find(scene->scene, entity)) {
+                odd.push_back(std::string(desc->key) + ": was not added");
+                continue;
+            }
             if (filled) fill(desc->body, desc->find(scene->scene, entity));
             std::vector<std::pair<std::string, Json>> properties;
             for (const auto& item : encoded(entity, desc->type)) properties.emplace_back(item.first.Scalar(), McpValues::yamlToJson(item.second));
@@ -235,14 +250,19 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
             for (const auto& [name, value] : properties) {
                 const std::string before = text(entity, desc->type);
                 std::unique_ptr<MultiPropertyCmd> done;
-                const std::string error = set(entity, desc->type, name, value, &done);
+                std::string error;
+                try {
+                    error = set(entity, desc->type, name, value, &done);
+                } catch (const std::exception& e) {
+                    error = std::string("threw: ") + e.what();
+                }
                 const std::string after = text(entity, desc->type);
                 if (error.empty() && after == before) {
                     taken++;
                     lists += filled && value.is_array() && !value.empty();
                     continue;
                 }
-                odd.push_back(std::string(desc->key) + "." + name + (filled ? " (filled)" : "") + ": " + (error.empty() ? "changed" : error.substr(0, 200)));
+                odd.push_back(std::string(desc->key) + "." + name + (filled ? " (filled)" : "") + ": " + (error.empty() ? firstChange(before, after) : error.substr(0, 200)));
                 if (done) done->undo();
             }
             EXPECT_GT(taken, takenBefore) << "nothing of it was set again";
