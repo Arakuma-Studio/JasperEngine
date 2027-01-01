@@ -234,13 +234,14 @@ const NotAsRead NOT_AS_READ[] = {
 TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
     const Entity other = make(ComponentType::Transform);
     // the lists get what their checks ask for: a name of its own for each element, a GameObject that is
-    // there, an effect's type, and maps clamped as the terrain clamps them
+    // there, an effect's type, and maps clamped and kept in memory as the terrain sets them
     int names = 0;
     void* root = nullptr;
     const auto image = [] {
         Texture texture("textures/old.png");
         texture.setWrapU(TextureWrap::CLAMP_TO_EDGE);
         texture.setWrapV(TextureWrap::CLAMP_TO_EDGE);
+        texture.setReleaseDataAfterLoad(false);
         return texture;
     };
     const std::function<void(const reflect::StructDesc&, void*)> fill = [&](const reflect::StructDesc& desc, void* owner) {
@@ -350,9 +351,9 @@ const std::string why = error.empty() ? firstChange(before, after) : error;
     for (const NotAsRead& entry : NOT_AS_READ) EXPECT_TRUE(met.count(entry.property)) << entry.property << " comes back now: take it off the table";
     // these write nothing at their defaults
     EXPECT_EQ(nothingToRead, (std::set<std::string>{"audiosnapshot", "safearea", "terrainworld", "vertexcolors"}));
-    // (2344 and 258 when this was written)
+    // (2362 and 273 when this was written)
     EXPECT_GE(taken, 2300u);
-    EXPECT_GE(lists, 250u);
+    EXPECT_GE(lists, 260u);
     std::cout << "set again: " << taken << ", filled lists: " << lists << ", odd: " << odd.size() << std::endl;
 }
 
