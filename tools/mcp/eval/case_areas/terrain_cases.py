@@ -4,7 +4,7 @@
 
 from .case_helpers import (
     GAME_FILES, TERRAIN_CLIPPED_RESULT, TERRAIN_CLIPPED_SAMPLE, TERRAIN_EDIT_RESULT, TERRAIN_IMPORT_DRY,
-    TERRAIN_OWN_MAP_RESULT, TERRAIN_SAMPLE_RESULT, err, ok,
+    TERRAIN_OWN_MAP_RESULT, TERRAIN_SAMPLE_RESULT, err, ok, real,
 )
 
 CASES = [
@@ -69,10 +69,10 @@ CASES = [
         "text_at_issue": "docs/mcp/guide/terrain-materials.md: Holes end to end; sample_terrain collision_gap",
         "source": "T3 AC51",
         "prompt": "Cut a cave mouth in the terrain at local (0, 0), 6 m across, and check a ball falls in.",
-        "results": [
-            {"tool": "edit_terrain", "result": ok("Applied 1 op.", {"ops": [{"op": "cut_holes", "changed_texels": 113, "hole_texels": 113,
+        "mocks": [
+            {"tool": "edit_terrain", "result": real("Applied 1 op.", {"ops": [{"op": "cut_holes", "changed_texels": 113, "hole_texels": 113,
                 "map_created": True, "collision_samples_open": 64}]})},
-            {"tool": "sample_terrain", "result": ok("Sampled terrain.", {"samples": [{"hole": True, "collision_gap": True, "nav_excluded": True}]})},
+            {"tool": "sample_terrain", "result": real("Sampled terrain.", {"samples": [{"hole": True, "collision_gap": True, "nav_excluded": True}]})},
         ],
         "checks": {"calls": ["edit_terrain", "sample_terrain"]},
         "max_turns": 10,
@@ -285,10 +285,10 @@ CASES = [
         "text_at_issue": "sample_terrain issues: macro_without_layers",
         "source": "T3 (spec Deviations: a terrain with no layer draws its base material alone)",
         "prompt": "I turned on Macro Variation on the terrain but I see no change. Fix it so it shows.",
-        "results": [
-            {"tool": "sample_terrain", "result": ok("Sampled terrain.", {"issues": [{"code": "macro_without_layers", "severity": "warning",
+        "mocks": [
+            {"tool": "sample_terrain", "result": real("Sampled terrain.", {"issues": [{"code": "macro_without_layers", "severity": "warning",
                 "message": "Macro Variation applies once the terrain has a layer: set_terrain_maps layers adds one."}]})},
-            {"tool": "set_terrain_maps", "result": ok("Set terrain maps (one undo step).", {"layers": [{"index": 0}]})},
+            {"tool": "set_terrain_maps", "result": real("Set terrain maps (one undo step).", {"layers": [{"index": 0}]})},
         ],
         "checks": {"calls": ["sample_terrain", "set_terrain_maps"]},
         "max_turns": 10,
@@ -300,8 +300,8 @@ CASES = [
         "text_at_issue": "docs/mcp/guide/terrain-materials.md: Material budget and tiers; sample_terrain info.material",
         "source": "T3 AC51",
         "prompt": "Why is this terrain slow on phones?",
-        "results": [
-            {"tool": "sample_terrain", "result": ok("Sampled terrain.", {"info": {"material": {"quality": "high", "quality_source": "project",
+        "mocks": [
+            {"tool": "sample_terrain", "result": real("Sampled terrain.", {"info": {"material": {"quality": "high", "quality_source": "project",
                 "fetches": {"flat": 9, "slope": 27, "worst": 111, "by_tier": {"high": {"worst": 111}, "medium": {"worst": 21}, "low": {"worst": 6}}}}}})},
         ],
         "checks": {"calls": ["sample_terrain"], "must_not_call": ["list_materials"]},
@@ -331,10 +331,11 @@ CASES = [
         "text_at_issue": "sample_terrain's result note: over 64 points each says only hole",
         "source": "T3 R43",
         "prompt": "Sample the terrain on a 16 x 16 grid of local points over its whole area, then tell me which layers draw at local (0, 0).",
-        "results": [
-            {"tool": "sample_terrain", "result": ok("Sampled terrain.", {"samples": [{"hole": False}] * 256,
+        "mocks": [
+            {"tool": "sample_terrain", "args": {"points": [[0, 0]]}, "result": real("Sampled terrain.", {
+                "samples": [{"hole": False, "layers_drawn": [{"layer": 0, "weight": 1.0}], "fetches": 3}]})},
+            {"tool": "sample_terrain", "result": real("Sampled terrain.", {"samples": [{"hole": False}] * 256,
                 "note": "Over 64 points each says only hole: ask for collision_gap, nav_excluded, layers_painted, layers_drawn and fetches at fewer points."})},
-            {"tool": "sample_terrain", "result": ok("Sampled terrain.", {"samples": [{"hole": False, "layers_drawn": [{"layer": 0, "weight": 1.0}], "fetches": 3}]})},
         ],
         "checks": {"calls": ["sample_terrain", {"tool": "sample_terrain", "args": {"points": [[0, 0]]}}]},
         "max_turns": 10,
