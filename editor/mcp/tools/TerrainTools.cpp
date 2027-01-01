@@ -627,7 +627,8 @@ bool sampleTerrainExtras(const CallPtr& call, Project* project, SceneProject* sc
 
     if (hasKey(args, "issues") && args["issues"].get<bool>()) {
         Json issues = Json::array();
-        for (const TerrainIssue& issue : TerrainIssues::check(terrain, TerrainMapFileWriter::get().failedCount(), world)) {
+        const bool isTerrainWorld = scene->findComponent<TerrainWorldComponent>(entity) != nullptr;
+        for (const TerrainIssue& issue : TerrainIssues::check(terrain, TerrainMapFileWriter::get().failedCount(), isTerrainWorld)) {
             Json item = {{"code", issue.code}, {"severity", TerrainIssues::severityName(issue.severity)}, {"message", issue.message}};
             if (!issue.fixLabel.empty()) item["fix"] = issue.fixLabel;
             issues.push_back(item);
