@@ -116,7 +116,8 @@ override, win), Material Creation Mode for the FBX models that do not set their 
 materials or textures), the cache size, Clear Mesh Cache and Keep CPU Data for Scripts. Quality holds the
 render budgets per platform: triangles, draw calls, mesh memory (MB) and download (MB); 0 is no
 limit. `check_render_budgets` compares a scene with them: its geometry at LOD 0 with every object
-drawn, and the cooked sizes of its models for that platform.
+drawn, and the cooked sizes of its models for that platform. For mobile and web it also checks the
+shader cycle limits of Quality > Shader Cost ([profiling.md](profiling.md), "Limits, a baseline and builds").
 
 ## Mesh Optimization Audit and the Build Report
 

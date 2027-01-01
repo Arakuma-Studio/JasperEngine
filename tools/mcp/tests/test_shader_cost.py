@@ -1,6 +1,6 @@
-"""analyze_shader (docs/specs/S108-shader-cost.md R22-R34; AC11, AC14-AC17, AC28), with a shell script in place of
-the Mali Offline Compiler: one cycle for every 1,000 bytes of GLSL ES it is given, and on Mali-G615 one more for
-every atan (what costs only another GPU).
+"""analyze_shader and the cycle limits (docs/specs/S108-shader-cost.md R22-R45; AC11, AC14-AC17, AC21, AC22, AC28),
+with a shell script in place of the Mali Offline Compiler: one cycle for every 1,000 bytes of GLSL ES it is given,
+and on Mali-G615 one more for every atan (what costs only another GPU).
 
 The tests run in order: malioc is missing until `shader-cost setup --package` installs the fake one,
 and the same editor finds it on its next call.
@@ -9,15 +9,21 @@ and the same editor finds it on its next call.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import json
 import os
 import subprocess
+import sys
 import tarfile
+from pathlib import Path
 
 import harness
 import pngdiff
 from harness import Editor, tool_meta
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_build_method import fake_runtime, install  # noqa: E402
 
 CI = True
 EDITOR = {"create": True, "name": "ShaderCost"}
@@ -189,6 +195,133 @@ async def test_by_entity_and_scene(ed: Editor):
     ed.check(edited["cycles"] > flat["cycles"], f"the file as it is now: {edited['cycles']} after {flat['cycles']}")
 
 
+async def set_limits(ed: Editor, **limits):
+    gpus = [{"core": "Mali-G57", "main": True, **limits}, {"core": "Mali-G52"}]
+    await ed.call("set_project_settings", values={"quality.shader_cost.gpus": gpus})
+
+
+async def check_json(ed: Editor, *options: str) -> tuple[int, dict]:
+    done = await cli(ed, "check", "--project", str(ed.project), "--shader-cost", "--format", "json", *options)
+    ed.check(done.stdout.strip().startswith("{"), f"JSON: {done.returncode} {done.stdout[-800:]} {done.stderr[-1500:]}")
+    return done.returncode, json.loads(done.stdout)
+
+
+@contextlib.contextmanager
+def without_malioc(ed: Editor):
+    """The installed fake moved away and back."""
+    program = next(p for p in ed.scratch.home.rglob("malioc") if p.is_file())
+    hidden = program.with_name("malioc.hidden")
+    program.rename(hidden)
+    try:
+        yield
+    finally:
+        hidden.rename(program)
+
+
+async def test_render_budgets(ed: Editor):
+    """AC21 in check_render_budgets, on the scene test_by_entity_and_scene made."""
+    await ed.call("save_project", untitled_scene_dir="scenes")
+    await ed.call("edit_build_scenes", action="add", scene="Level")   # what the two tests after this one check
+    unset = await ed.call_raw("check_render_budgets", {"scene": "Level", "platform": "mobile"})
+    ed.check(not unset.is_error and "Shader cost skipped" in unset.text, f"no limit: {unset.text}")
+    ed.check_eq(unset.value["shader_cost"]["status"], "skipped", "and it says so")
+    whole = await ed.call("analyze_shader", scene="Level")
+    worst = max(whole["shaders"], key=lambda shader: shader["cycles"])
+    frame = whole["frame"]["cycles_per_screen_pixel"]
+
+    await set_limits(ed, max_shader_cycles=round(worst["cycles"] * 0.8, 2), max_frame_cycles=round(frame * 0.5, 2))
+    over = await ed.call_raw("check_render_budgets", {"scene": "Level", "platform": "web"})
+    ed.check(over.is_error, f"over both: {over.text}")
+    ed.check_eq([(v["metric"], v["code"]) for v in over.value["violations"]],
+                [("max_shader_cycles", "shader-over-budget"), ("max_frame_cycles", "shader-over-budget")], "each limit")
+    ed.check(abs(over.value["violations"][1]["value"] - frame) < 0.05 * frame, f"the frame analyze_shader counts, {frame}: {over.value['violations']}")
+    first = over.value["offenders"][0]
+    ed.check_eq((first["shader"], first["gpu"], first["next"]["tool"]), (worst["shader"], "Mali-G57", "analyze_shader"), "the worst shader")
+    ed.check(first["drawn_by"] and first["entity"], f"and what draws with it: {first}")
+    ed.check_eq(over.value["next"], first["next"], "the next call")
+    for part in (worst["shader"], "Mali-G57", "max_frame_cycles", 'analyze_shader {"shader"'):
+        ed.check_in(part, over.text, "the error's text")
+    ed.check(not (await ed.call_raw("check_render_budgets", {"scene": "Level", "platform": "mobile"})).value["ok"], "mobile has the same limits")
+
+    # a limit of another GPU, whose devices have another tier: the next call shows the numbers that are over
+    await ed.call("set_project_settings", values={"quality.shader_cost.gpus": [{"core": "Mali-G57", "main": True}, {"core": "Mali-G615", "max_shader_cycles": 0.1}]})
+    other = (await ed.call_raw("check_render_budgets", {"scene": "Level", "platform": "mobile"})).value["offenders"][0]
+    seen = await ed.call("analyze_shader", **other["next"]["arguments"])
+    ed.check_eq((other["gpu"], seen["main_gpu"], seen["device_tier"]), ("Mali-G615", "Mali-G615", "medium"), "whose numbers they are")
+    ed.check(any(abs(shader["cycles"] - other["cycles"]) < 0.011 for shader in seen["shaders"]), f"{other} is in {seen['shaders']}")
+
+    await set_limits(ed, max_shader_cycles=round(worst["cycles"] * 1.2, 2), max_frame_cycles=round(frame * 1.5, 2))
+    met = await ed.call_raw("check_render_budgets", {"scene": "Level", "platform": "mobile"})
+    ed.check(not met.is_error, f"met: {met.text}")
+    ed.check_eq(([c["status"] for c in met.value["shader_cost"]["checks"]], met.value["ok"]), (["within", "within"], True), "both")
+    with without_malioc(ed):
+        gone = await ed.call_raw("check_render_budgets", {"scene": "Level", "platform": "mobile"})
+        ed.check(gone.is_error and "cannot be checked" in gone.text and "licence" in gone.text, f"never a pass: {gone.text}")
+        ed.check_eq((gone.value["shader_cost"]["status"], gone.value["next"]["tool"]), ("cannot_be_checked", "analyze_shader"), "who has the steps")
+        # what malioc measured is on the disk, and it is still no pass on the command line
+        code, report = await check_json(ed)
+        ed.check_eq((code, {f["code"] for f in report["findings"]}), (1, {"shader-cost-unchecked"}), f"the command line: {report}")
+
+
+async def test_check_command(ed: Editor):
+    """AC21 and AC22 in check --shader-cost: the project as test_render_budgets left it, on the disk."""
+    await set_limits(ed)
+    code, report = await check_json(ed)
+    ed.check_eq((code, [f["code"] for f in report["findings"]]), (0, ["shader-cost-skipped"]), f"no limit: {report}")
+    await set_limits(ed, max_shader_cycles=0.1)
+    code, report = await check_json(ed)
+    ed.check_eq((code, {f["code"] for f in report["findings"]}), (1, {"shader-over-budget"}), f"over: {report}")
+    ed.check(report["checked"]["shader_cost"] > 0, f"counted: {report['checked']}")
+    await set_limits(ed, max_shader_cycles=10000)
+
+    baseline = ed.project / "shader-cost.baseline.json"
+    code, report = await check_json(ed, "--update-baseline")
+    ed.check_eq((code, report["findings"]), (0, []), "written, and within the limit")
+    written_first = baseline.read_text()
+    ed.check("mesh_shaders_Flat_" in written_first and str(ed.scratch.root) not in written_first, f"the build's variants, no path: {written_first[:500]}")
+    flat = ed.project / "shaders" / "Flat.frag"
+    before = flat.read_text()
+    flat.write_text(before.replace("sin(gl_FragCoord.x)", " + ".join(f"sin(gl_FragCoord.x * {i}.5)" for i in range(1, 40))))
+    code, report = await check_json(ed)
+    ed.check_eq((code, {f["code"] for f in report["findings"]}, {f["path"] for f in report["findings"]}),
+                (1, {"shader-cost-regression"}, {"shaders/Flat.frag"}), f"the shader that got dearer: {report}")
+    code, _ = await check_json(ed, "--max-regression", "1000")
+    ed.check_eq(code, 0, "a wider tolerance")
+    flat.write_text(before)
+    ed.check_eq((await cli(ed, "check", "--project", str(ed.project), "--shader-cost", "--hook")).returncode, 1, "not in a hook")
+    default = await cli(ed, "check", "--project", str(ed.project), "--format", "json")
+    ed.check("shader_cost" not in json.loads(default.stdout)["checked"], "not in the default set")
+    baseline.unlink()
+
+
+async def test_build_action(ed: Editor):
+    """AC21 in a web build (a stand-in player: it stages files, and nothing runs)."""
+    info = await ed.call("get_build_info")
+    page = "<html><head>{{JASPERENGINE_HEAD_INCLUDE}}</head><body>{{JASPERENGINE_LOADER}}</body></html>\n"
+    await install(ed, fake_runtime(ed.scratch.root / "web-runtime.zip", info["editor_version"], "web-wasm32-gles3-release", "web", "wasm32", "gles3",
+                                   {"files/index.html": page.encode(), "files/player-loader.js": b"// loader\n",
+                                    "files/jasperengine-player-st.js": b"// player\n", "files/jasperengine-player-st.wasm": b"\0asm\x01\0\0\0"}))
+
+    async def build(name: str, action: str, **args):
+        await ed.call("set_project_settings", values={"quality.shader_cost.build_action": action})
+        return await ed.call("build_project", mode="player", platform="web", method="prebuilt", output_dir=str(ed.scratch.root / name), timeout_seconds=600, **args)
+
+    def warned(job: dict) -> list[str]:
+        return [w["message"] for w in job["result"]["warnings"] if w.get("code") == "W-SHADER-BUDGET"]
+
+    await set_limits(ed, max_shader_cycles=0.1, max_frame_cycles=0.1)
+    message = await build("web-over", "fail", expect_error=True)
+    ed.check("Shader budget: max_shader_cycles on Mali-G57" in message, f"over: {message}")
+    await set_limits(ed, max_shader_cycles=10000, max_frame_cycles=10000)
+    met = await build("web-met", "fail")
+    ed.check_eq((met["status"], warned(met)), ("succeeded", []), f"met, its frame counted while it builds: {met}")
+    with without_malioc(ed):
+        unchecked = await build("web-unchecked", "warn")
+        ed.check_eq(unchecked["status"], "succeeded", f"{unchecked}")
+        ed.check(warned(unchecked) and all("cannot be checked" in line for line in warned(unchecked)), f"said: {unchecked['result']['warnings']}")
+    await ed.call("set_project_settings", values={"quality.shader_cost.build_action": "off", "quality.shader_cost.gpus": None})
+
+
 async def test_the_variants_are_the_phones(ed: Editor):
     """A stopped scene has the variants Play draws on a device of the first GPU's tier, not this computer's."""
     scene = (await ed.call("create_scene", name="Tiers", type="3D"))["scene"]["id"]
@@ -300,6 +433,20 @@ async def test_compare_verdicts(ed: Editor):
     ed.check_eq((broken["verdict"], "does_not_compile" in why(broken)), ("revert", True), f"it does not compile: {broken}")
     ed.check_in("nothing_like_it", broken["reasons"][0]["message"], "the compiler's words")
     await ed.call("restore_shader", snapshot=kept["snapshot"])
+
+    # a loop the scene ends is counted at its maximum: a lower one is no gain
+    loop = MANIFEST + ("void main() {\n    float sum = 0.0;\n    for (int i = 0; i < 8; i++) {\n        if (float(i) >= customParams.speed) break;\n"
+                       "        sum += 0.1;\n    }\n    g_finalColor = finalizeColor(vec4(vec3(sum), 1.0));\n}\n")
+    await ed.call("write_file", path="shaders/Turns.vert", content=VERT, timeout=300)
+    await written(ed, "Turns", loop)
+    counted = await ed.call_raw("analyze_shader", {"shader": "shaders/Turns"})
+    ed.check(": at most " in counted.text, f"said where the cycles are: {counted.text}")
+    turns = counted.value["shaders"][0]
+    ed.check_in("counted at 8 turns", {f["code"]: f["message"] for f in turns["findings"]}.get("counted_at_maximum", ""), "its finding")
+    await written(ed, "Turns", loop.replace("i < 8", "i < 1"))
+    lower = await compare(ed, shader="shaders/Turns", compare_to=turns["snapshot"], view="none")
+    ed.check_eq((lower["verdict"], why(lower)), ("review", {"loop_maximum_changed", "not_looked_at"}), f"8 turns, then 1: {lower}")
+    ed.check(lower["costs"][0]["cycles_comparable"] is False and "old maximum back" in lower["next"], f"and the way out: {lower}")
 
     await ed.check_error("analyze_shader", {"shader": "mesh:Ult", "compare_to": "engine"}, contains="fork_shader")
     await ed.check_error("analyze_shader", {"shader": "shaders/Wave", "compare_to": "s000000000000"}, contains="no snapshot")

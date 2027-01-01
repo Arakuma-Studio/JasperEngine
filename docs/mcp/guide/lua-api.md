@@ -896,7 +896,7 @@ the last second on desktop):
 | Desktop exports | `UserSettings.xml` in the user data folder (`data://`, below) | a second after a change, on `save()`, app pause, quit |
 | Android | SharedPreferences `UserSettings` | at once in the background; `save()` waits for it |
 | iOS / macOS app | NSUserDefaults | by the system; `save()` synchronizes |
-| Web | localStorage, keys `<identifier>/<key>` | at once |
+| Web | localStorage, keys `<webSaveFolder of project.yaml>/<key>` | at once |
 
 ### 2.4.1 Json (static)
 
@@ -4087,7 +4087,9 @@ previews), `randomStart` (each new run starts at a random point of one cycle, ov
 playthrough), `weight`; `setTarget(gameObjectOrEntity)`. A child of an Animation keeps its own
 offset across the Animation's loops; a Particle System's controller ignores both (its Start Delay
 and Prewarm do that). A Sprite Animation with Loop off plays once in an Animation, and once in each
-turn of a looping one, then holds its last frame.
+turn of a looping one, then holds its last frame. It plays again when the Animation runs backwards past
+its start and then forwards; an Animation's sounds do not. An Animation with a negative speed holds at
+its start also with Loop on: only forwards does it turn.
 `stop()` also cancels a `start()` asked for earlier in the same frame.
 
 Tween (Action): rw `duration`, `loop`, `pingPong` (forward and then back, in twice the

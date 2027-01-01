@@ -4,6 +4,7 @@
 #include "RmlFontEffects.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 using namespace jasperengine;
@@ -62,35 +63,50 @@ bool RmlFontEffects::offset(const Rml::FontEffect& effect, const Rml::FontGlyph&
 }
 
 float RmlFontEffects::boldStrength(int size){
-    return std::max(1.0f, (float)size / 24.0f);
+    const float large = std::clamp(((float)size - 9.0f) / (36.0f - 9.0f), 0.0f, 1.0f);
+    return (float)size * (1.0f / 24.0f + large * (1.0f / 32.0f - 1.0f / 24.0f));
 }
 
-void RmlFontEffects::embolden(std::vector<unsigned char>& coverage, int& width, int& height, int& yoff, int strength){
-    if (strength <= 0 || width <= 0 || height <= 0 || coverage.size() < (size_t)width * (size_t)height)
+int RmlFontEffects::boldSteps(float strength, float scale){
+    return (strength > 0.0f) ? std::max(1, (int)std::lround(strength * scale * (float)boldStepsPerPixel)) : 0;
+}
+
+void RmlFontEffects::embolden(std::vector<unsigned char>& coverage, int& width, int& height, int& yoff, float strength){
+    if (strength <= 0.0f || width <= 0 || height <= 0 || coverage.size() < (size_t)width * (size_t)height)
         return;
 
-    const int outWidth = width + strength;
-    const int outHeight = height + strength;
+    const int whole = (int)std::floor(strength);
+    const float part = strength - (float)whole;
+    const int grow = whole + (part > 0.0f ? 1 : 0);
+    // the most covered of the pixels up to `whole` away, and `part` of what one further away adds
+    const auto spread = [part](unsigned char here, unsigned char beyond){
+        return (beyond > here) ? (unsigned char)(here + (int)std::lround(part * (float)(beyond - here))) : here;
+    };
 
-    // separable max filter: right, then up. Input row y is output row y + strength.
+    const int outWidth = width + grow;
+    const int outHeight = height + grow;
+
+    // separable max filter: right, then up. Input row y is output row y + grow.
     std::vector<unsigned char> wide((size_t)outWidth * (size_t)height, 0);
     for (int y = 0; y < height; y++){
         const unsigned char* src = &coverage[(size_t)y * (size_t)width];
         unsigned char* dst = &wide[(size_t)y * (size_t)outWidth];
         for (int x = 0; x < outWidth; x++){
             unsigned char value = 0;
-            for (int k = std::max(0, x - width + 1); k <= std::min(strength, x); k++){
+            for (int k = std::max(0, x - width + 1); k <= std::min(whole, x); k++){
                 value = std::max(value, src[x - k]);
             }
-            dst[x] = value;
+            const int further = x - grow;
+            dst[x] = (grow > whole && further >= 0) ? spread(value, src[further]) : value;
         }
     }
 
     std::vector<unsigned char> out((size_t)outWidth * (size_t)outHeight, 0);
     for (int y = 0; y < outHeight; y++){
-        // output row y takes input rows y - strength .. y (each spreads up to `strength` rows above it)
-        const int first = std::max(0, y - strength);
-        const int last = std::min(height - 1, y);
+        // output row y takes input rows y - grow .. y - grow + whole at full strength (each spreads
+        // up to `whole` rows above it), and a part of the row below those
+        const int first = std::max(0, y - grow);
+        const int last = std::min(height - 1, y - grow + whole);
         unsigned char* dst = &out[(size_t)y * (size_t)outWidth];
         for (int row = first; row <= last; row++){
             const unsigned char* src = &wide[(size_t)row * (size_t)outWidth];
@@ -98,10 +114,16 @@ void RmlFontEffects::embolden(std::vector<unsigned char>& coverage, int& width, 
                 dst[x] = std::max(dst[x], src[x]);
             }
         }
+        if (grow > whole && y < height){
+            const unsigned char* src = &wide[(size_t)y * (size_t)outWidth];
+            for (int x = 0; x < outWidth; x++){
+                dst[x] = spread(dst[x], src[x]);
+            }
+        }
     }
 
     coverage.swap(out);
     width = outWidth;
     height = outHeight;
-    yoff -= strength;
+    yoff -= grow;
 }

@@ -6,6 +6,7 @@
 #include "Project.h"
 #include "device/DeviceSettings.h"
 #include "project/ProjectSettings.h"
+#include "shadercost/ShaderCostFindings.h"
 #include "shadercost/ShaderCostSettings.h"
 
 #include <algorithm>
@@ -44,6 +45,7 @@ std::optional<ShaderCostRow> costRow(const ShaderCostReport& report, const CostT
                   (report.tool ? report.tool->version : std::string()) + ". Not a frame time.\n";
     if (main) {
         if (main->basis() == CostBasis::Total) row.details += "\nThe longest path is unknown: the cycles add up all the code.";
+        if (const std::string text = boundText(costFindings(*main)); !text.empty()) row.details += "\n" + text;
         addStatistic(row.details, *main, kWorkRegisters, "Work registers", "");
         addStatistic(row.details, *main, kSpillBytes, "Spilled to memory", " bytes");
         addStatistic(row.details, *main, kFp16Share, "16-bit arithmetic", "%");

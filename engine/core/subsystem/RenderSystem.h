@@ -489,6 +489,11 @@ namespace jasperengine{
 		float padding[3];
 	} vs_points_params_t;
 
+	// u_vs_pointQuadParams (includes/point_quad.glsl)
+	typedef struct vs_point_quad_params_t {
+		Vector4 viewport;              // xy = the pass's viewport in pixels
+	} vs_point_quad_params_t;
+
 	// u_vs_linesParams of a ribbon: a thick line or a trail (includes/lines_vs.glsl, LINE_RIBBON)
 	typedef struct vs_lines_ribbon_params_t {
 		Matrix4 mvpMatrix;
@@ -1238,6 +1243,28 @@ namespace jasperengine{
 		uint16_t loadedPipelines = 0;
 		// load() ran since the last destroy(): the state the objects were loaded with is theirs
 		bool loadedSinceDestroy = false;
+
+		// #1365: UI drawn for the first time waits, whole, for the images it showed up with while the
+		// frame's upload budget puts them off (UIFirstDraw). The draws of this scene, and the count at
+		// the first one since its load
+		uint64_t uiDrawSerial = 0;
+		uint64_t uiStartSerial = 0;
+		// what waits since the last update: per UI root (the top object of the UI's hierarchy, an
+		// ordinary parent of it aside) and among all the scene started with, the earliest draw one waits
+		// since; the frame of that update
+		std::unordered_map<Entity, uint64_t> uiRootsWaitSince;
+		uint64_t uiStartWaitSince = UIFirstDraw::NONE;
+		uint64_t uiWaitFrame = 0;
+		// a frame was drawn without an update (the app paused) since the scene started: its UI showed what it had
+		bool uiStartOver = false;
+		Entity uiRootOf(Entity entity) const;
+		void noteUIWait(Entity entity, UIFirstDraw& firstDraw);
+		// an update brought the loads on in this frame or the last: without one (the app paused)
+		// nothing waits
+		bool areUIWaitsCurrent() const;
+		// not drawn yet, and not now either; else what is loaded counts as drawn from now on
+		bool holdsUI(Entity entity, UIFirstDraw& firstDraw, bool loaded);
+		bool holdsUIParticle(Entity entity, UIFirstDraw& firstDraw, bool loaded);
 
 		// Projected spotlight masks share one horizontal R8 atlas of SPOT_MASK_ATLAS_TILES
 		// fixed-size tiles, given to the masked spot lights in scene order
@@ -3370,7 +3397,6 @@ namespace jasperengine{
 			terraincore::RowRange rows;
 			int nextRow = 0;
 			uint64_t revision = 0;
-			jobs::Task<void> task;
 		};
 		struct TerrainMacroNormalMap{
 			TextureRender render;
@@ -5191,6 +5217,10 @@ namespace jasperengine{
 		// the SSR G-buffer pass's reflection probes and slots in the frame's view (get_render_stats)
 		const SSRViewStats& getSSRStats() const;
 
+		// #1365: a visible element of the UI the scene starts with, not drawn yet: its loads may take more of
+		// a frame (SystemRender::FirstUIUploads). Asked for each load, so an unloaded scene, another scene
+		// and what is shown later never have it; a frame drawn while the app is paused ends it too
+		bool isFirstUI(Entity entity, const UIFirstDraw& firstDraw) const;
 		bool isAllLoaded() const;
 		void getLoadCount(size_t& loaded, size_t& total) const;
 		// what is not loaded yet, as "<entity name> (<what>)": what keeps isAllLoaded() false

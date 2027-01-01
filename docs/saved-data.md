@@ -146,7 +146,7 @@ written before the app paused (2 s)*).
 | Desktop, prebuilt players while Save Location is not chosen | `saves/` in the working directory the player is started in (`data://` is `.`). Explorer, `run_build` and Build And Run start it in the build's folder; macOS's Finder starts a bare executable in the home folder |
 | Android | the app's internal files, `saves/` |
 | iOS | Documents/`saves/` (backed up by iOS) |
-| Web | `/datafs/<storageId>/saves/` in IndexedDB, so two games of one site never see each other's slots |
+| Web | `/datafs/<name>/saves/` in the site's IndexedDB; `<name>` is below ("The name of a web game's saves") |
 
 ### Save Location
 
@@ -195,6 +195,44 @@ and `-` as `_XX`), so a released game keeps its folder.
 - **A project saved with Save Project As, or made from a template of yours, starts without one**; the log of
   Save Project As names the folder, for a copy that is still the same game. A folder copied by hand keeps it:
   for another game, clear Save Folder before its first release.
+
+### The name of a web game's saves
+
+A browser keeps one storage per site, and a site may show several games. Slots are in `/datafs/<name>/saves/` and
+UserSettings in localStorage keys `<name>/<key>`. The first web build stores that name in `project.yaml`
+(`webSaveFolder`), and every later one uses it, prebuilt or compiled: a new project name, identifier, build method or
+desktop Save Folder never moves the players' saves. **Commit the file before you release.** A build machine that
+throws its copy away names it again each time, and after a rename the players start without their saves.
+
+- The stored name is the one that build had until then: a prebuilt build the project's name with other characters
+  than letters and digits as `_` (`Box_Quest`), a compiled one the identifier, else the project's name with them
+  as `_XX` (`Box_20Quest`).
+- **Older names.** Before this version the first C++ script, a new name or a new identifier changed the name, and the
+  players' saves stayed under the old one. `webSaveFolderBefore` lists the other names the game may have had (the other
+  build method's, the desktop Save Folder), with commas, the newest first. At its start a game without saves of its own
+  copies the slots of the one that was saved under last, and that one's settings: never slots of two names. It only
+  reads the old ones, and replaces and deletes nothing.
+- **A game that got another name all the same**, because it was renamed before its first build with this version or
+  its `project.yaml` was not committed: write the old name yourself, encoded as above,
+  `webSaveFolderBefore: "Old_Name"` below `webSaveFolder`, and build again. Players who have no save under the
+  new name yet find their old ones.
+- Slots are copied all together or not at all, once, by one tab. None are when the game has or had `saves/` of its own
+  (`.jasperengine-saves` beside it says so): a player who deletes every save does not get old ones back, and a game
+  with saves under both names shows its own. When the copy fails, as in a full storage or when the browser does not
+  answer for one of the files, the game starts without them, and the next start tries again unless the player saved
+  meanwhile. A file the browser cannot read at three starts in a row is left out from then on. A slot file that is
+  damaged stops nothing: it is copied as it is with the others, the console names it, and the game reports it as any
+  damaged slot. When every slot is damaged, none is copied. The browser's console says what was copied from which
+  name, or why not.
+- Slots name their game since this version. One that names neither this game nor an older name of it is never copied.
+  Older slots and settings name none. So names that many games have ("New Project", "My Game", the templates' names, `var`, which a prebuilt
+  build makes of a name without a Latin letter) are not looked for, not even when you write them; the build's log says it.
+- A file the game writes itself (`data://progress.json`) is under no name: every version of the game finds it, and so do other games
+  of the site. Put the game's name in the path.
+- A compiled web build of a Build Profile whose Save Folder or Identifier is its own (a demo) is another game, as it always was:
+  the name is the profile's Save Folder, else its Identifier, and it looks for no saves of the full game. A prebuilt one shares the full game's saves.
+- A project saved with Save Project As, or made from a template of yours, starts without these keys. In a folder copied by hand
+  for another game, delete both lines before its first release.
 
 ### A desktop game that gets its first C++ script
 
