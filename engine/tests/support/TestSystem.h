@@ -8,9 +8,11 @@
 #include "input/TextEntry.h"
 
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -98,6 +100,8 @@ namespace jasperengine { namespace test {
             std::function<std::string()> lua;
             std::function<std::string()> userData;
         };
+        // Any thread may ask for a path meanwhile (a file still loading does, on the I/O threads): both
+        // return once no call of the one before runs, so what it captured may go
         void setPathProvider(PathProvider provider);
         void clearPathProvider();
         bool syncFileSystem() override;           // counts the calls
@@ -167,6 +171,10 @@ namespace jasperengine { namespace test {
         int screenHeight = 360;
         std::string assetPathOverride;
         std::string userDataPathOverride;
+        std::optional<std::string> providedPath(std::function<std::string()> PathProvider::* path);
+        std::mutex pathProviderMutex;
+        std::condition_variable pathProviderIdle;
+        int pathProviderCalls = 0;
         PathProvider pathProvider;
 
         mutable std::mutex logMutex;
