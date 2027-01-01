@@ -167,6 +167,8 @@
 
 #include "microphone_session_ios.h"
 #include "asset/MissingAssetTracker.h"
+#include "shadercost/ShaderCostBaseline.h"
+#include "shadercost/ShaderCostBudget.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
@@ -1707,7 +1709,7 @@ void editor::Exporter::runExport() {
     }
     if (!loadAndCookAllScenes()) return;
     if (!checkMissingAssets()) return;
-    resolveShaderKeys();
+    if (!resolveShaders()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!planAssetStripping()) return;
     warnAssetNameSpelling();
@@ -2233,7 +2235,7 @@ std::string editor::Exporter::getEffectiveGenerator() const {
 }
 
 bool editor::Exporter::shouldSkipExportSupportFile(const fs::path& relativePath) {
-    return relativePath == "CMakeLists.txt" || relativePath == "ProjectBuild.cmake"
+    return relativePath == "CMakeLists.txt" || relativePath == "ProjectBuild.cmake" || relativePath == shadercost::kBaselineFile
         || relativePath.filename() == "AGENTS.md";
 }
 
@@ -5147,6 +5149,49 @@ bool editor::Exporter::checkSizeBudgets(bool content, const fs::path& outputDir,
     fs::create_directories(outputDir, ec);
     if (!writeBuildReport(outputDir, method, !content)) return false;
     setError("Size budget: " + failure + (content ? " (the build stopped before the engine was measured)" : ""));
+    return false;
+}
+
+bool editor::Exporter::resolveShaders() {
+    resolveShaderKeys();
+    return checkShaderBudgets();
+}
+
+bool editor::Exporter::checkShaderBudgets() {
+    const shadercost::BudgetAction action = settings->settings().getShaderCostBuildAction();
+    const std::string platform = buildReportPlatform();
+    // a bundle built alone is no whole game: the player that mounts it is checked
+    if (action == shadercost::BudgetAction::Off || (platform != "android" && platform != "web") || (bundleCook && bundleCook->bundleOnly)) return true;
+    shadercost::BudgetRequest request;
+    request.gpus = shadercost::effectiveTargetGpus(settings->settings().getShaderCostGpus());
+    if (!shadercost::hasLimits(request.gpus)) {
+        Out::info("Shader budget skipped: no cycle limit is set (Project Settings > Quality > Shader Cost)");
+        return true;
+    }
+    for (const uint32_t id : shadercost::buildScenes(project))
+        if (shipsScene(id)) request.scenes.push_back(id);
+    const float reached = getProgress().overallProgress / progressScale;
+    request.progress = [this, reached](const std::string& step) {
+        setProgress(step + "...", reached);
+        return !isCancelled();
+    };
+    const shadercost::BudgetReport report = shadercost::runBudgets(project, request);
+    if (isCancelled() || report.cancelled) {
+        setError("Build cancelled");
+        return false;
+    }
+    std::string failure;
+    for (const shadercost::BudgetFinding& finding : shadercost::budgetFindings(report)) {
+        const bool passed = finding.kind == shadercost::BudgetFinding::Kind::Within || finding.kind == shadercost::BudgetFinding::Kind::Incomplete;
+        if (passed) {
+            Out::info("Shader budget: %s", finding.text.c_str());
+            continue;
+        }
+        warn("W-SHADER-BUDGET", finding.text);
+        if (failure.empty()) failure = finding.text;
+    }
+    if (failure.empty() || action != shadercost::BudgetAction::Fail) return true;
+    setError("Shader budget: " + failure);
     return false;
 }
 

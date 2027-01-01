@@ -53,6 +53,14 @@ DeviceTier gpuTier(const std::string& gpu, const DeviceSettings& settings) {
     return Device::pickTier(std::nullopt, std::nullopt, true, forced, detection).value_or(detection.tier);
 }
 
+const std::vector<TargetGpu>& targetGpus(Project* project) {
+    return effectiveTargetGpus(project->settings().getShaderCostGpus());
+}
+
+DeviceTier gpuTier(const std::string& gpu, Project* project) {
+    return gpuTier(gpu, project->settings().getDeviceSettings());
+}
+
 CostTier costTier(Project* project, const CostDevice& device) {
     if (device.tier) return {*device.tier, CostTier::Source::Device, device.gpu};
     const std::string& gpu = device.gpu;
