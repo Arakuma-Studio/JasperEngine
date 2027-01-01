@@ -216,6 +216,8 @@ All `external/OpenEngine/` paths, relative to it:
   - Backups are deleted when the command leaves history (S24 cap) or at project close, unless a
     file that should hold its old bytes does not: a revert or an undo failed on it, or the revert has
     no undo step. Such a folder is never deleted by the editor.
+  - A link is never copied or written through. One the user has is not reverted here; a revert that
+    gives back a link in place of a file has no undo step.
   - Untracked or newly added files are not revertible; the UI offers Delete (existing
     `DeleteFileCmd`).
   - If the provider revert fails, the files it had reverted are put back, and the command reports

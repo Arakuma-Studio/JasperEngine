@@ -74,6 +74,18 @@ namespace {
         }
         static std::string edit(const std::string& file) { return "the user's edit of " + file; }
 
+#ifndef _WIN32
+        // HEAD has a link for the first file, the user an edited file
+        void commitLinkAndEdit(const std::string& target) {
+            fs::create_symlink(target, dir / first);
+            box.gitOk(dir, {"add", "-A"});
+            box.gitOk(dir, {"commit", "-q", "-m", "a link"});
+            fs::remove(dir / first);
+            writeFile(dir / first, edit(first));
+            ASSERT_TRUE(refreshed(project->getVcs()));
+        }
+#endif
+
         // git's checkout of the second file dies, as it does on one another program holds: the first is reverted by then
         void breakSecondRevert() {
             writeFile(dir / ".git/info/attributes", second + " filter=broken\n");
@@ -381,19 +393,58 @@ TEST_F(RevertFilesTest, ARevertWithoutAnUndoStepSaysWhereTheFilesAre) {
 }
 
 #ifndef _WIN32
-// The copies redo needs cannot be made: HEAD has a link to a folder where the user has a file
+// The copies redo needs cannot be made: HEAD has a link where the user has a file. One to nothing, as a link into
+// a folder that is not in the repository, is there too
 TEST_F(RevertFilesTest, ARevertWhoseResultCannotBeCopiedSaysWhereTheFilesAre) {
-    fs::create_directory_symlink("assets", dir / first);
-    box.gitOk(dir, {"add", "-A"});
-    box.gitOk(dir, {"commit", "-q", "-m", "a link"});
-    fs::remove(dir / first);
-    writeFile(dir / first, edit(first));
-    ASSERT_TRUE(refreshed(project->getVcs()));
+    commitLinkAndEdit("assets");
+    ASSERT_FALSE(fs::exists(dir / "assets/assets"));
     const VcsResult result = revert({first});
     EXPECT_FALSE(result.ok);
     EXPECT_TRUE(fs::is_symlink(dir / first)) << "the case: reverted";
     EXPECT_NE(result.message.find("The files are reverted, but without an undo step: could not back up"), std::string::npos) << result.message;
     expectKeptAndTold(first, result.message);
+}
+
+// ... and an undo step would write the edit through this one, into the other file
+TEST_F(RevertFilesTest, ARevertToALinkToAFileSaysWhereTheFilesAre) {
+    writeFile(dir / second, "another file");
+    commitLinkAndEdit("b.txt");
+    const VcsResult result = revert({first});
+    EXPECT_FALSE(result.ok);
+    EXPECT_TRUE(fs::is_symlink(dir / first)) << "the case: reverted";
+    EXPECT_NE(result.message.find("The files are reverted, but without an undo step: could not back up"), std::string::npos) << result.message;
+    EXPECT_EQ(readFile(dir / second), "another file");
+    expectKeptAndTold(first, result.message);
+}
+
+TEST_F(RevertFilesTest, ARevertThatFailsPutsAFileBackInPlaceOfALink) {
+    const fs::path other = dir / "assets/c.txt";
+    writeFile(other, "another file");
+    writeFile(dir / second, "HEAD of " + second);
+    commitLinkAndEdit("c.txt");
+    writeFile(dir / second, edit(second));
+    ASSERT_TRUE(refreshed(project->getVcs()));
+    breakSecondRevert();
+    const VcsResult result = revert({first, second});
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.message.find("The files it had reverted were put back."), std::string::npos) << result.message;
+    EXPECT_FALSE(fs::is_symlink(dir / first));
+    EXPECT_EQ(readFile(dir / first), edit(first));
+    EXPECT_EQ(readFile(dir / second), edit(second));
+    EXPECT_EQ(readFile(other), "another file") << "written through the link";
+}
+
+// The user's own link cannot be kept, so it is not reverted
+TEST_F(RevertFilesTest, ALinkIsNotReverted) {
+    editTwoFiles();
+    fs::remove(dir / first);
+    fs::create_symlink("nothing", dir / first);
+    ASSERT_TRUE(refreshed(project->getVcs()));
+    const VcsResult result = revert({first, second});
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.message.find("it is a link. No file was changed."), std::string::npos) << result.message;
+    EXPECT_TRUE(fs::is_symlink(dir / first));
+    EXPECT_EQ(readFile(dir / second), edit(second));
 }
 #endif
 

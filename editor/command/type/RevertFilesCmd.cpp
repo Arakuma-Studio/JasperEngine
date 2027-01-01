@@ -42,6 +42,13 @@ namespace {
         return out.size() == size;
     }
 
+    // A link's own type, not its target's: a link is never one of the files this copies, compares or writes through
+    fs::file_type typeOf(const fs::path& path, std::error_code& ec) {
+        const fs::file_type type = fs::symlink_status(path, ec).type();
+        if (type == fs::file_type::not_found) ec.clear();
+        return type;
+    }
+
     // Whether the file holds the copy's bytes, a block of each in memory
     bool holdsCopy(const fs::path& path, const fs::path& copy) {
         std::error_code ec;
@@ -74,7 +81,12 @@ bool editor::RevertBackup::copy(bool after, std::string& error) {
     for (size_t i = 0; i < files.size(); i++) {
         File& file = files[i];
         std::error_code ec;
-        const bool exists = fs::exists(file.path, ec);
+        const fs::file_type type = typeOf(file.path, ec);
+        const bool exists = type != fs::file_type::not_found;
+        if (type == fs::file_type::symlink) {
+            error = "could not back up " + FileUtils::pathToUtf8(file.path) + ": it is a link";
+            return false;
+        }
         if (!ec && exists) {
             const fs::path to = copyPath(after, i);
             fs::create_directories(to.parent_path(), ec);
@@ -98,9 +110,10 @@ bool editor::RevertBackup::keepsOld() const {
 
 bool editor::RevertBackup::holds(bool after, size_t index) const {
     const File& file = files[index];
-    if (after ? file.after : file.before) return holdsCopy(file.path, copyPath(after, index));
     std::error_code ec;
-    return !fs::exists(file.path, ec) && !ec;
+    const fs::file_type type = typeOf(file.path, ec);
+    if (after ? file.after : file.before) return type == fs::file_type::regular && holdsCopy(file.path, copyPath(after, index));
+    return type == fs::file_type::not_found && !ec;
 }
 
 std::vector<size_t> editor::RevertBackup::put(bool after, std::vector<fs::path>& changed, std::string& why) {
@@ -118,9 +131,16 @@ std::vector<size_t> editor::RevertBackup::put(bool after, std::vector<fs::path>&
         } else if (!readBytes(copyPath(after, i), bytes)) {
             error = "its copy in " + FileUtils::pathToUtf8(dir) + " could not be read";
         } else {
-            // S03: the copy replaces the file atomically (a crash leaves either version)
-            const io::WriteResult written = io::writeFileAtomic(file.path, bytes);
-            if (!written.ok()) error = io::describeWriteError(written);
+            // (the write goes through a link, into a file that is not one of these)
+            std::error_code ec;
+            if (typeOf(file.path, ec) == fs::file_type::symlink) fs::remove(file.path, ec);
+            if (ec) {
+                error = ec.message();
+            } else {
+                // S03: the copy replaces the file atomically (a crash leaves either version)
+                const io::WriteResult written = io::writeFileAtomic(file.path, bytes);
+                if (!written.ok()) error = io::describeWriteError(written);
+            }
         }
         if (error.empty()) {
             changed.push_back(file.path);
@@ -183,9 +203,13 @@ std::string editor::RevertBackup::leftText(const std::vector<size_t>& left) cons
 }
 
 std::string editor::RevertBackup::keptText() const {
-    if (!keepsOld()) return std::string();
-    return " The files from before the revert are kept in " + FileUtils::pathToUtf8(dir / "before") + ": copy them over those in " +
-           FileUtils::pathToUtf8(root) + " to get them back.";
+    std::vector<size_t> old;
+    for (size_t i = 0; i < files.size(); i++) {
+        if (files[i].before) old.push_back(i);
+    }
+    if (old.empty()) return std::string();
+    return " These files were changed by the revert: " + names(old) + ". Their old files are kept in " + FileUtils::pathToUtf8(dir / "before") +
+           ": copy them over those in " + FileUtils::pathToUtf8(root) + " to get them back.";
 }
 
 editor::RevertFilesCmd::RevertFilesCmd(Project* project, RevertBackup backup, size_t reverted)
