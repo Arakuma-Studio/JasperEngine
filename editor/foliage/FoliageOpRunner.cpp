@@ -22,6 +22,7 @@
 #include "subsystem/FoliageSystem.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "terrain/FoliageScatter.h"
+#include "terrain/TerrainOpsUndo.h"
 #include "terrainworld/TerrainWorldTrees.h"
 #include "util/Fnv.h"
 #include "util/Scheduler.h"
@@ -768,6 +769,10 @@ void editor::FoliageOpRunner::commitWorld(Outcome& outcome) {
                 if (!format.exists) continue;
                 std::vector<uint8_t> after(static_cast<size_t>(change.rect.area()) * terraincore::bytesPerTexel(format));
                 if (!tile.snapshot->readBytes(change.map, change.rect, after)) continue;
+                if (!ensureTerrainWorldMap(writer, change.map, outcome.error)) {
+                    outcome.result.ok = false;
+                    return;
+                }
                 const terraincore::TexelRect global{lattice.densityOrigin() + tile.coord.x * lattice.densitySide() + change.rect.x,
                                        lattice.densityOrigin() + tile.coord.z * lattice.densitySide() + change.rect.y, change.rect.w, change.rect.h};
                 overlay.writeBytes(change.map, global, after);

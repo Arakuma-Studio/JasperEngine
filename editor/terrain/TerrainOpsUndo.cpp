@@ -65,6 +65,13 @@ bool editor::keepTerrainMadeMap(Project* project, SceneProject* scene, Entity en
     return true;
 }
 
+bool editor::ensureTerrainWorldMap(terraincore::TerrainMapStore& store, MapId map, std::string& error) {
+    if (store.format(map).exists) return true;
+    const terraincore::WriteResult made = store.createMap(map, terraincore::MapFormat(), map.kind == MapKind::Hole ? 1.0f : 0.0f);
+    if (!made.ok) error = made.error;
+    return made.ok;
+}
+
 terraincore::TerrainOpResult editor::previewTerrainOps(Project* project, SceneProject* scene, Entity entity, const std::vector<terraincore::Op>& ops,
                                                    const terraincore::OpOptions& options) {
     EditorTerrainStore store(project, scene->id, scene->scene, entity, scene->scene->getComponent<TerrainComponent>(entity));
@@ -84,13 +91,7 @@ bool editor::applyTerrainOpsWithUndo(Project* project, SceneProject* scene, Enti
     for (const MapId& map : preview.createdMaps) {
         EditorTerrainStore store(project, scene->id, engineScene, entity, engineScene->getComponent<TerrainComponent>(entity));
         if (store.sparse()) {
-            // a World's map is its tiles' sections: making it writes nothing, so the delta below holds all
-            // of the edit, and an undo leaves a map no tile has
-            const terraincore::WriteResult empty = store.createMap(map, terraincore::MapFormat(), map.kind == MapKind::Hole ? 1.0f : 0.0f);
-            if (!empty.ok) {
-                error = empty.error;
-                return false;
-            }
+            if (!ensureTerrainWorldMap(store, map, error)) return false;
             continue;
         }
         terraincore::MapFormat format = store.format(MapId{MapKind::Height, 0});

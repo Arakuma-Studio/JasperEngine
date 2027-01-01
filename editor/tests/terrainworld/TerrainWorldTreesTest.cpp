@@ -30,6 +30,7 @@
 
 #include "zstd.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -314,6 +315,55 @@ TEST_F(TerrainWorldTreesTest, MassPlaceDistributesPerTile) {
 
     ASSERT_TRUE(history()->undo());
     EXPECT_EQ(treesFolderFiles(folder), before) << "one undo takes the four files back out";
+}
+
+// A detail layer's first scatter on a World makes its density map: the tiles hold it, no image file does
+TEST_F(TerrainWorldTreesTest, TheFirstDetailScatterMakesTheWorldsMap) {
+    scene->scene->getComponent<TerrainComponent>(world).foliageLayers.resize(1);
+    const MapId density{MapKind::Density, 0};
+    ASSERT_FALSE(runtime()->store().format(density).exists);
+    FoliageOpRunner::Request request;
+    request.sceneId = scene->id;
+    request.terrain = world;
+    request.undoName = "Scatter Foliage (Grove)";
+    Op op;
+    op.type = OpType::Registered;
+    op.registeredName = "scatter_by_rules";
+    op.seed = 11;
+    op.shape.type = ShapeType::Circle;
+    op.shape.center = Vector2(20.0f, 20.0f);
+    op.shape.radius = 8.0f;
+    OpParam layer;
+    layer.kind = OpParam::Kind::Number;
+    layer.number = 0;
+    OpParam target;
+    target.kind = OpParam::Kind::Object;
+    target.fields.emplace_back("detail_layer", layer);
+    op.params.kind = OpParam::Kind::Object;
+    op.params.fields.emplace_back("target", target);
+    request.ops.push_back(op);
+
+    bool finished = false;
+    FoliageOpRunner::Outcome outcome;
+    const size_t steps = history()->position();
+    FoliageOpRunner::start(project.get(), request, [&](const FoliageOpRunner::Outcome& done) {
+        outcome = done;
+        finished = true;
+    });
+    ASSERT_TRUE(host.runUntil(finished));
+    ASSERT_TRUE(outcome.error.empty()) << outcome.error;
+    EXPECT_EQ(history()->position(), steps + 1);
+    const TiledMapStore& store = runtime()->store();
+    ASSERT_TRUE(store.format(density).exists) << "the scatter was dropped: the World has no density map";
+    const auto painted = [&]() {
+        const TexelRect tile = store.tileRect(density, TileCoord(0, 0));
+        std::vector<uint8_t> texels(static_cast<size_t>(tile.area()));
+        EXPECT_TRUE(store.readBytes(density, tile, texels));
+        return std::count_if(texels.begin(), texels.end(), [](uint8_t value) { return value != 0; });
+    };
+    EXPECT_GT(painted(), 0);
+    ASSERT_TRUE(history()->undo());
+    EXPECT_EQ(painted(), 0);
 }
 
 // #1637: another program changed a tile's tree file (a pull) while the tile is in memory

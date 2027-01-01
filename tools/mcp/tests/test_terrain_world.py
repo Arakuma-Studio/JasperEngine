@@ -477,6 +477,41 @@ async def test_trees_across_border_with_undo(ed: Editor):
     ed.check_eq(files(folder), before, "both edits undone")
 
 
+async def test_first_paint_makes_the_worlds_maps(ed: Editor):
+    """sculpt_terrain's first stroke of a map on a World makes the map in its tiles, in the stroke's undo step, and
+    leaves no image file; so does the first scatter on a detail layer."""
+    sid, world, _ = await new_world(ed, "Canvas")
+    folder = world_folder(ed, "Canvas")
+    (ed.project / "assets").mkdir(parents=True, exist_ok=True)
+    (ed.project / "assets" / "blade.obj").write_text(PINE)
+    await ed.call("edit_terrain_details", scene=sid, entity=world, add=[{"mesh": "assets/blade.obj"}, {"mesh": "assets/blade.obj"}])
+
+    async def saved() -> str:
+        await ed.call("save_scene", scene=sid)
+        return files(folder)["tiles/0_0.jtile"]
+
+    def stroke(mode: str, **brush) -> dict:
+        return {"mode": mode, "points": [[20, 20]], "size": 10, "strength": 1, "seconds_per_point": 1, **brush}
+
+    for name, tool, args in (
+            ("blend map", "sculpt_terrain", {"strokes": [stroke("paint_layer", layer=1)]}),
+            ("density map", "sculpt_terrain", {"strokes": [stroke("paint_density", layer=0)]}),
+            ("scattered density map", "edit_terrain", {"ops": [{"op": "scatter_by_rules", "target": {"detail_layer": 1},
+                                                               "shape": {"type": "circle", "center": [20, 20], "radius": 8}}]})):
+        before = await saved()
+        await ed.call(tool, scene=sid, entity=world, **args)
+        painted = await saved()
+        ed.check(painted != before, f"the {name}'s first edit reaches the tile")
+        await ed.call("undo", scene=sid)
+        ed.check(await saved() != painted, f"one undo takes the {name}'s edit back")
+        await ed.call("redo", scene=sid)
+        ed.check_eq(await saved(), painted, f"redo paints the {name} again")
+    await ed.call("play", action="start", scene=sid)
+    await ed.call("play", action="stop")
+    ed.check_eq(await saved(), painted, "the tile is the same after Play")
+    ed.check_eq([p.name for p in ed.project.rglob("terrain_edit_*")], [], "no image file a World does not read")
+
+
 async def test_convert_refuses_rotated_terrain(ed: Editor):
     sid = (await ed.call("create_scene", name="Tilted", type="3d"))["scene"]["id"]
     terrain = await convert_source(ed, sid, "Tilted")

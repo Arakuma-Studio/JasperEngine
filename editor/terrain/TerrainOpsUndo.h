@@ -42,6 +42,10 @@ namespace jasperengine::editor {
     bool keepTerrainMadeMap(Project* project, SceneProject* scene, Entity entity, const TerrainMadeMap& made,
                             const terraincore::TerrainMapStore& edited, const std::string& stepName, std::string& error);
 
+    // A Terrain World's map is its tiles' sections: making a missing one writes nothing, so the edit's tile
+    // delta holds all of the edit, and its undo leaves a map no tile has. store: the World's. False with error
+    bool ensureTerrainWorldMap(terraincore::TerrainMapStore& store, terraincore::MapId map, std::string& error);
+
     // The list as a dry run: what it would change, the maps it would make and remove
     terraincore::TerrainOpResult previewTerrainOps(Project* project, SceneProject* scene, Entity entity, const std::vector<terraincore::Op>& ops,
                                                const terraincore::OpOptions& options);
