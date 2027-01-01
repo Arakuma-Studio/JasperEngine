@@ -280,7 +280,9 @@ namespace {
                 }
                 expectSourcesAsTheyWere("the undo");
                 // (the collector a scene save runs)
-                if (collected) ASSERT_TRUE(TerrainEditWindow::cleanUnusedTerrainMaps(project.get()));
+                if (collected) {
+                    ASSERT_TRUE(TerrainEditWindow::cleanUnusedTerrainMaps(project.get()));
+                }
                 ASSERT_TRUE(history()->redo()) << history()->lastRefusal();
                 expectSourcesAsTheyWere("the redo");
                 for (size_t i = 0; i < writer.maps.size(); i++) {
@@ -352,7 +354,9 @@ TEST_F(TerrainOwnMapsTest, GenerateAtAnotherSizeReplacesTheMap) {
             EXPECT_TRUE(bytesOf(HEIGHT_MAP) == shown);
             EXPECT_TRUE(fileBytes(file) == stored) << "the undo wrote " << path;
             // (the collector a scene save runs)
-            if (collected) ASSERT_TRUE(TerrainEditWindow::cleanUnusedTerrainMaps(project.get()));
+            if (collected) {
+                ASSERT_TRUE(TerrainEditWindow::cleanUnusedTerrainMaps(project.get()));
+            }
             ASSERT_TRUE(history()->redo()) << history()->lastRefusal();
             settleFiles();
             EXPECT_EQ(texture(HEIGHT_MAP).getPath(0), made);
@@ -493,7 +497,9 @@ TEST_F(TerrainOwnMapsTest, AMapStillLoadingIsNotTakenForNone) {
             ASSERT_EQ(after.size(), before[i].size());
             EXPECT_TRUE(after != before[i]);
             // (the first row, which no writer but Generate reaches)
-            if (std::string(writer.name) != "Generate") EXPECT_TRUE(std::equal(after.begin(), after.begin() + SIDE, before[i].begin())) << "what was painted is kept";
+            if (std::string(writer.name) != "Generate") {
+                EXPECT_TRUE(std::equal(after.begin(), after.begin() + SIDE, before[i].begin())) << "what was painted is kept";
+            }
         }
     }
 }
@@ -533,7 +539,9 @@ TEST_F(TerrainOwnMapsTest, AnImageShrunkOnImportIsCopiedWhole) {
         ASSERT_EQ(edited.size(), whole.size()) << "the copy has the file's size and depth";
         EXPECT_TRUE(edited != whole);
         // (a corner no writer but Generate reaches)
-        if (std::string(writer.name) != "Generate") EXPECT_TRUE(std::equal(whole.begin(), whole.begin() + SIDE * 2, edited.begin()));
+        if (std::string(writer.name) != "Generate") {
+            EXPECT_TRUE(std::equal(whole.begin(), whole.begin() + SIDE * 2, edited.begin()));
+        }
         EXPECT_TRUE(decoded(project->resolveAssetPath(path)) == whole);
         ASSERT_TRUE(history()->undo()) << history()->lastRefusal();
         EXPECT_EQ(texture(HEIGHT_MAP).getPath(0), path);
