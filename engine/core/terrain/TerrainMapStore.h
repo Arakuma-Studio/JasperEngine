@@ -167,6 +167,10 @@ namespace jasperengine::terraincore {
         // Whether a map holds only parts of its bounds (a World's tiles, in a lattice that is mostly
         // empty): walking the bounds is then never the way to its texels, blocksOf is
         virtual bool sparse() const { return false; }
+        // The parts of rect an edit with a place leaves out because the store lacks them and is told not to
+        // make them (a World's absent tiles with Auto Add Tiles off), one a tile. Empty when it makes them,
+        // and for a hole, which has no ground to open there.
+        virtual std::vector<TexelRect> leftOutOf(MapId map, TexelRect rect) const { (void)map; (void)rect; return {}; }
         // The blocks an edit of rect goes through, from its top row down, none past preferredBlock and
         // no texel in two: every texel of rect the store holds. makes: the edit may also make what is
         // absent (one given a place); without it only what is there (a whole map's edit).

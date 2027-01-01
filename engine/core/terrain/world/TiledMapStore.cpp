@@ -869,6 +869,20 @@ std::vector<TexelRect> TiledMapStore::blocksOf(MapId map, TexelRect rect, bool m
     return blocks;
 }
 
+std::vector<TexelRect> TiledMapStore::leftOutOf(MapId map, TexelRect rect) const {
+    std::vector<TexelRect> parts;
+    if (!storeOptions.tellLeftOut || storeOptions.autoAddTiles || map.kind == MapKind::Hole || rect.empty()) return parts;
+    const bool shared = geometry(map).shared;
+    for (const TileCoord& coord : tilesOf(map, rect)) {
+        if (access->present(coord)) continue;
+        // (a shared border belongs to the neighbours too: as writeStored)
+        const TexelRect own = tileRect(map, coord);
+        const TexelRect part = intersect(rect, shared ? grow(own, -1) : own);
+        if (!part.empty()) parts.push_back(part);
+    }
+    return parts;
+}
+
 std::unique_ptr<TerrainLargeEdit> TiledMapStore::beginLarge(MapId map, TexelRect rect) {
     const LargeEditPrediction prediction = predictLarge(map, rect);
     if (!prediction.large) return nullptr;

@@ -175,6 +175,11 @@ bool editor::TerrainStrokeSession::runOp(){
         // (without the op's place in a list, which a brush has none of)
         refused = result.errors.empty() ? result.error : result.errors.front().message;
     }
+    const std::vector<TexelRect>* missed = result.ok ? &result.ops.front().leftOut : result.errors.empty() ? nullptr : &result.errors.front().leftOut;
+    if (missed && !missed->empty()){
+        const TexelRect tile = transaction.preferredBlock(map);
+        for (const TexelRect& part : *missed) leftOut.insert({part.x / tile.w, part.y / tile.h});
+    }
     return result.ok;
 }
 

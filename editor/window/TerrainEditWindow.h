@@ -448,9 +448,11 @@ namespace jasperengine::editor{
         // One stroke through terrain-local points (y ignored) with `brush`, the same brush code
         // a mouse drag runs, as undoable commands (a missing map is created first). Returns
         // false with `error` when the target or the settings can't stroke. `placed` counts
-        // objects placed or erased by the placement brushes.
+        // objects placed or erased by the placement brushes, `tilesLeftOut` the tiles a Terrain World
+        // lacks where the stroke painted nothing, as its Auto Add Tiles is off.
         bool scriptedStroke(uint32_t sceneId, Entity entity, const TerrainScriptedBrush& brush,
-                            const std::vector<Vector3>& localPoints, std::string& error, int* placed = nullptr);
+                            const std::vector<Vector3>& localPoints, std::string& error, int* placed = nullptr,
+                            size_t* tilesLeftOut = nullptr);
     };
 
 }
