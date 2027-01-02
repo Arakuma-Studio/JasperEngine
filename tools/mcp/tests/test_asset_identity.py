@@ -192,6 +192,55 @@ async def test_retarget_all_is_redirect(ed: Editor):
     ed.check(missing_group(await ed.call("list_missing_assets"), guid=mask) is None, "mask still missing after its delete was undone")
 
 
+async def test_an_undone_redirect_gives_every_reference_back(ed: Editor):
+    """A texture deleted, its references redirected to another, the redirect undone: what is open or loaded (a scene, a
+    prefab, a material, a script's Asset property) saves the GUID it had, while the texture is missing and once it is
+    back. Red control: the prefab and the scene save the other texture"""
+    textures = "assets/textures/"
+    owners = {"mask.png": ["Closed.scene", "prefabs/Lamp.prefab", "materials/Brick.material"], "rock.png": ["Main.scene"]}
+    before = {owner: (ed.project / owner).read_bytes() for owner in owners["mask.png"]}
+    await ed.call("open_scene", scene="Closed.scene")
+    guids = {name: meta_guid(ed, textures + name) for name in ["mask.png", "rock.png", "brick.png"]}
+
+    async def saved(amount: float):
+        for scene, entity in [("Closed.scene", "Boat"), ("Main.scene", "Ship")]:
+            await ed.call("set_properties", scene=scene, entity=entity, values={"transform": {"position": [amount, 0, 0]}})
+            await ed.call("save_scene", scene=scene)
+        stage = (await ed.call("prefab_mode", action="open", prefab="prefabs/Lamp.prefab", auto_save=False))["scene_id"]
+        await ed.call("set_properties", scene=stage, entity="Lamp", values={"transform": {"position": [amount, 0, 0]}})
+        await ed.call("prefab_mode", action="save")
+        await ed.call("prefab_mode", action="close")
+        await ed.call("update_material", path="materials/Brick.material", values={"roughnessFactor": amount})
+
+    async def check(amount: float, name: str, other: str, when: str):
+        await saved(amount)
+        for owner in owners[name]:
+            text = (ed.project / owner).read_text()
+            ed.check_in(str(amount), text, f"{owner} was saved, {when}")
+            ed.check_in(guids[name], text, f"{owner} names {name}, {when}")
+            ed.check(guids[other] not in text and other not in text, f"{owner} names {other}, {when}")
+
+    try:
+        await saved(0.125)
+        for name, other in [("mask.png", "rock.png"), ("rock.png", "brick.png")]:
+            await ed.call("delete_asset", paths=[textures + name])
+            await ed.call("retarget_asset_references", **{"from": guids[name], "to": textures + other, "mode": "redirect"})
+            for step in ["undo", "redo", "undo"]:
+                await ed.call(step, scope="project")
+            await check(0.25, name, other, "missing")
+            for _ in range(2):   # the material edit of the check, then the delete
+                await ed.call("undo", scope="project")
+            await check(0.5, name, other, "with the file back")
+    finally:
+        for _ in range(3):   # after a failure, for the tests after
+            if not all((ed.project / (textures + name)).exists() for name in guids):
+                await ed.call("undo", scope="project")
+        await ed.call("close_scene", scene="Closed.scene", unsaved="discard")
+        for owner, data in before.items():
+            (ed.project / owner).write_bytes(data)
+        await ed.call("list_missing_assets")
+
+
 async def test_rename_touches_no_referrers(ed: Editor):
     """AC2: a texture used by a closed scene, an open scene, a prefab and a material is renamed"""
     mask = meta_guid(ed, "assets/textures/mask.png")

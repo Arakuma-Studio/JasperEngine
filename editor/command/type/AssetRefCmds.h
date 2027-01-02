@@ -14,6 +14,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -41,9 +42,14 @@ namespace jasperengine::editor {
         const char* typeName() const override { return "AddFormerGuidCmd"; }
 
     private:
+        // What the undo cannot read off the references any more: the path they have now, and the plain ones
+        void learnReferences();
+
         Project* project;
         std::filesystem::path assetPath;
         Guid formerGuid;
+        std::string lastPath;               // project-relative; "" when nothing references the GUID
+        std::set<std::string> plainPaths;   // "<document>|<locator>" of those that hold a path and no GUID
         std::shared_ptr<AssetRefCmdReport> report;
     };
 

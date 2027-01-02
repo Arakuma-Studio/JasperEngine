@@ -704,3 +704,11 @@ Recorded by the implementer; each is the closest correct alternative to the text
     settings written before a new asset's GUID are one of those, and are not worth a line. A file
     with sub-assets or former GUIDs had a GUID once: when nothing knows it, the file is left as it
     is, as one that can't be read.
+23. **An undone Retarget All gives the references their asset back (R8).** A redirect writes no
+    referrer, but it moves the path of each loaded reference to the new asset. Its undo took only the
+    former GUID away. A loaded reference to an asset still missing then fell back to its path, took
+    the GUID of the asset there, and the next save of its scene or prefab wrote it. Now the undo puts
+    the path back that the references had. For the rest of the session a reference to that GUID does
+    not fall back to the asset it was redirected to, so a scene saved meanwhile is missing its asset
+    and not wrong. A reference by path alone that a redirect resolves takes the former GUID, so the
+    undo finds it. In a later session such a scene, if it was not saved again, resolves by its path.

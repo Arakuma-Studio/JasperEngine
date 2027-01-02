@@ -2951,6 +2951,7 @@ void editor::AssetDatabase::close() {
     byGuid.clear();
     liveEntries.clear();
     byFormer.clear();
+    undoneRedirects.clear();
     bySubAsset.clear();
     orphans.clear();
     orphanLast.clear();
@@ -3557,6 +3558,8 @@ editor::AssetDatabase::Resolution editor::AssetDatabase::resolve(const Guid& gui
         }
         if (allowPathFallback && !hint.empty()) {
             Resolution atHint = lookupPath(hint);
+            const auto undone = undoneRedirects.find(guid);
+            if (undone != undoneRedirects.end() && atHint.found() && relativeKeyOf(atHint.path) == undone->second) return result;
             if (atHint.found() && (expected == AssetType::Unknown || atHint.type == expected || atHint.type == AssetType::SubAsset)) {
                 atHint.by = ResolvedBy::PathFallback;
                 return atHint;
@@ -3580,15 +3583,17 @@ editor::AssetDatabase::Resolution editor::AssetDatabase::resolve(const Guid& gui
     // (or the asset a redirect gave that GUID to: Retarget All of a reference by path)
     const Guid legacyId = Guid::parse(legacyGuid(container));
     const std::string* legacyKey = nullptr;
+    Guid redirected;
     if (auto live = byGuid.find(legacyId); live != byGuid.end()) {
         legacyKey = &live->second;
     } else if (auto former = byFormer.find(legacyId); former != byFormer.end()) {
         legacyKey = &former->second;
+        redirected = legacyId;
     }
     if (legacyKey) {
         const Entry& entry = byPath.at(*legacyKey);
         if (!isSub) {
-            return {ResolvedBy::LegacyPath, entry.guid, entry.path, entry.type};
+            return {ResolvedBy::LegacyPath, entry.guid, entry.path, entry.type, redirected};
         }
         for (const SubAsset& sub : entry.subAssets) {
             if (sub.key == subKey) {
@@ -3684,6 +3689,7 @@ bool editor::AssetDatabase::addFormerGuid(const fs::path& path, const Guid& form
         if (error) *error = "the GUID is the asset's own";
         return false;
     }
+    undoneRedirects.erase(former);
     if (std::find(entry.formerGuids.begin(), entry.formerGuids.end(), former) != entry.formerGuids.end()) {
         return true;
     }
@@ -3701,7 +3707,7 @@ bool editor::AssetDatabase::addFormerGuid(const fs::path& path, const Guid& form
     return true;
 }
 
-bool editor::AssetDatabase::removeFormerGuid(const fs::path& path, const Guid& former, std::string* error) {
+bool editor::AssetDatabase::removeFormerGuid(const fs::path& path, const Guid& former, std::string* error, bool wasElsewhere) {
     std::lock_guard<std::recursive_mutex> lock(mutex);
     forgetWritableFolders();
     auto it = byPath.find(key(path));
@@ -3723,6 +3729,7 @@ bool editor::AssetDatabase::removeFormerGuid(const fs::path& path, const Guid& f
     }
     statFile(entry.path, entry.writeTime, entry.size);
     if (entry.hasMeta) statFile(AssetTypes::metaPathFor(entry.path).generic_string(), entry.metaWriteTime, entry.metaSize);
+    if (wasElsewhere) undoneRedirects[former] = it->first;
     reindexRedirects();
     requestCacheSave();
     return true;
