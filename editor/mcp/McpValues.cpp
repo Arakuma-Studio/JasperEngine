@@ -2091,7 +2091,8 @@ Json McpValues::textureToJson(Project* project, SceneProject* scene, const Textu
     for (size_t face = 1; face < 6; face++) {
         if (!texture.getPath(face).empty()) anyOtherFace = true;
     }
-    if ((texture.empty() && !anyOtherFace) || texture.isFramebuffer()) return nullptr;
+    // (a texture whose file could not be read is empty() and still the one assigned)
+    if ((texture.empty() && !anyOtherFace && texture.getPath(0).empty()) || texture.isFramebuffer()) return nullptr;
 
     static const Texture defaults = Stream::savedTexture();
     const bool defaultSampler = texture.getMinFilter() == defaults.getMinFilter() &&
@@ -5423,16 +5424,7 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                     error = componentLabel + "." + where + " on " + label + ": " + why;
                     return false;
                 }
-                auto clip = std::make_shared<ComponentClip>();
-                clip->project = EntityClipboard::projectKey(project);
-                clip->sceneId = scene->id;
-                clip->type = component;
-                clip->entity = entity;
-                clip->value = value;
-                // the GameObject's own references stay: every entity of the scene is "still there"
-                for (Entity other : scene->entities) {
-                    if (scene->scene->isEntityCreated(other)) clip->externalNames[other] = scene->scene->getEntityName(other);
-                }
+                auto clip = EntityClipboard::valuesClip(project, scene->id, entity, component, value);
                 multi.addCommand(std::make_unique<ComponentValuesCmd>(project, scene->id, std::vector<Entity>{entity}, component, clip));
             }
             for (auto& cmd : typed) multi.addCommand(std::move(cmd));

@@ -180,6 +180,7 @@
         [Renderer orientationChanged];
         // the drawable has its new size: the insets in its pixels again
         [self updateSafeArea];
+        [self->_view updateKeyboardArea];
     }];
 }
 

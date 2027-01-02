@@ -13,7 +13,7 @@ editor/htmlui/HttpClient.cpp :: std::ofstream out(config, std::ios::binary); :: 
 editor/vcs/SvnProvider.cpp :: std::ofstream out(file, std::ios::binary | std::ios::trunc); :: private temporary --targets list for one svn call, removed after it
 editor/vcs/SvnProvider.cpp :: std::ofstream out(messageFile, std::ios::binary | std::ios::trunc); :: private temporary commit message file for svn commit -F, removed after it
 editor/vcs/GitProvider.cpp :: std::ofstream out(file, std::ios::binary | std::ios::trunc); :: private temporary --pathspec-from-file list for one git call, removed after it
-editor/vcs/VcsEditorOps.cpp :: if (!fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec)) { :: the revert's backup copy of a file into the editor's internal folder, never a project document
+editor/command/type/RevertFilesCmd.cpp :: fs::copy_file(file.path, to, fs::copy_options::overwrite_existing, ec); :: the revert's backup copy of a file into the editor's internal folder, never a project document
 editor/util/EditorScripts.cpp :: fs::copy_file(built, copy, fs::copy_options::overwrite_existing, ec); :: S23 hot-reload copy of the C++ editor-script library under a unique generation name (build output, not a document)
 editor/Exporter.cpp :: std::ofstream(fs::path(path.string() + ".held")) :: the marker holdForTest writes next to the hold file a test names in JASPER_TEST_EXPORT_HOLD; no other run reaches it
 editor/platform/AndroidPackager.cpp :: std::ofstream out(path, std::ios::binary); :: SecretFile: a signing password's file in the package's work folder, created empty so it is owner-only before the secret goes in (a temporary sibling would hold it with default permissions), removed after the signing

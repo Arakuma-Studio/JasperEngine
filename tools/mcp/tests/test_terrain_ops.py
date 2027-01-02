@@ -152,6 +152,10 @@ async def test_an_edit_of_a_duplicate_names_its_own_maps(ed: Editor):
     built = await ed.call("build_spline", scene=sid, entity=road, terrain={"terrain": named}, apply_terrain=True)
     await check(built, {"height"}, "build_spline")
     ed.check(f"_{named}_height" in built["own_maps"][0]["file"], f"the named terrain's: {built['own_maps']}")
+    baked = await hashes(ed, sid, named)
+    await ed.call("build_spline", scene=sid, entity=road, preset="path", apply_terrain=True)
+    ed.check((await hashes(ed, sid, named))["height"] != baked["height"], "a preset keeps the spline's terrain")
+    ed.check_eq(await hashes(ed, sid, land), original, "and bakes into no other")
     for wrong in (road, 999999):
         message = await ed.check_error("build_spline", scene=sid, entity=road, terrain={"terrain": wrong}, apply_terrain=True)
         ed.check("terrain.terrain" in message, f"the key is named: {message}")
@@ -183,6 +187,7 @@ async def test_an_edit_on_an_assigned_blend_image_keeps_its_layers(ed: Editor):
     }
     await ed.call("sync_files")   # the first call makes the project
     (ed.project / "assets").mkdir(exist_ok=True)
+    read = []
     for form in ("gpu_only", "rgba8"):
         for name, (tool, args) in edits.items():
             what = f"{name}, {form}"
@@ -197,6 +202,8 @@ async def test_an_edit_on_an_assigned_blend_image_keeps_its_layers(ed: Editor):
             report = await ed.call("reimport_textures", paths=[path], platforms=["desktop"])
             cooked = report["textures"][0]["platforms"]["desktop"]["format"]
             ed.check((cooked.upper() == "RGBA8") == (form == "rgba8"), f"{what}: the image loads as {cooked}")
+            read.append((await hashes(ed, sid, terrain)).get("blend:0"))
+            ed.check(read[-1] and read[-1] == read[0], f"{what}: sample_terrain reads the image's weights: {read}")
             out = await ed.call(tool, scene=sid, entity=terrain, **args)
             ed.check_eq(out.get("created_maps", []), [], f"{what}: the terrain has a blend map")
             ed.check_eq([(item["map"], item["was"]) for item in out.get("own_maps", [])], [("blend:0", path)], what)
@@ -213,6 +220,30 @@ async def test_an_edit_on_an_assigned_blend_image_keeps_its_layers(ed: Editor):
             ed.check(not lost, f"{what}: {len(lost)} of {len(outside)} weights outside the circle changed: {lost[:4]}")
             painted = list(rows[size // 2][size // 2 * 4:size // 2 * 4 + 4])
             ed.check(painted[2] > 200, f"{what}: layer 2 is painted inside it: {painted}")
+
+
+async def test_a_map_that_cannot_be_read_is_not_replaced(ed: Editor):
+    """A map whose file could not be read was taken for none: create and a dry run's scatter put a blank one in its place"""
+    sid, terrain = await new_terrain(ed, "Unread")
+    await ed.call("save_scene", scene=sid, path="scenes/Unread.scene")
+    (ed.project / "assets").mkdir(exist_ok=True)
+    for name in ("heights", "grass"):
+        (ed.project / f"assets/unread_{name}.png").write_bytes(b"not an image")
+    await ed.call("sync_files")
+    await ed.call("set_properties", scene=sid, entity=terrain, values={"terrain": {"foliageLayers": [{"density": 1.0}]}})
+    await ed.call("set_properties", scene=sid, entity=terrain, values={"terrain": {
+        "heightMap": "assets/unread_heights.png", "foliageLayers[0].densityMap": "assets/unread_grass.png"}})
+    fields = ["heightMap", "foliageLayers", "terrainSize"]
+    scatter = [{"op": "scatter_by_rules", "target": {"detail_layer": 0}, "density": 1, "seed": 1, "shape": CIRCLE}]
+    await ed.call("sample_terrain", scene=sid, entity=terrain, issues=True)   # reads the height map
+    # the second time the layer's load has failed too
+    for turn in (1, 2):
+        for name, args in (("heights", {"create": "small"}), ("grass", {"ops": scatter, "dry_run": True}), ("grass", {"ops": scatter})):
+            await ed.check_error("edit_terrain", scene=sid, entity=terrain, contains=f"unread_{name}.png could not be read", **args)
+            values = (await ed.call("get_entity", scene=sid, entity=terrain, components=["terrain"], properties=fields))["components"]["terrain"]
+            ed.check("unread_heights.png" in str(values["heightMap"]) and "unread_grass.png" in str(values["foliageLayers"]),
+                     f"turn {turn}, {args}: the terrain keeps its maps: {values['heightMap']}, {values['foliageLayers']}")
+            ed.check_eq(values["terrainSize"], 64.0, f"turn {turn}, {args}")
 
 
 async def test_next_names_the_fix(ed: Editor):

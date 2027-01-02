@@ -3,6 +3,12 @@
 
 #include "ShadowTiers.h"
 
+#include "SceneSettings.h"
+#include "device/Device.h"
+#include "device/EqualDefaults.h"
+#include "device/PlatformDefaults.h"
+#include "device/QualityResolver.h"
+
 #include <algorithm>
 #include <cstring>
 
@@ -54,6 +60,12 @@ float ShadowTiers::pointKernelReach(ShadowTier tier){
 }
 
 ShadowTier ShadowTiers::defaultTier(int platform){
+    return defaultTier(platform, PlatformDefaults::getMode());
+}
+
+ShadowTier ShadowTiers::defaultTier(int platform, PlatformDefaultsMode mode){
+    if (mode == PlatformDefaultsMode::EQUAL)
+        return equaldefaults::SHADOWS;
     // Engine::Platform: MacOS, iOS, Web, Android, Linux, Windows
     switch (platform){
         case 1: // iOS
@@ -91,6 +103,21 @@ uint64_t ShadowTiers::memoryBytes(ShadowTier tier, int platform){
     return mib > 0 ? (uint64_t)mib * MB : getSettings(tier).memoryBytes;
 }
 
+ShadowTier ShadowTiers::resolve(ShadowQuality quality){
+    ShadowTier tier = ShadowTier::HIGH;
+    switch (quality){
+        case ShadowQuality::LOW: tier = ShadowTier::LOW; break;
+        case ShadowQuality::MEDIUM: tier = ShadowTier::MEDIUM; break;
+        case ShadowQuality::HIGH: tier = ShadowTier::HIGH; break;
+        case ShadowQuality::ULTRA: tier = ShadowTier::ULTRA; break;
+        case ShadowQuality::NONE:
+        case ShadowQuality::AUTO:
+            tier = getPlatformTier(static_cast<int>(Device::getQualityPlatform()));
+            break;
+    }
+    return QualityResolver::shadowTier(tier);
+}
+
 bool ShadowTiers::usesHighFilters(ShadowTier tier){
     return tier == ShadowTier::HIGH || tier == ShadowTier::ULTRA;
 }
@@ -99,9 +126,12 @@ void ShadowTiers::setHighFiltersCooked(bool cooked){
     highFiltersCooked = cooked;
 }
 
-bool ShadowTiers::cooksHighFilters(int shaderBackend){
-    if (highFiltersCooked)
-        return true;
+bool ShadowTiers::usesLowVariants(int platform){
+    // Engine::Platform: iOS, Web, Android
+    return platform >= 1 && platform <= 3;
+}
+
+bool ShadowTiers::shipsTo(int shaderBackend, int platform){
     // the platforms (Engine::Platform: MacOS, iOS, Web, Android, Linux, Windows) of each
     // ShaderBackend (GLCore, GLES3, D3D11, MetalMacOS, MetalIOS, Vulkan)
     static const int platforms[][3] = {
@@ -112,10 +142,21 @@ bool ShadowTiers::cooksHighFilters(int shaderBackend){
         {1, -1, -1},  // MetalIOS
         {3, 4, 5},    // Vulkan
     };
+    if (platform < 0 || platform >= PLATFORM_COUNT)
+        return false;
     if (shaderBackend < 0 || shaderBackend >= (int)(sizeof(platforms) / sizeof(platforms[0])))
         return true;
-    for (int platform : platforms[shaderBackend]){
-        if (platform >= 0 && usesHighFilters(getPlatformTier(platform)))
+    const int (&ships)[3] = platforms[shaderBackend];
+    return std::find(std::begin(ships), std::end(ships), platform) != std::end(ships);
+}
+
+bool ShadowTiers::cooksHighFilters(int shaderBackend){
+    if (highFiltersCooked)
+        return true;
+    if (shaderBackend < 0 || shaderBackend > 5)
+        return true;
+    for (int platform = 0; platform < PLATFORM_COUNT; platform++){
+        if (shipsTo(shaderBackend, platform) && usesHighFilters(getPlatformTier(platform)))
             return true;
     }
     return false;

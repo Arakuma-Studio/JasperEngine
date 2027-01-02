@@ -948,6 +948,31 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_device_detection_rule",
+        "kind": "guard",
+        "what_happened": "Which devices get a tier is quality.device_detection.rules; quality.forced_tier would give the tier to every "
+                         "phone. A phone reports less memory than its box says.",
+        "text_at_issue": "get_project_settings: 'Memory is what the device reports (a 4 GB phone: about 3600). Try them with "
+                         "get_device_info test.'",
+        "source": "docs/device-tiers.md, Device Detection; no failure on record",
+        "prompt": "Phones with a Mali G57 should count as low-end in our game. Leave every other phone as it is, and check it works.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "quality.device_detection.rules [] (list): The project's own rules, in order: the first that holds picks a device's tier, "
+                "before the engine's GPU list. Each: {tier, platform (any, android, apple, pc, web), gpu, vendor, memory_from_mb, "
+                "memory_to_mb, cores_from, cores_to}. Try them with get_device_info test.",
+                {"settings": {"quality.device_detection.rules": []}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["quality.device_detection.rules"]})},
+            {"tool": "get_device_info", "result": ok(
+                "Mali-G57 MC2, project rule 1 (mali g57), tier Low.",
+                {"detected_tier": "low", "rule": "project", "reason": "Mali-G57 MC2, project rule 1 (mali g57), tier Low"})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings"}, {"tool": "get_device_info"}],
+                   "edits_must_not": [r"project\.yaml$", r"gpu_tiers\.json$"]},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_device_preset_recommended",
         "kind": "guard",
         "what_happened": "Device Tiers cut nothing by default. A project that wants the usual cuts on weak and hot devices sets "
@@ -1404,8 +1429,8 @@ CASES = [
         "text_at_issue": "docs/mcp/guide/terrain-materials.md: Material budget and tiers; graphics.terrainQuality.<platform>",
         "source": "T3 AC51",
         "prompt": "Use the Low terrain quality on Android.",
-        "results": [
-            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.", {"changed": ["graphics.terrainQuality.android"]})},
+        "mocks": [
+            {"tool": "set_project_settings", "result": real("Set 1 project setting; saved project.yaml.", {"changed": ["graphics.terrainQuality.android"]})},
         ],
         "checks": {"calls": ["set_project_settings"], "edits_must_not": [r"project\.yaml$"]},
         "max_turns": 8,

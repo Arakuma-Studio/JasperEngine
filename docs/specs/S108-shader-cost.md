@@ -629,8 +629,9 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   "Set Up Shader Cost...", that shows only while malioc is missing. Its tooltip says what it enables.
 - **R22:** every analysis is a job from the start. The call answers with its result when it ends within 50
   seconds, else with the job.
-- **R22:** the tier is a phone's by its GPU's name: its memory, which the engine also reads when it does not know a
-  GPU, is unknown, so such a GPU counts as Medium. Voxel chunks, and Visual Effects whose Render Mode is Auto on a
+- **R22:** the tier is a phone's by its GPU's name, by the project's Device Detection rules, then `gpu_tiers.json`. Its
+  memory, which the engine also reads when it does not know a GPU, is unknown, so such a GPU gets the project's tier
+  for that (Medium by default), and the answer names a rule that asks for memory or cores. Voxel chunks, and Visual Effects whose Render Mode is Auto on a
   Low tier, are listed as this computer makes them, and the answer says so.
 - **R22, R37:** the frame counted is the editor's own, at its resolution and with its passes. Its counts go to the
   phone's variant of the same submesh, component or pass; they are not scaled by the tier's render scale, which the

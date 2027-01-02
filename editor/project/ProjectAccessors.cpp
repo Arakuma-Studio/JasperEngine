@@ -37,6 +37,9 @@ namespace jasperengine::editor{
     const pixelart::PixelArtSettings& ProjectSettings::getPixelArtSettings() const { return impl->pixelArtSettings; }
     TextureFilterMode ProjectSettings::getDefaultFilterMode() const { return impl->defaultFilterMode; }
     const std::string& ProjectSettings::getUIDefaultFont() const { return impl->uiDefaultFont; }
+    void ProjectSettings::setUIKeyboardAvoidance(std::optional<bool> enabled) { impl->uiKeyboardAvoidance = enabled; }
+    bool ProjectSettings::isUIKeyboardAvoidance() const { return impl->uiKeyboardAvoidance.value_or(false); }
+    bool ProjectSettings::isUIKeyboardAvoidanceSet() const { return impl->uiKeyboardAvoidance.has_value(); }
     bool ProjectSettings::isTerrainQualityWritten() const { return impl->terrainQualityWritten; }
     void ProjectSettings::setTerrainQualityWritten(bool written) { impl->terrainQualityWritten = written; }
     void ProjectSettings::setShipAllTerrainTiers(bool ship) { impl->shipAllTerrainTiers = ship; }

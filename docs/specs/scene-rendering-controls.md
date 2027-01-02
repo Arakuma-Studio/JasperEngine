@@ -421,8 +421,8 @@ overrides; the URP Decal Projector for decal fields. JasperEngine code it builds
   never falls back to the main camera's maps.
 - **D7. HTML UI and video.** Neither can sample a camera texture today; adding that route is not
   this spec's. Whoever adds one stamps the camera in its draw (D5) and adds it to R17.
-- **D8. Material view variant.** Property bit 63 (`Mcv`) marks the variant; bits 56-59 (Vertex
-  Color's, unused when bit 63 is on) hold the channel index. `ShaderVariantCompiler` wraps the
+- **D8. Material view variant.** The editor's views are one number in MESH bits 56-59
+  (`ShaderPool::getEditorViewMask`): 1-5 Vertex Color's, 6-14 the channels. `ShaderVariantCompiler` wraps the
   shader as for Vertex Color and defines `MATERIAL_CHANNEL_VIEW`; `mesh.frag` writes the channel
   and returns at the point its material values are known and defines the hook marker; the appended
   `main` writes the stand-in colour when the marker is absent and records the shader as lacking it.

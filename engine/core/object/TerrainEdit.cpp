@@ -804,6 +804,11 @@ std::vector<terraincore::TexelRect> TerrainComponentStore::blocksOf(terraincore:
     return TerrainMapStore::blocksOf(map, rect, makes);
 }
 
+std::vector<terraincore::TexelRect> TerrainComponentStore::leftOutOf(terraincore::MapId map, terraincore::TexelRect rect) const {
+    if (const TerrainMapStore* world = worldStoreOf(*terrainPtr)) return world->leftOutOf(map, rect);
+    return {};
+}
+
 std::unique_ptr<terraincore::TerrainLargeEdit> TerrainComponentStore::beginLarge(terraincore::MapId map, terraincore::TexelRect rect) {
     if (TerrainMapStore* world = worldStoreOf(*terrainPtr)) return world->beginLarge(map, rect);
     return nullptr;

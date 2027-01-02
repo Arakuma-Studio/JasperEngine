@@ -25,8 +25,8 @@ are opt-in or follow the device tier. Each costs nothing while off.
   camera win). Directional lights and lights of unlimited range are in every tile. Each pixel
   lights itself with its tile's lights, so a light never pops as objects pick other lights.
 - **Automatic** (default) is Tiled on the Medium tier and above and Per Object on Low. The tier is
-  the platform's until the device tiers (S56) resolve the device's: desktop High, web Medium,
-  Android and iOS Low.
+  the platform's until the device tiers (S56) resolve the device's: Medium everywhere in a new
+  project; desktop High, web Medium, Android and iOS Low with Platform Defaults per platform.
 - A scene whose lights are all directional keeps Per Object (no texture, no job): the tiles would
   hold the same lights.
 - A scene with no more lights reaching an object than its cap lights it identically in both modes:

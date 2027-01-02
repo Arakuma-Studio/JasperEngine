@@ -74,7 +74,7 @@ from, paraphrased: no user data), `prompt`, optional `history` (prior turns, wri
 resumable session), `mocks` (results in the server's real shapes: `{"recorded": key}` reuses a
 result `dump_surface.py` recorded; `"after": tool` (or `{tool, args}`) answers only once that call succeeded, so a
 read after a write shows the write; `"after_error": tool`, once it returned an error; a hand-written result sends its text, then its structured `next` when the text lacks it), `playing`, `shell`, `files`, `groups_enabled`,
-`max_turns`, and `checks` (see `grade.py`). `world.py` answers what a case does not mock: one
+`max_turns`, and `checks` (see `grade.py`). A key nothing reads stops the run and `test_grade.py` (`grade.unknown_keys`). `world.py` answers what a case does not mock: one
 scene "Main" with a camera, ground, player, enemy and crate. A call nobody mocked fails with
 "eval stub: no canned result" and is listed in the sample's `unmocked`: mock it before trusting
 the sample. Check the decision, not more: a check stricter than the rule is an eval bug. New tool

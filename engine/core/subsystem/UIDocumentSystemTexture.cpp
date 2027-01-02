@@ -71,6 +71,7 @@ namespace jasperengine{
         std::unordered_map<Entity, std::unique_ptr<Framebuffer>> targets;
         // pointers whose down a texture document took: touch pointer ids, mouse buttons as -1 - button
         std::unordered_map<int, Entity> captured;
+        std::unordered_map<int, Vector2> touchPresses;   // where each finger went down, on the canvas
         Entity focus = NULL_ENTITY;                 // document that took the last pointer-down
 
         Framebuffer* targetFor(Entity entity){
@@ -561,6 +562,7 @@ void UIDocumentSystem::textureCancelAll(){
         context.processMouseCancel();
     }
     textureState->captured.clear();
+    textureState->touchPresses.clear();
 }
 
 bool UIDocumentSystem::dispatchWorldPointer(int pointer, int button, float canvasX, float canvasY, int mods, PointerPhase phase, bool touch, bool covered){
@@ -572,6 +574,21 @@ bool UIDocumentSystem::dispatchWorldPointer(int pointer, int button, float canva
     const int rmlButton = touch ? 0 : textureToRmlButton(button);
     if (!touch && (phase == PointerPhase::DOWN || phase == PointerPhase::UP) && rmlButton < 0)
         return false;
+
+    // the Drag Threshold is a way on the glass: how far that is in the document changes with the surface's distance and
+    // tilt, so it is measured on the canvas, and the context hears "not yet" or "far enough" (0: its own distances)
+    float touchSlop = 0.0f;
+    if (touch){
+        const Vector2 point(canvasX, canvasY);
+        if (phase == PointerPhase::DOWN)
+            state.touchPresses[pointer] = point;
+        const float dragDistance = Engine::getTouchDragDistance();
+        const auto press = state.touchPresses.find(pointer);
+        if (dragDistance > 0.0f && press != state.touchPresses.end())
+            touchSlop = point.squaredDistance(press->second) < dragDistance * dragDistance ? 1e9f : 1e-3f;
+        if (press != state.touchPresses.end() && (phase == PointerPhase::UP || phase == PointerPhase::CANCEL))
+            state.touchPresses.erase(press);
+    }
 
     // the ray of the scene camera through the canvas point
     Ray ray;
@@ -595,6 +612,7 @@ bool UIDocumentSystem::dispatchWorldPointer(int pointer, int button, float canva
         const Rml::Vector2f point = toDocument(entry, uv);
         bool consumed = false;
         if (touch){
+            context.setTouchSlop(touchSlop);
             switch (phase){
                 case PointerPhase::DOWN: consumed = context.processTouchStart(pointer, point, rmlMods); break;
                 case PointerPhase::MOVE: consumed = context.processTouchMove(pointer, point, rmlMods); break;

@@ -639,6 +639,93 @@ TEST_F(LodFadeGpu, ALevelChangeSnapsUntilItsFadeVariantIsBuilt){
 
 namespace {
 
+    // The first start of a game that compiles its shaders on several threads: every mesh shader is
+    // held "building", a thread has nothing to do (or not), and the fade variants asked for are counted
+    class LodFadeEarlyGpu : public LodFadeGpu {
+    protected:
+        std::atomic<bool> held{true};
+        std::atomic<int> fadeAsks{0};
+
+        void SetUp() override{
+            LodFadeGpu::SetUp();
+            // what other tests made would be there at once, whatever is held
+            ShaderPool::clearUnused();
+            const uint64_t fadeBit = ShaderPool::getLodFadeProperty();
+            ShaderPool::setShaderBuilder([this, fadeBit](ShaderKey key){
+                if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH){
+                    if (ShaderPool::getPropertiesFromKey(key) & fadeBit)
+                        fadeAsks.fetch_add(1);
+                    if (held.load())
+                        return ShaderBuildResult({}, ResourceLoadState::Loading);
+                }
+                return RuntimeShaderCompiler::request(key);
+            });
+            scene.setMeshLodCrossFade(true);
+            sun.setType(LightType::DIRECTIONAL);
+            sun.setShadows(false);
+        }
+
+        void TearDown() override{
+            SystemRender::setIdleShaderCompilerForTesting(std::nullopt);
+            ShaderPool::setShaderBuilder(nullptr);
+            LodFadeGpu::TearDown();
+        }
+
+        // draws frames with the shaders held until the sphere's levels are known, then some more
+        void drawWhileHeld(bool untilLevels){
+            Submesh* submesh = &sphere.getComponent<MeshComponent>().submeshes[0];
+            if (untilLevels){
+                ASSERT_TRUE(GpuEnvironment::runFrames([submesh](){ return submesh->lodData != nullptr; }, 600)) << "no levels while the shaders build";
+            }
+            GpuEnvironment::drawFrames(5);
+            ASSERT_FALSE(sphere.getComponent<MeshComponent>().loaded) << "the mesh's own shaders were not held";
+        }
+    };
+}
+
+// The fade variant of a large Lit takes as long to compile as the shader itself: with a compile
+// thread free it starts beside it, not after it. Red control: asking for it only once the mesh draws
+TEST_F(LodFadeEarlyGpu, AFreeCompilerStartsTheFadeVariantWhileTheMeshLoads){
+    JASPER_REQUIRE_GPU();
+    SystemRender::setIdleShaderCompilerForTesting(true);
+    sphere.createSphere(1.5f, 48, 24);
+    ASSERT_NO_FATAL_FAILURE(drawWhileHeld(true));
+    EXPECT_GT(fadeAsks.load(), 0) << "the fade variant waits for the mesh's own shaders";
+
+    held.store(false);
+    ASSERT_TRUE(settle());
+    ASSERT_TRUE(waitForFadeVariant()) << "the variant asked for early was never made";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// Nor does a mesh that never fades cost a compile, or one be put before a shader that is waited for
+TEST_F(LodFadeEarlyGpu, AMeshThatNeverFadesAsksForNoVariant){
+    JASPER_REQUIRE_GPU();
+    struct Case{ const char* name; bool idle, lods, crossFade, cube, levels; LodFadeMode mode; };
+    const Case cases[] = {
+        {"no compiler is free", false, true, true, false, false, LodFadeMode::CROSS_FADE},
+        {"the scene has no mesh LODs", true, false, true, false, false, LodFadeMode::CROSS_FADE},
+        {"the scene does not cross-fade", true, true, false, false, false, LodFadeMode::CROSS_FADE},
+        {"the mesh snaps", true, true, true, false, false, LodFadeMode::NONE},
+        {"a cube has no levels", true, true, true, true, true, LodFadeMode::CROSS_FADE},
+    };
+    for (const Case& c : cases){
+        SCOPED_TRACE(c.name);
+        SystemRender::setIdleShaderCompilerForTesting(c.idle);
+        scene.setMeshLodEnabled(c.lods);
+        scene.setMeshLodCrossFade(c.crossFade);
+        sphere.setLodFadeMode(c.mode);
+        if (c.cube)
+            sphere.createBox(1.0f, 1.0f, 1.0f);
+        else
+            sphere.createSphere(1.5f, 48, 24);
+        ASSERT_NO_FATAL_FAILURE(drawWhileHeld(c.levels));
+        EXPECT_EQ(fadeAsks.load(), 0);
+    }
+}
+
+namespace {
+
     // The LOD sphere drawn with forks of today's Lit: "shaders/fork" as fork_shader copies it, and
     // "shaders/moved" whose .vert moves the vertices, and "shaders/skinned/moved" with an edited copy
     // of an include

@@ -99,6 +99,7 @@
 #include "texture/TextureImportSettings.h"
 #include "SaveGameSettings.h"
 #include "util/Prefab.h"
+#include "project/PlatformDefaultValues.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
@@ -2895,12 +2896,20 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     // absent = the engine font (#984)
     if (!project->settings().getUIDefaultFont().empty())
         root["uiDefaultFont"] = project->settings().getUIDefaultFont();
+    // absent = never chosen, off (projects from before Keyboard Avoidance)
+    if (project->settings().isUIKeyboardAvoidanceSet())
+        root["uiKeyboardAvoidance"] = project->settings().isUIKeyboardAvoidance();
     root["textureStrategy"] = textureStrategyToString(project->settings().getTextureStrategy());
     root["vsync"] = project->settings().isVSyncEnabled();
     // absent = on (projects from before Dynamic Batching)
     if (!project->settings().isDynamicBatching())
         root["dynamicBatching"] = false;
-    if (project->settings().getAtmosphereQuality() != ProjectSettings::defaultAtmosphereQuality) {
+    // Project Settings > Quality > Platform Defaults: absent = a value per platform (every project from
+    // before the setting; a save never adds the key). What is omitted below is omitted against it.
+    const PlatformDefaultValues platformDefaults = PlatformDefaultValues::defaults(project->settings().getPlatformDefaults());
+    if (platformDefaults.mode != PlatformDefaultsMode::PER_PLATFORM)
+        root["platformDefaults"] = PlatformDefaults::getName(platformDefaults.mode);
+    if (project->settings().getAtmosphereQuality() != platformDefaults.atmosphereQuality) {
         YAML::Node quality;
         quality["desktop"] = StreamSchema::atmosphereQuality().toString(project->settings().getAtmosphereQuality()[0]);
         quality["mobile"] = StreamSchema::atmosphereQuality().toString(project->settings().getAtmosphereQuality()[1]);
@@ -3039,7 +3048,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         YAML::Node tiers;
         for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++){
             const ShadowTier tier = project->settings().getShadowTier(platform);
-            if (tier != ShadowTiers::defaultTier(platform))
+            if (tier != platformDefaults.shadowTiers[platform])
                 tiers[ProjectSettings::getShadowTierPlatformName(platform)] = StreamSchema::shadowTier().toString(tier);
         }
         if (tiers.size() > 0)
@@ -3152,7 +3161,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     if (project->shaders().isRuntimeShadersEnabled() != ProjectShaders::defaultRuntimeShadersEnabled) {
         root["runtimeShaders"] = project->shaders().isRuntimeShadersEnabled();
     }
-    if (project->settings().getMobilePbrTier() != ProjectSettings::defaultMobilePbrTier) {
+    if (project->settings().getMobilePbrTier() != platformDefaults.mobilePbrTier) {
         root["mobilePbrTier"] = pbrTierToString(project->settings().getMobilePbrTier());
     }
     if (project->settings().shouldPackNativeResources() != ProjectSettings::defaultPackNativeResources) {
@@ -3666,7 +3675,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (loading.sceneId != defaults.sceneId) loadingNode["sceneId"] = loading.sceneId;
         if (loading.delay != defaults.delay) loadingNode["delay"] = loading.delay;
         if (loading.timeout != defaults.timeout) loadingNode["timeout"] = loading.timeout;
-        if (loading.asyncLoading != defaults.asyncLoading) loadingNode["asyncLoading"] = loading.asyncLoading;
+        if (loading.asyncLoading || loading.asyncLoadingChosen) loadingNode["asyncLoading"] = loading.asyncLoading;
         if (loading.shaderBar != defaults.shaderBar) loadingNode["shaderBar"] = loading.shaderBar;
         if (loadingNode.size()) root["loading"] = loadingNode;
     }
@@ -3814,7 +3823,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
 
     // Project Settings > Title Art: what differs from the defaults
     {
-        const YAML::Node titleArtNode = project->settings().getTitleArtSettings().encode();
+        const YAML::Node titleArtNode = project->settings().getTitleArtSettings().encode(platformDefaults.realtime3DQuality, platformDefaults.titleEffects);
         if (titleArtNode.IsMap() && titleArtNode.size()) root["titleArt"] = titleArtNode;
     }
 
@@ -3951,6 +3960,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
 
     project->settings().setUIScale(decodeCanvasScaler(node["uiScale"]));
     project->settings().setUIDefaultFont(node["uiDefaultFont"] && node["uiDefaultFont"].IsScalar() ? node["uiDefaultFont"].Scalar() : std::string());
+    project->settings().setUIKeyboardAvoidance(node["uiKeyboardAvoidance"].IsDefined()
+        ? std::optional<bool>(node["uiKeyboardAvoidance"].as<bool>(false)) : std::nullopt);
 
     if (node["textureStrategy"]) {
         project->settings().setTextureStrategy(decodeEnum(node, "textureStrategy", StreamSchema::textureStrategy()));
@@ -3962,9 +3973,18 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
 
     project->settings().setDynamicBatching(node["dynamicBatching"].IsDefined() ? YamlNumbers::as<bool>(node["dynamicBatching"]) : ProjectSettings::defaultDynamicBatching);
 
+    // read before every setting whose default it decides
+    PlatformDefaultsMode platformDefaultsMode = PlatformDefaultsMode::PER_PLATFORM;
+    if (node["platformDefaults"].IsDefined()) {
+        if (!node["platformDefaults"].IsScalar() || !PlatformDefaults::fromName(node["platformDefaults"].Scalar().c_str(), platformDefaultsMode))
+            StreamLoad::unknownEnumValue(node["platformDefaults"], "PlatformDefaults", {"per_platform", "equal"});
+    }
+    const PlatformDefaultValues platformDefaults = PlatformDefaultValues::defaults(platformDefaultsMode);
+    project->settings().setPlatformDefaults(platformDefaultsMode);
+
     {
         // omitted at the defaults; each platform group defaults on its own
-        std::array<AtmosphereQuality, 3> quality = ProjectSettings::defaultAtmosphereQuality;
+        std::array<AtmosphereQuality, 3> quality = platformDefaults.atmosphereQuality;
         const YAML::Node qualityNode = node["atmosphereQuality"];
         if (qualityNode.IsDefined() && qualityNode.IsMap()) {
             const char* keys[3] = {"desktop", "mobile", "web"};
@@ -3984,8 +4004,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
     }
 
     {
-        // T5 R21, F12: no key is High everywhere, with no caps
-        std::array<FoliageQuality, 3> quality = ProjectSettings::defaultFoliageQuality;
+        // T5 R21, F12: no key is High everywhere, with no caps, unless Platform Defaults is Equal
+        std::array<FoliageQuality, 3> quality = platformDefaults.foliageQuality;
         const YAML::Node qualityNode = node["foliageQuality"];
         const bool declared = qualityNode.IsDefined() && qualityNode.IsMap();
         if (declared) {
@@ -3995,7 +4015,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
                     quality[i] = decodeEnum(qualityNode, keys[i], StreamSchema::foliageQuality());
             }
         }
-        project->settings().setFoliageQuality(quality, declared);
+        project->settings().setFoliageQuality(quality, declared || platformDefaults.foliageDeclared);
 
         std::array<float, 3> scale = ProjectSettings::defaultFoliageDistanceScale;
         const YAML::Node scaleNode = node["foliageDistanceScale"];
@@ -4177,7 +4197,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
 
     // graphics.shadowTier.<platform>: an absent platform takes its default tier
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++){
-        ShadowTier tier = ShadowTiers::defaultTier(platform);
+        ShadowTier tier = platformDefaults.shadowTiers[platform];
         const YAML::Node graphics = node["graphics"];
         if (graphics && graphics.IsMap() && graphics["shadowTier"] && graphics["shadowTier"].IsMap()){
             const YAML::Node value = graphics["shadowTier"][ProjectSettings::getShadowTierPlatformName(platform)];
@@ -4237,13 +4257,14 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         }
         project->settings().setLightMode(lightMode);
     }
-    // T3 R51: graphics.terrainQuality.<platform>: absent means High on every platform
+    // T3 R51: graphics.terrainQuality.<platform>: absent means High on every platform (Medium with
+    // Platform Defaults Equal)
     {
         const YAML::Node graphics = node["graphics"];
         const bool written = graphics && graphics.IsMap() && graphics["terrainQuality"] && graphics["terrainQuality"].IsMap();
-        project->settings().setTerrainQualityWritten(written);
+        project->settings().setTerrainQualityWritten(written || platformDefaults.terrainWritten);
         for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++){
-            terraincore::TerrainQuality tier = terraincore::TerrainQuality::HIGH;
+            terraincore::TerrainQuality tier = platformDefaults.terrainQuality[platform];
             if (written){
                 const YAML::Node value = graphics["terrainQuality"][ProjectSettings::getShadowTierPlatformName(platform)];
                 if (value && value.IsScalar())
@@ -4332,9 +4353,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
     if (node["runtimeShaders"]) {
         project->shaders().setRuntimeShadersEnabled(YamlNumbers::as<bool>(node["runtimeShaders"]));
     }
-    if (node["mobilePbrTier"]) {
-        project->settings().setMobilePbrTier(stringToPbrTier(node["mobilePbrTier"].as<std::string>()));
-    }
+    project->settings().setMobilePbrTier(node["mobilePbrTier"] ? stringToPbrTier(node["mobilePbrTier"].as<std::string>()) : platformDefaults.mobilePbrTier);
 
     // Backward compatibility: the compiler and job count used to live here before
     // moving to the editor settings, still per project. Migrated once, never over an
@@ -4991,7 +5010,10 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         if (loadingNode["sceneId"]) loading.sceneId = YamlNumbers::as<uint32_t>(loadingNode["sceneId"]);
         loading.delay = std::max(0.0f, decodeFinite(loadingNode["delay"], loading.delay));
         loading.timeout = std::max(0.0f, decodeFinite(loadingNode["timeout"], loading.timeout));
-        if (loadingNode["asyncLoading"]) loading.asyncLoading = YamlNumbers::as<bool>(loadingNode["asyncLoading"]);
+        if (loadingNode["asyncLoading"]) {
+            loading.asyncLoading = YamlNumbers::as<bool>(loadingNode["asyncLoading"]);
+            loading.asyncLoadingChosen = true;
+        }
         if (loadingNode["shaderBar"]) loading.shaderBar = YamlNumbers::as<bool>(loadingNode["shaderBar"]);
     }
 
@@ -5168,7 +5190,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
     // Project Settings > Title Art; older projects have no node and take the defaults
     {
         std::vector<std::string> warnings;
-        project->settings().setTitleArtSettings(TitleArtProjectSettings::decode(node["titleArt"], &warnings));
+        project->settings().setTitleArtSettings(TitleArtProjectSettings::decode(node["titleArt"], &warnings, platformDefaults.realtime3DQuality, platformDefaults.titleEffects));
         for (const std::string& warning : warnings) Out::warning("Ignoring %s in project settings", warning.c_str());
     }
 

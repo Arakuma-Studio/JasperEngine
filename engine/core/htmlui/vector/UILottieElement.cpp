@@ -10,6 +10,8 @@
 #include "object/ui/HtmlUIEventListener.h"
 #include "object/ui/UIValue.h"
 
+#include "../../../libs/rmlui/Source/Core/ElementReleaseDeferral.h"
+
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
@@ -448,6 +450,9 @@ void UILottieElement::dispatchPending(){
         }
         // media-element events: they do not bubble (capture listeners still see them)
         DispatchEvent(event.type, parameters, false, false);
+        // (a listener destroyed this element: what still waits goes with it)
+        if (Rml::ElementReleaseDeferral::IsReleased(this))
+            return;
     }
 }
 
@@ -470,6 +475,8 @@ void UILottieElement::advance(){
 }
 
 void UILottieElement::afterControl(){
+    // (a script's timer calls this outside of any event, and a listener may destroy the element)
+    const Rml::ElementReleaseDeferral deferral(GetContext());
     dispatchPlaybackEvents();
     if (playback.getCurrentFrame() != rasterizedFrame)
         frameDirty = true;

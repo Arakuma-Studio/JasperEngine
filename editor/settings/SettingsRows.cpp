@@ -1042,6 +1042,63 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
         });
     preset.values = {"off", "recommended"};
     add(preset);
+    // the rules as DeviceSettings writes them
+    add(deviceSetting("quality.device_detection.rules", "list",
+        "The project's own rules, in order: the first that holds picks a device's tier, before the engine's GPU list. Each: {tier, platform "
+        "(any, android, apple, pc, web), gpu (names or patterns by commas, \"adreno 6[0-3]\\d, mali g57\"), vendor, memory_from_mb, "
+        "memory_to_mb, cores_from, cores_to}; every condition given has to hold. Memory is what the device reports (a 4 GB phone: about "
+        "3600). Try them with get_device_info test.",
+        [](const DeviceSettings& d) {
+            DeviceSettings only;
+            only.detection.rules = d.detection.rules;
+            const Json written = Json::parse(only.toJson());
+            return written.contains("detection") ? written["detection"]["rules"] : Json::array();
+        },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            DeviceSettings read;
+            if (!DeviceSettings::fromJson(Json{{"detection", {{"rules", v}}}}.dump(), read, e)) return false;
+            for (size_t i = 0; i < read.detection.rules.size(); i++) {
+                std::string why;
+                if (read.detection.rules[i].validate(why)) continue;
+                e = "rule " + std::to_string(i + 1) + ": " + why;
+                return false;
+            }
+            d.detection.rules = read.detection.rules;
+            return true;
+        }));
+    const struct { const char* key; int DeviceTierThresholds::* field; int most; const char* text; } thresholds[] = {
+        {"mobile_low_mb", &DeviceTierThresholds::mobileLowMB, DeviceRules::MAX_MEMORY_MB,
+         "Android and iOS: a GPU neither a rule nor the engine knows is Low with less reported memory than this (default 3072)."},
+        {"mobile_medium_mb", &DeviceTierThresholds::mobileMediumMB, DeviceRules::MAX_MEMORY_MB,
+         "Android and iOS: such a GPU is Medium with less reported memory than this, else High (default 6144)."},
+        {"web_low_mb", &DeviceTierThresholds::webLowMB, DeviceRules::MAX_MEMORY_MB,
+         "Web: an unknown GPU is Low with less reported memory than this, else Medium (default 4096)."},
+        {"desktop_medium_cores", &DeviceTierThresholds::desktopMediumCores, DeviceRules::MAX_CORES,
+         "Desktop: an unknown GPU is Medium up to this many cores, else High (default 2)."}};
+    for (const auto& item : thresholds) {
+        const auto field = item.field;
+        const int most = item.most;
+        add(deviceSetting(std::string("quality.device_detection.thresholds.") + item.key, "int", item.text,
+            [field](const DeviceSettings& d) { return Json(d.detection.thresholds.*field); },
+            [field, most](DeviceSettings& d, const Json& v, std::string& e) {
+                long long value;
+                if (!readInt(v, 0, most, value, e)) return false;
+                d.detection.thresholds.*field = (int)value;
+                return true;
+            }));
+    }
+    Setting unknownPhone = deviceSetting("quality.device_detection.thresholds.mobile_unknown", "enum",
+        "Android and iOS: the tier of an unknown GPU on a device that reports no memory (default medium).",
+        [](const DeviceSettings& d) { return Json(DeviceNames::tier(d.detection.thresholds.mobileUnknown)); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            std::string text;
+            if (!readString(v, text, e, 16)) return false;
+            if (DeviceNames::tierFromName(text.c_str(), d.detection.thresholds.mobileUnknown)) return true;
+            e = "must be low, medium, high or ultra";
+            return false;
+        });
+    unknownPhone.values = {"low", "medium", "high", "ultra"};
+    add(unknownPhone);
     add(deviceSetting("quality.fixed_resolution.height", "int",
         "Pixels every scene without a fixed resolution of its own draws its main camera at, on every device, stretched to the view: "
         "0 (the default) is off, the view's own resolution; up to 8192. Its UI is drawn at that size too.",
@@ -1665,7 +1722,7 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
-        add(boolField("player.async_loading", "Load the start scene asynchronously behind the loading scene.",
+        add(boolField("player.async_loading", "Load scenes, models, textures and sounds in the background, in Play and exported games; off: the game pauses for each load.",
                       [](Project& p) -> bool& { return p.settings().getLoadingSettings().asyncLoading; }));
         add(boolField("player.shader_loading_bar", "Windows games on Direct3D 11: a plain progress bar over a scene load that has compiled shaders for 2 s; never over a loading scene.",
                       [](Project& p) -> bool& { return p.settings().getLoadingSettings().shaderBar; }));
@@ -2790,8 +2847,8 @@ std::vector<Setting> mcpSettingsTable() {
             Setting s;
             s.key = "graphics.html_ui_msaa_samples";
             s.type = "int";
-            s.description = "MSAA samples of the HTML/CSS UI documents' targets: 0 = Auto (1 sample on phones and the web, 4 on "
-                            "desktop; new projects), 1, 2, 4 or 8. A scene's html_ui_msaa_samples replaces it for its documents.";
+            s.description = "MSAA samples of the HTML/CSS UI documents' targets: 0 = Auto (new projects: 1 sample; 4 on desktop with "
+                            "quality.platform_defaults per_platform), 1, 2, 4 or 8. A scene's html_ui_msaa_samples replaces it for its documents.";
             s.get = [](SettingsContext& ctx) { return Json(ctx.project()->settings().getHtmlUiMsaaSamples()); };
             s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
                 long long v;
@@ -3511,10 +3568,36 @@ std::vector<Setting> mcpSettingsTable() {
                                     t.referenceHeight = (int)height;
                                     return true;
                                 }));
+            add(titleArtSetting("title_art.effects_quality", "object",
+                                "The effects and generators of Realtime and Glyph Atlas titles, {desktop, mobile, web}: full, or mobile, their "
+                                "cheaper versions (default mobile; with quality.platform_defaults per_platform full on desktop). Device Tier Low draws mobile.", {},
+                                [](const TitleArtProjectSettings& t) {
+                                    Json j = Json::object();
+                                    for (const char* group : {"desktop", "mobile", "web"}) j[group] = titleArtEffectsName(t.effectsQuality.of(group));
+                                    return j;
+                                },
+                                [](TitleArtProjectSettings& t, const Json& value, std::string& error) {
+                                    if (!value.is_object()) {
+                                        error = "must be an object {desktop, mobile, web}";
+                                        return false;
+                                    }
+                                    for (auto it = value.begin(); it != value.end(); ++it) {
+                                        bool* full = t.effectsQuality.find(it.key());
+                                        if (!full) {
+                                            error = "'" + it.key() + "' is not desktop, mobile or web";
+                                            return false;
+                                        }
+                                        if (!it.value().is_string() || !titleArtEffectsFromName(it.value().get<std::string>(), *full)) {
+                                            error = it.key() + " must be full or mobile";
+                                            return false;
+                                        }
+                                    }
+                                    return true;
+                                }));
             // S86 R37: the tier of Realtime 3D titles per export platform
             add(titleArtSetting("title_art.realtime_3d_quality", "object",
                                 "Realtime 3D titles whose Quality Tier is auto: high, medium or low per platform {windows, linux, macos, ios, "
-                                "android, web} (default high on desktop, medium on iOS, low on Android and HTML5). A device tier (S56) wins "
+                                "android, web} (default medium; with quality.platform_defaults per_platform high on desktop, medium on iOS, low on Android and HTML5). A device tier (S56) wins "
                                 "where one applies; GLES3/WebGL2 draw high as medium.", {},
                                 [](const TitleArtProjectSettings& t) {
                                     Json j = Json::object();
@@ -3547,6 +3630,32 @@ std::vector<Setting> mcpSettingsTable() {
                                 [](TitleArtProjectSettings& t, const Json& value, std::string& error) {
                                     return readBool(value, t.simulateExportCharacters, error);
                                 }));
+        }
+        // what the quality settings nobody set are worth on each platform
+        {
+            Setting s;
+            s.key = "quality.platform_defaults";
+            s.type = "enum";
+            s.values = {"per_platform", "equal"};
+            s.description = "Platform Defaults: what a quality setting nobody set is worth. equal (new projects): one value on every "
+                            "platform, chosen with phones in mind; per_platform (projects from before it): phones and the web draw less than "
+                            "computers. A value the project sets stays. Memory limits stay per platform. Undoable (undo scope project).";
+            s.get = [](SettingsContext& ctx) { return Json(PlatformDefaults::getName(ctx.project()->settings().getPlatformDefaults())); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                PlatformDefaultsMode mode;
+                if (!value.is_string() || !PlatformDefaults::fromName(value.get<std::string>().c_str(), mode)) {
+                    error = "must be per_platform or equal";
+                    return false;
+                }
+                Project* p = ctx.project();
+                if (apply && mode != p->settings().getPlatformDefaults()) {
+                    auto* command = new PlatformDefaultsCmd(p, mode);
+                    command->setNoMerge();
+                    p->getProjectCommandHistory()->addCommand(command);
+                }
+                return true;
+            };
+            add(s);
         }
         // the tiers of volumetric fog and clouds per platform group
         for (int group = 0; group < 3; group++) {
@@ -3897,7 +4006,7 @@ std::vector<Setting> mcpSettingsTable() {
             const NavCount counts[] = {
                 {"navigation.crowd_max_agents", "Agents per crowd (one per surface and agent type) before it grows, with a warning (1-4096).", 1, 4096, &nav::NavigationSettings::crowdMaxAgents},
                 {"navigation.max_grid_solves_per_tick", "Grid path requests solved per fixed tick; the rest wait (1-4096).", 1, 4096, &nav::NavigationSettings::maxGridSolvesPerTick},
-                {"navigation.carve_tiles_per_tick", "Carved tiles each NavMesh Surface rebuilds per fixed tick; 0: Auto (4 on desktop, 2 on Android, iOS and web) (0-64).", 0, 64, &nav::NavigationSettings::carveTilesPerTick},
+                {"navigation.carve_tiles_per_tick", "Carved tiles each NavMesh Surface rebuilds per fixed tick; 0: Auto (2; 4 on desktop with quality.platform_defaults per_platform) (0-64).", 0, 64, &nav::NavigationSettings::carveTilesPerTick},
             };
             for (const NavCount& count : counts) {
                 Setting s;
@@ -4192,6 +4301,12 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(std::move(s));
         }
+
+        add(boolSetting("ui.keyboard_avoidance",
+                        "While the on-screen keyboard (Android, iOS, web) covers the focused text field, the image moves up so the field "
+                        "stays visible. Default true in new projects, false in one from before it. Screen.keyboardArea is the covered part either way.",
+                        [](Project& p) { return p.settings().isUIKeyboardAvoidance(); },
+                        [](Project& p, bool v) { p.settings().setUIKeyboardAvoidance(v); }));
 
         // ---- time (Unity's Project Settings > Time, S95 REQ-13)
         {
@@ -5856,7 +5971,9 @@ const Placement placements[] = {
     {"title_art.animation.default_fps", "Title Art", "Animation", "Default Fps", "titleart animation frames per second new document"},
     {"title_art.reference_height", "Title Art", "Runtime", "Reference Height", "titleart prebake initial state export display"},
     {"title_art.simulate_export_characters", "Title Art", "Runtime", "Simulate Export Characters in Play", "titleart characters subset glyphs missing"},
+    {"title_art.effects_quality", "Title Art", "Runtime", "Effects Quality", "titleart glow blur fire particles full mobile web tier"},
     {"title_art.realtime_3d_quality", "Title Art", "Runtime", "Realtime 3D Quality", "titleart 3d tier high medium low mobile web"},
+    {"quality.platform_defaults", "Quality", "", "Platform Defaults", "equal same every platform phone mobile web difference device preview"},
     {"quality.atmosphere_quality_desktop", "Quality", "", "Atmosphere Quality (Desktop)", "volumetric fog clouds"},
     {"quality.atmosphere_quality_mobile", "Quality", "", "Atmosphere Quality (Mobile)", "volumetric fog clouds"},
     {"quality.atmosphere_quality_web", "Quality", "", "Atmosphere Quality (Web)", "volumetric fog clouds"},
@@ -5882,6 +5999,12 @@ const Placement placements[] = {
     {"quality.thermal_critical.lower_tier", "Quality", "Thermal Response", "Lower Tier Effects (Critical)", "thermal heat hot throttling shadows post-processing"},
     {"quality.thermal_min_render_scale", "Quality", "Thermal Response", "Lowest Render Scale %", "thermal heat hot throttling resolution minimum"},
     {"quality.recovery_seconds", "Quality", "Thermal Response", "Recovery Time (s)", "thermal heat cool down memory warning wait"},
+    {"quality.device_detection.rules", "Quality", "Device Detection", "Rules", "gpu name pattern vendor memory cores tier rule detection adreno mali"},
+    {"quality.device_detection.thresholds.mobile_low_mb", "Quality", "Device Detection", "Unknown Phone: Low Under (MB)", "gpu memory threshold tier detection"},
+    {"quality.device_detection.thresholds.mobile_medium_mb", "Quality", "Device Detection", "Unknown Phone: Medium Under (MB)", "gpu memory threshold tier detection"},
+    {"quality.device_detection.thresholds.mobile_unknown", "Quality", "Device Detection", "Unknown Phone: No Memory Reported", "gpu memory threshold tier detection"},
+    {"quality.device_detection.thresholds.web_low_mb", "Quality", "Device Detection", "Unknown Web GPU: Low Under (MB)", "gpu memory threshold tier detection browser"},
+    {"quality.device_detection.thresholds.desktop_medium_cores", "Quality", "Device Detection", "Unknown PC: Medium Up To (Cores)", "gpu cpu cores threshold tier detection"},
     {"quality.device_preset", "Quality", "Device Tiers", "Preset", "device tier recommended off automatic quality thermal low end"},
     {"physics.enabled", "Physics", "", "3D Physics", "jolt rigidbody"},
     {"physics.layer_collision_matrix", "Physics", "Layer Collision Matrix", "Layer Collision Matrix", "layers collide"},
@@ -5910,6 +6033,7 @@ const Placement placements[] = {
     {"input.drag_threshold", "Input", "", "Drag Threshold", "input touch finger tap drag scroll distance slop millimetres pixeldragthreshold"},
     {"input.linux_touch", "Input", "", "Touch Screens on Linux", "input touch finger mouse click linux touchscreen multitouch steam deck"},
     {"ui.default_font", "UI", "", "Default Font", "font text default typeface ttf otf tmp"},
+    {"ui.keyboard_avoidance", "UI", "", "Keyboard Avoidance", "on-screen soft virtual keyboard covers text field input scroll pan mobile"},
     {"time.fixed_timestep", "Time", "", "Fixed Timestep", "time fixed step fixeddeltatime physics hz rate onfixedupdate"},
     {"time.maximum_delta_time", "Time", "", "Maximum Allowed Timestep", "time maximum delta frame cap clamp spiral"},
     {"time.smooth_start_frames", "Time", "", "Smooth Start Frames", "time smooth start load scene hitch teleport delta cap frames"},

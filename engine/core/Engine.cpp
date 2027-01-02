@@ -69,6 +69,7 @@
 #include "component/UIDocumentComponent.h"
 #include "htmlui/HtmlUIClock.h"
 #if JASPERENGINE_HTMLUI
+#include "htmlui/HtmlUIImageCache.h"
 #include "htmlui/anim/AnimEngine.h"
 #endif
 #include "util/StringUtils.h"
@@ -123,8 +124,10 @@
 #include "net/Http.h"
 #include "net/Network.h"
 #include "media/MediaCache.h"
+#include "thread/GameCallbacks.h"
 #include "thread/MainThreadQueue.h"
 #include "io/AssetIOService.h"
+#include "io/StrippedAssets.h"
 #include "jobs/JobSystem.h"
 #include "memory/Arena.h"
 #include "model/ModelCpuData.h"
@@ -355,6 +358,7 @@ FramePacing Engine::framePacing;
 int Engine::lastOrientation = 0;
 double Engine::orientationPendingSince = 0.0;
 std::atomic<bool> Engine::asyncLoading = false;
+std::atomic<bool> Engine::asyncLoadingOutsideGame = false;
 bool Engine::frameRunning = false;
 bool Engine::developmentBuild = false;
 bool Engine::playAsRelease = false;
@@ -391,6 +395,7 @@ FunctionSubscribe<void(int)> Engine::onOrientationChanged;
 FunctionSubscribe<void()> Engine::onLowMemory;
 FunctionSubscribe<void()> Engine::onUserDataChanged;
 FunctionSubscribe<void()> Engine::onSafeAreaChanged;
+FunctionSubscribe<void()> Engine::onKeyboardAreaChanged;
 FunctionSubscribe<void()> Engine::onSceneLoaded;
 FunctionSubscribe<void(int,float,float)> Engine::onTouchStart;
 FunctionSubscribe<void(int,float,float)> Engine::onTouchEnd;
@@ -966,6 +971,14 @@ Vector2 Engine::getViewShift(){
     return viewShift;
 }
 
+Rect Engine::getDrawnViewRect(){
+    return Rect(viewRect.getX(), viewRect.getY() - Screen::getKeyboardShift(), viewRect.getWidth(), viewRect.getHeight());
+}
+
+float Engine::drawnViewTop(){
+    return getDrawnViewRect().getY() + viewShift.y;
+}
+
 void Engine::applyPixelPerfectView(int screenWidth, int screenHeight){
     if (!pixelPerfectRequest.active){
         pixelPerfectLayout = pixelart::PixelPerfectLayout();
@@ -1248,7 +1261,7 @@ void Engine::systemFocusChanged(bool focused){
     }
     const Vector2 mouse = Input::getMousePosition();
     float screenX = viewRect.getX() + viewShift.x;
-    float screenY = viewRect.getY() + viewShift.y;
+    float screenY = drawnViewTop();
     if (canvasWidth != 0)
         screenX += scalePointer(mouse.x, viewRect.getWidth(), (float)canvasWidth);
     if (canvasHeight != 0)
@@ -1287,7 +1300,7 @@ void Engine::setMousePosition(float x, float y){
         return;
 
     float screenX = viewRect.getX() + viewShift.x;
-    float screenY = viewRect.getY() + viewShift.y;
+    float screenY = drawnViewTop();
     if (canvasWidth != 0)
         screenX += scalePointer(x, viewRect.getWidth(), (float)canvasWidth);
     if (canvasHeight != 0)
@@ -1791,7 +1804,15 @@ void Engine::setAsyncLoading(bool enable){
 }
 
 bool Engine::isAsyncLoading(){
-    return asyncLoading;
+    return asyncLoading || (asyncLoadingOutsideGame && !StrippedAssets::inGameScope());
+}
+
+void Engine::setAsyncLoadingOutsideGame(bool enable){
+    asyncLoadingOutsideGame = enable;
+}
+
+bool Engine::isAsyncLoadingOutsideGame(){
+    return asyncLoadingOutsideGame;
 }
 
 namespace {
@@ -2176,6 +2197,7 @@ void Engine::removeSubscriptionsByTag(const std::string& substring) {
     onLowMemory.removeByTagSubstring(substring);
     onUserDataChanged.removeByTagSubstring(substring);
     onSafeAreaChanged.removeByTagSubstring(substring);
+    onKeyboardAreaChanged.removeByTagSubstring(substring);
     onSceneLoaded.removeByTagSubstring(substring);
     onBack.removeByTagSubstring(substring);
     onPauseRequested.removeByTagSubstring(substring);
@@ -2278,6 +2300,7 @@ void Engine::clearAllSubscriptions(bool includeLifecycle) {
         onLowMemory.clear();
         onUserDataChanged.clear();
         onSafeAreaChanged.clear();
+        onKeyboardAreaChanged.clear();
     }
     // the input scripts the game ran (a Lua replay, a test's input) end with it; what they held is
     // released once no game callback is left to hear it
@@ -3044,6 +3067,7 @@ void Engine::runFrame(bool draw){
 
     //Deltatime in seconds
     double rawDelta = stm_sec(stm_laptime(&lastTime));
+    if (!paused) Screen::updateKeyboard(rawDelta);
     const uint64_t frameStart = lastTime;
     uint64_t drawStart = frameStart;
     framerate = (rawDelta > 0.0) ? (float)(1.0 / rawDelta) : 0.0f;
@@ -3817,7 +3841,8 @@ bool Engine::isReleasingScenesGpu(){
 
 void Engine::systemProcessEnding(){
     SystemRender::setProcessEnding();
-    savegame::flushForLifecycle("the app quit");
+    // (nothing comes after it)
+    savegame::flushForLifecycle("the app quit", savegame::PastLimit::WriteTheRest);
     UserSettings::save();
 }
 
@@ -3833,7 +3858,7 @@ void Engine::systemShutdown(){
 
     Engine::onShutdown.call();
     // what the game queued in SaveGame (its onShutdown handlers too) lands before anything goes
-    savegame::flushForLifecycle("the app quit");
+    savegame::flushForLifecycle("the app quit", savegame::PastLimit::LeaveTheRest);
 
 #if JASPERENGINE_AUDIO_CAPTURE
     // a player's capture ends with the run; its voices are still in their scenes
@@ -3879,8 +3904,15 @@ void Engine::systemShutdown(){
     TextureDataPool::clearGenerators();
     // and the custom shaders' ids (a view loss keeps them)
     ShaderPool::clearCustomShaders();
-    // and what scripts saved in their onDestroy
-    savegame::flushForLifecycle("the app quit");
+    // and what scripts saved in their onDestroy, then the user reports with the time that is left: the job
+    // system cancels the writes that did not start. With the flush above (2 s) the shutdown waits 3 s at most
+    // for a slow disk: a phone ends an app that takes longer. The flush after the jobs writes what is left
+    {
+        using namespace std::chrono;
+        const auto end = steady_clock::now() + seconds(1);
+        savegame::flushForLifecycle("the app quit", savegame::PastLimit::LeaveTheRest, seconds(1));
+        diag::userreport::finishWrites(std::max(milliseconds(0), duration_cast<milliseconds>(end - steady_clock::now())));
+    }
 
     // HTTP requests end without their callbacks and the HTTP stack's threads stop; what other
     // threads posted for the game is dropped
@@ -3893,6 +3925,12 @@ void Engine::systemShutdown(){
     // the recording stops and its clips and Lua callbacks go
     Microphone::shutdown(Microphone::StopReason::PlayStopped);
     MainThreadQueue::clear();
+    // what saves, reports and bundle mounts would still call, while the Lua state exists
+    GameCallbacks::endAll();
+    jobs::dropGamePosts();
+#if JASPERENGINE_HTMLUI
+    HtmlUIImageCache::get().endPrewarms();
+#endif
     LuaBinding::cleanup();
 
     removeAllSceneLayers(true);
@@ -3904,6 +3942,11 @@ void Engine::systemShutdown(){
     profiler::engineShutdown();
 #endif
     jobs::shutdown();
+    // the saves whose flush ran out of time above and whose jobs were cancelled with the others are written
+    // here, all of them: no worker holds one any more, and nothing comes after it
+    savegame::flushForLifecycle("the app quit", savegame::PastLimit::WriteTheRest, std::chrono::seconds(1));
+    // nothing posted by this run is left for the next one in the same process (Android)
+    jobs::clearMainQueue();
 
 #ifndef JASPERENGINE_EDITOR
     // a clean exit: no session marker is left for the next start to find
@@ -4019,8 +4062,9 @@ void Engine::applyPause(){
     cancelAllUIPointers();
 
     // a paused app may be killed without another call (after the handlers, which may set some):
-    // the saves first, then the PlayerPrefs
-    savegame::flushForLifecycle("the app paused");
+    // the saves first, then the PlayerPrefs. Every slot, past the limit too: a slot's second write waits
+    // for a frame, and so does each one on the web without threads, and no frame comes while it is paused
+    savegame::flushForLifecycle("the app paused", savegame::PastLimit::WriteTheRest);
     UserSettings::save();
 }
 
@@ -4157,6 +4201,11 @@ void Engine::applySimulatedSafeArea(){
         Screen::setPlatformSafeArea(insets);
         Log::print("Simulated safe area (JASPERENGINE_SIMULATE_SAFE_AREA): top %g, right %g, bottom %g, left %g pixels",
                   insets.top, insets.right, insets.bottom, insets.left);
+    }
+    const int keyboard = System::instance().getSimulatedKeyboardHeight();
+    if (keyboard > 0){
+        Screen::setSimulatedKeyboardHeight(keyboard);
+        Log::print("Simulated on-screen keyboard (JASPERENGINE_SIMULATE_KEYBOARD): %d pixels while a text field has the focus", keyboard);
     }
 }
 
@@ -4382,10 +4431,10 @@ float Engine::getTouchDragDistance(){
 
 bool Engine::transformCoordPos(float& x, float& y){
 
-    // the sub-pixel smoothing's shift of the drawn image (S41 R12)
+    // the sub-pixel smoothing's shift of the drawn image (S41 R12), and the keyboard's
     const Vector2 canvas = pointerCanvasSize();
     x = scalePointer((double)x - viewShift.x - viewRect.getX(), canvas.x, viewRect.getWidth());
-    y = scalePointer((double)y - viewShift.y - viewRect.getY(), canvas.y, viewRect.getHeight());
+    y = scalePointer((double)y - drawnViewTop(), canvas.y, viewRect.getHeight());
     
     if (allowEventsOutCanvas || mouseMode == MouseMode::CAPTURED)
         return true;
@@ -5558,7 +5607,7 @@ void Engine::setTextInputArea(const Rect& canvasRect){
     const float scaleX = viewRect.getWidth() / canvasWidth;
     const float scaleY = viewRect.getHeight() / canvasHeight;
     System::instance().setTextInputArea(viewRect.getX() + viewShift.x + canvasRect.getX() * scaleX,
-                                        viewRect.getY() + viewShift.y + canvasRect.getY() * scaleY,
+                                        drawnViewTop() + canvasRect.getY() * scaleY,
                                         canvasRect.getWidth() * scaleX,
                                         canvasRect.getHeight() * scaleY);
 }
