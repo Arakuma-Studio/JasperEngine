@@ -949,6 +949,8 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
   by then: a crash right after this failure is a callback that used it. Wait for the work that
   posts them (a SaveGame `flush()` waits for the write, not for its callback), then call
   `jobs::drainMainQueue()`.
+- `FocusReset` (installed by `TestMain.cpp`): each test starts with the window's focus and the game's, which
+  an earlier test's `Engine::systemPause` or `systemFocus(false)` took and `systemResume` does not give back.
 - `CrashStack` (installed by `TestMain.cpp`, Linux): a fatal signal (SIGSEGV, SIGBUS, SIGILL, SIGFPE,
   SIGABRT) prints `[ CRASH    ] <signal> ... in <Suite.Test>` and the crashing thread's stack, named by
   `addr2line`, to stderr and to `<xml>.crash.txt` beside `--gtest_output`'s XML (CI keeps
