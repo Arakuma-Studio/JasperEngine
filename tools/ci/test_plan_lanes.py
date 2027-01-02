@@ -630,7 +630,8 @@ class Rules(unittest.TestCase):
                 self.assertIn(f, r["lanes"][name]["why"])
         # macos alone: what only its tests see (MACOS_TESTED)
         for f in ("engine/core/io/watch/FileWatchService.cpp", "engine/core/io/watch/backends/FsEventsBackend.cpp",
-                  "editor/util/ClipboardMac.mm", "editor/titleart/fonts/SystemFontListMac.mm"):
+                  "engine/tests/core/io/watch/FileWatcherTest.cpp", "editor/util/ClipboardMac.mm",
+                  "editor/titleart/fonts/SystemFontListMac.mm"):
             for event in ("pull_request", "workflow_dispatch"):
                 r = decide(event, plan(["editor/App.cpp", f]))
                 self.assertTrue(r["lanes"]["macos"]["run"], (f, event))

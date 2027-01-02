@@ -208,9 +208,9 @@ APPLE_INPUTS = ("engine/platform/apple/*", "engine/platform/mac/*", "engine/work
                 "tools/ci/platform-common.sh", "tools/ci/retry.sh", ".github/actions/report/*")
 APPLE_LANES = ("macos", "ios")
 # the macos lane alone on a pull request: code whose macOS behaviour only that lane's unit tests see. The file
-# watcher, FSEvents behind shared code (a change green on Linux and Windows came back from the queue, #2072),
-# and the editor's Objective-C++, which no iOS build reads
-MACOS_TESTED = ("engine/core/io/watch/*", "editor/*.mm")
+# watcher and its tests, FSEvents behind shared code (a change green on Linux and Windows came back from the
+# queue, #2072), and the editor's Objective-C++, which no iOS build reads
+MACOS_TESTED = ("engine/core/io/watch/*", "engine/tests/core/io/watch/*", "editor/*.mm")
 # the macos lane in the merge queue, the last gate before main: what an Apple build alone reads
 # (MACOS_PATHS: APPLE_INPUTS, Objective-C sources, Mac and Apple named sources and resources, the vendored
 # sokol, the lane's ccache actions), whatever else the macOS build compiles or links (MACOS_BUILD: C/C++

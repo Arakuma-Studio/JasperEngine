@@ -1607,7 +1607,8 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   (`engine/shaders/msl21*`), and what the lanes run (`tools/ci/macos.sh`, `platform-common.sh`,
   `retry.sh`, the report action). A `ci.yml` change alone does not count, even one to their own jobs.
   `macos` alone also runs for `MACOS_TESTED`, code whose macOS behaviour only its unit tests see: the file
-  watcher (`engine/core/io/watch/`) and the editor's Objective-C++ (`editor/*.mm`).
+  watcher and its tests (`engine/core/io/watch/`, `engine/tests/core/io/watch/`) and the editor's Objective-C++
+  (`editor/*.mm`).
   The reason is capacity: the organization has 5 macOS runners, and on 2026-11-23 macOS jobs waited a
   median of 2 h (up to 10) while the merge queue stalled behind them. The queue is the gate: it builds
   `macos` for any change the macOS build compiles or links (below), so a macOS break still stops the
