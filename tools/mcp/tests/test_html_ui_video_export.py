@@ -96,15 +96,20 @@ async def _setup_video(ed: Editor):
 
 async def test_source_export_ships_the_video(ed: Editor):
     await _setup_video(ed)
+    # see-through on purpose: only the web's export says that its canvas is solid
+    await ed.call("set_scene_settings", scene=S["scene"], settings={"background_color": [0, 0, 0, 0.5]})
     for platform in ("linux", "web"):
         out = ed.scratch.root / f"export-video-{platform}"
         raw, r = await export_source(ed, out, platform)
         ed.check_eq(r["status"], "succeeded", f"{platform}: {raw.text[:2000]}")
+        codes = [w.get("code") for w in r["result"].get("warnings", [])]
+        ed.check_eq("W-WEB-CANVAS-SOLID" in codes, platform == "web", f"{platform}: {codes}")
         assets = out / "project" / "assets"
         cooked = cooked_sources(assets)
         for rel in SHIPPED:
             ed.check((assets / rel).is_file() or rel in cooked, f"{platform}: {rel} exported to {assets} (or cooked: {sorted(cooked)})")
         ed.check_eq((assets / "ui/video/testcard.webm").read_bytes(), (CLIPS / "testcard.webm").read_bytes(), "the clip, byte for byte")
+    await ed.call("set_scene_settings", scene=S["scene"], settings={"background_color": [0, 0, 0, 1]})
 
 
 async def test_resource_pack_ships_the_video(ed: Editor):

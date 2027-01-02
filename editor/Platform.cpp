@@ -189,6 +189,10 @@ void editor::Platform::setSimulatedDpi(float dpi){
     simulation.dpi = (std::isfinite(dpi) && dpi > 0.0f) ? dpi : 0.0f;
 }
 
+void editor::Platform::setSimulatedWebPixelRatio(float ratio){
+    simulation.webPixelRatio = ratio;
+}
+
 void editor::Platform::setSimulatedAcceleration(const Vector3& acceleration){
     if (!std::isfinite(acceleration.x) || !std::isfinite(acceleration.y) || !std::isfinite(acceleration.z)) return;
     simulation.acceleration = acceleration;
@@ -434,12 +438,15 @@ bool editor::Platform::hapticFeedback(HapticFeedback type){
 }
 
 float editor::Platform::getScreenDpi(){
+    // a browser tells no dpi: 96 to one of the page's pixels (JasperEngineWeb::getScreenDpi)
+    if (simulation.device && simulation.webPixelRatio > 0.0f) return simulation.webPixelRatio * 96.0f;
     if (simulation.device && simulation.device->dpi > 0.0f) return simulation.device->dpi;
     if (simulation.dpi > 0.0f) return simulation.dpi;
     return HostServices::screenDpi();
 }
 
 float editor::Platform::getUIScale(){
+    if (simulation.device && simulation.webPixelRatio > 0.0f) return simulation.webPixelRatio;
     if (simulation.device && simulation.device->scale > 0.0f) return simulation.device->scale;
     // a resolution with its own dpi is a phone's or a tablet's: the pixels of one dp
     if (simulation.dpi > 0.0f) return std::max(1.0f, simulation.dpi / 160.0f);

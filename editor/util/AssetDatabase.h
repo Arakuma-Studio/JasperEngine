@@ -119,6 +119,17 @@ namespace jasperengine::editor {
             std::string formerOwnerPath;
         };
 
+        // A .meta that is there and can't be opened or does not parse (an unresolved merge conflict, a bad hand
+        // edit). Nothing is written over it. Its asset keeps the GUID its text or the last session tells, with
+        // default import settings. With neither it is no asset until the .meta reads, as a file in an Excluded
+        // Folder: a reference to it holds its path alone, never a GUID made up meanwhile
+        struct UnreadableMeta {
+            std::string metaPath;           // project-relative
+            std::string assetPath;
+            std::string why;
+            bool identified = false;        // its asset has its GUID
+        };
+
         // ---- identity of files
 
         // The asset type of a project-relative path, Unknown when it is not a tracked asset
@@ -221,6 +232,7 @@ namespace jasperengine::editor {
                 bool metaPresent = false;
                 std::filesystem::file_time_type metaTime{};
                 uint64_t metaSize = 0;
+                bool metaOpens = true;      // (a permission given back changes neither time nor size)
             };
             std::vector<File> assets;
             std::vector<std::string> metas;
@@ -272,6 +284,9 @@ namespace jasperengine::editor {
 
         std::vector<OrphanMeta> getOrphanMetas() const;
         std::vector<RedirectConflict> getRedirectConflicts() const;
+        std::vector<UnreadableMeta> getUnreadableMetas() const;
+        // Why the .meta of the asset at `path` can't be read; empty when it can
+        std::string metaDamageAt(const std::filesystem::path& path) const;
         // Assets in a folder linked in from out of the project whose identity cannot be written there
         // (a read-only target): their GUIDs live in the database, derived from their paths so they
         // are stable, and the Missing Assets panel lists them
@@ -367,6 +382,14 @@ namespace jasperengine::editor {
             bool hasContentHash = false;
             uint64_t contentHash = 0;
             bool guidInMemory = false;             // chosen for a file that never held it yet (in-file identity)
+            struct MetaDamage {
+                std::string why;
+                bool opens = false;
+                std::vector<Guid> named;           // by its guid lines: both sides of a conflict
+            };
+            std::shared_ptr<const MetaDamage> metaDamage;   // the meta is there and can't be read (UnreadableMeta)
+            bool metaLacksGuid = false;            // read now: the meta is empty or has no guid line, `guid` is the one known
+            Guid formerToWrite;                    // one of formerGuids its meta does not hold yet
         };
 
         // The editor saves scenes (and their prefabs) on a background thread too
@@ -421,6 +444,25 @@ namespace jasperengine::editor {
         mutable std::unordered_map<std::string, Waiting> waiting;
         // key -> an asset whose meta, changed moments ago by another program, still gets its sub-assets (#1714)
         mutable std::unordered_map<std::string, Stillness> metasWaiting;
+        // key -> an asset whose meta can't be read, tracked (with the GUID it is known by) or not
+        struct Unreadable {
+            std::string assetPath;
+            Entry::MetaDamage damage;
+            std::filesystem::file_time_type metaTime{};
+            uint64_t metaSize = 0;
+            bool identified = false;
+            bool told = false;                                // the Console named it
+            Guid given;                                       // one it had in memory while its meta was being written
+        };
+        std::map<std::string, Unreadable> unreadable;
+        void noteUnreadable(const Entry& entry, bool identified, const Guid& given = Guid());
+        void tellUnreadable();
+        // metas writeIdentity filled that were empty or had lost their guid, for tellUnreadable: {.meta, what it says of it}
+        mutable std::vector<std::pair<std::string, std::string>> repairedMetas;
+        // A former GUID kept in memory until the meta can take it
+        static void holdFormer(Entry& entry, const Guid& former);
+        // Its GUID is another asset's by now: a copy, whose own can't be written into its meta
+        bool isCopyWithUnreadableMeta(const Entry& entry) const;
         void countWaiting() const { waitingCount = waiting.size() + metasWaiting.size(); }
         mutable std::atomic<size_t> waitingCount{0};          // identitiesDue() asks every frame
         std::unordered_map<Guid, Guid> replacedGuids;         // replacementOf()
@@ -506,8 +548,10 @@ namespace jasperengine::editor {
         bool guidInUse(const Guid& guid) const;
         Guid freshGuid(const std::string& preferred = std::string()) const;
 
-        // Reads what identity a file has on disk (in-file key, or its meta); false when none
-        bool readIdentity(const std::string& relative, AssetType type, Entry& entry, const Entry* cached) const;
+        // Reads what identity a file has on disk (in-file key, or its meta); false when none.
+        // `known`: the asset as the session or the cache has it, for a meta that can't be read
+        // (entry.metaDamage set; false when nothing tells its GUID) or lost its guid (entry.metaLacksGuid)
+        bool readIdentity(const std::string& relative, AssetType type, Entry& entry, const Entry* cached, const Entry* known = nullptr) const;
         // Writes an entry's identity (in-file line or meta, keeping the meta's other sections).
         // A meta is never put over one another program wrote since it was read (#704): a new one
         // is created only while still absent, an existing one replaced only while unchanged, and
@@ -538,8 +582,9 @@ namespace jasperengine::editor {
         // After a yielded write: the identity the meta on disk gives, under the duplicate rule (a
         // GUID another asset has makes this one a copy: a new GUID, the meta's other sections kept)
         bool adoptFileIdentity(Entry& entry);
-        // A meta modified moments ago that does not parse: another program is writing it
-        static bool metaBeingWritten(const assetio::ReadStamp& read);
+        // A meta modified moments ago that does not parse: another program is writing it, unless it kept
+        // still for SETTLE_TIME since (a time in the future)
+        bool metaBeingWritten(const std::string& relative, const assetio::ReadStamp& read) const;
         // The file's stamp after writeIdentity (`written`: it returned true). An in-file
         // identity is read back: when the file no longer holds it (another program saved it
         // right after the write), the stamp is left unknown so the next refresh reads it again

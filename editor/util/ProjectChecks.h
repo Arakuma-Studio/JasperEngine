@@ -269,9 +269,10 @@ namespace jasperengine::editor {
         // Every fork the loaded scenes, prefab stages and scene settings use
         static std::vector<ShaderUse> shaderForksInUse(Project* project);
         // The forks project files belong to: a .vert/.frag's fork (or its pair, when nothing
-        // uses it yet); for a .glsl, every fork in use (any can include it)
+        // uses it yet, outside an export's folder); for a .glsl, every fork in use (any can include it)
         static std::vector<ShaderUse> shaderForksUsingFiles(Project* project, const std::vector<std::string>& relativeFiles);
-        // Every fork in use plus every .vert/.frag pair of the project no scene uses yet
+        // Every fork in use plus every .vert/.frag pair of the project no scene uses yet, outside an
+        // export's folder (exportfiles::ExportFolderFinder)
         static std::vector<ShaderUse> shaderForksInProject(Project* project);
         // A project UI effect (phase-5 spec 3.10): a .frag whose manifest (the comment lines after
         // #version 450) starts with "// @effect". Its uses are its forms (a paint effect both, a
@@ -280,7 +281,7 @@ namespace jasperengine::editor {
         // (project-relative outside the assets directory), as @effect registers it.
         static bool isUiEffectFile(const std::filesystem::path& absolute);
         static std::vector<ShaderUse> uiEffectUses(Project* project, const std::string& relativeFile);
-        // every UI effect .frag of the project (project-relative, sorted)
+        // every UI effect .frag of the project, outside an export's folder (project-relative, sorted)
         static std::vector<std::string> uiEffectFiles(Project* project);
         // the file a UI effect's custom shader name stands for (absolute)
         static std::filesystem::path uiEffectFile(Project* project, const std::string& base);
