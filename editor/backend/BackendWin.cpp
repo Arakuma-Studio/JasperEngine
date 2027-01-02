@@ -113,6 +113,9 @@ struct WinBackendData {
     MouseMode gameMouseMode = MouseMode::NORMAL;
     double virtualMouseX = 0.0;
     double virtualMouseY = 0.0;
+    // the captured mouse's movement the game has not had yet (holdGamePointer)
+    double gameLookX = 0.0;
+    double gameLookY = 0.0;
     LONG rawMouseX = 0;
     LONG rawMouseY = 0;
     double framePeriod = 1.0 / 60.0;
@@ -323,8 +326,10 @@ void applyRelativeMouseData() {
         backend->rawMouseX = backend->rawMouseY = 0;
         return;
     }
-    backend->virtualMouseX += backend->rawMouseX;
-    backend->virtualMouseY += backend->rawMouseY;
+    // a game's captured mouse leaves ImGui's pointer in the Game view (holdGamePointer)
+    const bool gameLook = backend->gameMouseMode == MouseMode::CAPTURED && !backend->mouseControlSuspended;
+    (gameLook ? backend->gameLookX : backend->virtualMouseX) += backend->rawMouseX;
+    (gameLook ? backend->gameLookY : backend->virtualMouseY) += backend->rawMouseY;
     backend->rawMouseX = backend->rawMouseY = 0;
 
     // WM_MOUSEMOVE still queues the physical cursor position while raw input is
@@ -1196,6 +1201,7 @@ void editor::Backend::disableMouseCursor() {
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     io.MouseDrawCursor = false;
     if (!WindowWin::isRelativeMouse()) {
+        backend->gameLookX = backend->gameLookY = 0.0;
         POINT position{};
         const bool hasPosition = GetCursorPos(&position) != FALSE;
         if (io.MousePos.x > -FLT_MAX && io.MousePos.y > -FLT_MAX) {
@@ -1236,6 +1242,16 @@ void editor::Backend::setMouseMode(MouseMode mode) {
         case MouseMode::HIDDEN: applyHoverVisibility(true); break;
         case MouseMode::NORMAL: showEditorCursor(); break;
     }
+}
+
+bool editor::Backend::holdGamePointer(ImVec2 at, ImVec2& moved) {
+    if (!backend || !WindowWin::isRelativeMouse() || backend->gameMouseMode != MouseMode::CAPTURED || backend->mouseControlSuspended) return false;
+    moved = ImVec2(static_cast<float>(backend->gameLookX), static_cast<float>(backend->gameLookY));
+    backend->gameLookX = backend->gameLookY = 0.0;
+    // (applyRelativeMouseData gives it to ImGui before the next frame)
+    backend->virtualMouseX = at.x;
+    backend->virtualMouseY = at.y;
+    return true;
 }
 
 void editor::Backend::setGameCursorInSceneRect(bool inSceneRect) {

@@ -28,6 +28,10 @@ namespace jasperengine::editor{
             // Platform backends release a captured cursor on focus loss.
             static void setMouseControlSuspended(bool suspended);
             static void setGameCursorInSceneRect(bool inSceneRect);
+            // While the game holds a captured mouse, ImGui's pointer stays at `at`, a place in the Game view:
+            // a click or the wheel reaches the game however far the mouse turned it. `moved` is the mouse's
+            // movement since the last call. False, and nothing done, while the pointer is not captured.
+            static bool holdGamePointer(ImVec2 at, ImVec2& moved);
             static void closeWindow();
 
             // True when the windowing platform can't reposition OS windows at runtime

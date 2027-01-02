@@ -39,12 +39,14 @@ bool editor::PlayInput::escapeWentDown() {
     return escape && escape->Down && escape->DownDuration == 0.0f;
 }
 
-bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale, bool hovered, bool focused, bool hostFocus) {
+bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale, bool hovered, bool focused, bool hostFocus, ImVec2 look) {
     // the game's input callbacks run here: their loads are checked as the game's (PlayContentCheck)
     const StrippedAssets::GameScope gameScope;
     ImGuiIO& io = ImGui::GetIO();
     const int mods = currentMods();
-    const ImVec2 mouseDelta = io.MouseDelta;
+    const MouseMode mouseMode = Engine::getMouseMode();
+    const bool capturedMouse = mouseMode == MouseMode::CAPTURED;
+    const ImVec2 mouseDelta = capturedMouse ? look : io.MouseDelta;
 
     // ImGui's keyboard navigation takes Escape as "leave the child window" before the Game view
     // draws: the frame of that press the view has just lost the focus it had the frame before
@@ -52,19 +54,17 @@ bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale
     gameViewFocusFrame = focused ? ImGui::GetFrameCount() : gameViewFocusFrame;
     // A game holding the cursor gives it back on Escape (Unity), the key still reaching the
     // game; a click on the game image takes it again
-    const MouseMode mouseMode = Engine::getMouseMode();
     const bool holdsCursor = mouseMode == MouseMode::CAPTURED || mouseMode == MouseMode::CONFINED;
     if (!holdsCursor) {
         cursorReleased = false;
     } else if (hadFocus && !cursorReleased && escapeWentDown()) {
         releaseCursor();
-    } else if (cursorReleased && hovered && focused && ImGui::IsAnyMouseDown()) {
-        cursorReleased = false;
+    } else if (cursorReleased) {
+        downSinceRelease = downSinceRelease && ImGui::IsAnyMouseDown();
+        if (hovered && focused && !downSinceRelease && ImGui::IsAnyMouseDown()) cursorReleased = false;
     }
 
-    // A captured cursor reports a virtual position that leaves the view,
-    // so the mouse follows window focus like the keyboard below.
-    const bool capturedMouse = mouseMode == MouseMode::CAPTURED;
+    // A captured mouse follows the window focus like the keyboard below.
     // Without the editor's focus the host's pointer does nothing in the game, and ImGui has no position
     // for it (-FLT_MAX) until it moves with the focus back.
     bool forwardMouse = capturedMouse ? focused && !cursorReleased && hostFocus && ImGui::IsMousePosValid() : hovered;
@@ -121,23 +121,21 @@ bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale
         }
     }
 
-    if (!forwardMouse || !capturedMouse || !Input::isRawMouseDelta()) lookKnown = false;
+    if (!forwardMouse || !capturedMouse) lookKnown = false;
     if (forwardMouse) {
         float x = (io.MousePos.x - canvasMin.x) * scale.x;
         float y = (io.MousePos.y - canvasMin.y) * scale.y;
-        // Project Settings > Input > Mouse Delta: the backends move a captured pointer by the mouse's
-        // own movement, which the game gets as a built one does (Engine::capturedMouseStep)
-        if (capturedMouse && Input::isRawMouseDelta()) {
-            // (the first frame only tells where the pointer is: what it did elsewhere is no movement)
-            if (!lookKnown) lookMouse = io.MousePos;
+        // ImGui's pointer stays in the view while a captured mouse turns the game, by what
+        // Project Settings > Input > Mouse Delta says, as in a built one (Engine::capturedMouseStep)
+        if (capturedMouse) {
             if (mouseSceneId == sceneId) {
-                const Vector2 moved(io.MousePos.x - lookMouse.x, io.MousePos.y - lookMouse.y);
+                // (the first frame only tells where the pointer is: what it did elsewhere is no movement)
+                const Vector2 moved = lookKnown ? Vector2(look.x, look.y) : Vector2(0.0f, 0.0f);
                 const Vector2 step = Engine::capturedMouseStep(Vector2(moved.x * scale.x, moved.y * scale.y), moved);
                 x = mousePos.x + step.x;
                 y = mousePos.y + step.y;
             }
             lookKnown = true;
-            lookMouse = io.MousePos;
         }
 
         // Engine::transformCoordPos maps the view rect onto the canvas and drops what
@@ -247,6 +245,7 @@ void editor::PlayInput::releaseCursor() {
         return;
     }
     cursorReleased = true;
+    downSinceRelease = ImGui::IsAnyMouseDown();
     if (mouseMode == MouseMode::CAPTURED) {
         Engine::systemPointerLockChanged(false);
     }

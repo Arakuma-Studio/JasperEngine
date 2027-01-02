@@ -239,6 +239,9 @@ struct LinuxBackendData {
     bool redrawRequested = false;
     double virtualMouseX = 0.0;
     double virtualMouseY = 0.0;
+    // the captured mouse's movement the game has not had yet, and whether it holds ImGui's pointer (holdGamePointer)
+    ImVec2 gameLook = ImVec2(0.0f, 0.0f);
+    bool gamePointerHeld = false;
     MouseMode gameMouseMode = MouseMode::NORMAL;
     bool gameCursorInSceneRect = false;
     bool gameCursorHidden = false;
@@ -1898,10 +1901,15 @@ void processEvent(XEvent& event) {
                 const bool gameLook = backend->gameMouseMode == MouseMode::CAPTURED && !backend->mouseControlSuspended;
                 if (gameLook && Input::isRawMouseDelta()) X11Pen::takeRawMotion(dx, dy, event.xmotion.x_root, event.xmotion.y_root);
                 else X11Pen::stopRawMotion();
-                backend->virtualMouseX += dx;
-                backend->virtualMouseY += dy;
-                io.AddMousePosEvent(static_cast<float>(backend->virtualMouseX),
-                                    static_cast<float>(backend->virtualMouseY));
+                if (gameLook) {
+                    backend->gameLook.x += dx;
+                    backend->gameLook.y += dy;
+                } else {
+                    backend->virtualMouseX += dx;
+                    backend->virtualMouseY += dy;
+                    io.AddMousePosEvent(static_cast<float>(backend->virtualMouseX),
+                                        static_cast<float>(backend->virtualMouseY));
+                }
                 XWarpPointer(backend->display, None, mainHandle,
                              0, 0, 0, 0, centerX, centerY);
             } else {
@@ -1984,11 +1992,26 @@ void processEvents(double waitSeconds) {
     }
 }
 
+// A game's captured mouse held ImGui's pointer in the Game view (holdGamePointer): back to where the real one is
+void freeGamePointer() {
+    if (!backend->gamePointerHeld) return;
+    backend->gamePointerHeld = false;
+    Window root = None;
+    Window child = None;
+    int rootX = 0, rootY = 0, x = 0, y = 0;
+    unsigned int mask = 0;
+    if (!XQueryPointer(backend->display, backend->mainWindow->handle, &root, &child, &rootX, &rootY, &x, &y, &mask)) return;
+    ImGuiIO& io = ImGui::GetIO();
+    const bool screen = (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) != 0;
+    io.AddMousePosEvent(static_cast<float>(screen ? rootX : x), static_cast<float>(screen ? rootY : y));
+}
+
 void showEditorCursor() {
     ImGuiIO& io = ImGui::GetIO();
     io.MouseDrawCursor = false;
     io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
     WindowLinux::setPointer(false, false, backend->mouseCursors[ImGuiMouseCursor_Arrow]);
+    freeGamePointer();
     backend->lastCursor = ImGuiMouseCursor_COUNT;
     backend->gameCursorHidden = false;
 }
@@ -1998,6 +2021,7 @@ void hideEditorCursor() {
     io.MouseDrawCursor = false;
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     WindowLinux::setPointer(false, false, WindowLinux::invisibleCursor());
+    freeGamePointer();
     backend->gameCursorHidden = true;
 }
 
@@ -2006,6 +2030,7 @@ void confineEditorCursor() {
     io.MouseDrawCursor = false;
     io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
     WindowLinux::setPointer(false, true, backend->mouseCursors[ImGuiMouseCursor_Arrow]);
+    freeGamePointer();
     backend->lastCursor = ImGuiMouseCursor_COUNT;
     backend->gameCursorHidden = false;
 }
@@ -3096,6 +3121,7 @@ void editor::Backend::disableMouseCursor() {
         const bool hasPosition = io.MousePos.x > -FLT_MAX && io.MousePos.y > -FLT_MAX;
         backend->virtualMouseX = hasPosition ? io.MousePos.x : WindowLinux::getWidth() * 0.5;
         backend->virtualMouseY = hasPosition ? io.MousePos.y : WindowLinux::getHeight() * 0.5;
+        backend->gameLook = ImVec2(0.0f, 0.0f);
         WindowLinux::setPointer(true, false, WindowLinux::invisibleCursor());
         WindowLinux::centerPointer();
     }
@@ -3124,6 +3150,15 @@ void editor::Backend::setMouseMode(MouseMode mode) {
         case MouseMode::HIDDEN: applyHoverVisibility(true); break;
         case MouseMode::NORMAL: showEditorCursor(); break;
     }
+}
+
+bool editor::Backend::holdGamePointer(ImVec2 at, ImVec2& moved) {
+    if (!WindowLinux::isRelativeMouse() || backend->gameMouseMode != MouseMode::CAPTURED || backend->mouseControlSuspended) return false;
+    moved = backend->gameLook;
+    backend->gameLook = ImVec2(0.0f, 0.0f);
+    backend->gamePointerHeld = true;
+    ImGui::GetIO().AddMousePosEvent(at.x, at.y);
+    return true;
 }
 
 void editor::Backend::setGameCursorInSceneRect(bool inSceneRect) {
