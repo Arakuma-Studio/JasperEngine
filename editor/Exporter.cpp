@@ -7154,6 +7154,15 @@ bool editor::Exporter::copyEngine() {
         return true;
     };
 
+    // first: it marks the folder as an export (exportfiles::exportFolderMarker), and an editor whose project
+    // links to this folder would take the shaders copied below for the project's own
+    if (config.mode == ExportMode::SourceCode) {
+        fs::copy_file(sdkRoot / "jasperengine.py", config.targetDir / "jasperengine.py", fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+            setError("Failed to copy jasperengine.py: " + ec.message());
+            return false;
+        }
+    }
     if (!copyDir("core")) return false;
     if (!copyDir("libs")) return false;
     if (!copyDir("platform")) return false;
@@ -7164,11 +7173,6 @@ bool editor::Exporter::copyEngine() {
     if (!copyDir("cmake")) return false;
     if (!copyDir("workspaces")) return false;
     if (config.mode == ExportMode::SourceCode) {
-        fs::copy_file(sdkRoot / "jasperengine.py", config.targetDir / "jasperengine.py", fs::copy_options::overwrite_existing, ec);
-        if (ec) {
-            setError("Failed to copy jasperengine.py: " + ec.message());
-            return false;
-        }
         // run from a terminal as ./jasperengine.py and ./gradlew (docs/shipping.md)
         std::string executableError;
         if (!ensureExecutable({config.targetDir / "jasperengine.py", config.targetDir / "workspaces" / "androidstudio" / "gradlew"},

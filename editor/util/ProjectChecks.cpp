@@ -56,6 +56,7 @@
 #include "yaml-cpp/yaml.h"
 #include "util/FileUtils.h"
 #include "asset/ExcludedFolders.h"
+#include "export/ExportFiles.h"
 #include "project/ProjectScripts.h"
 #include "project/ProjectShaders.h"
 
@@ -1535,8 +1536,19 @@ std::vector<editor::ProjectChecks::ShaderUse> editor::ProjectChecks::shaderForks
     return uses;
 }
 
+namespace {
+
+    // The exports a project holds or links to. No export ships anything of them, nor do they hold shaders of
+    // the project's own: a source export brings the whole engine's
+    editor::exportfiles::ExportFolderFinder exportsInProject(const editor::Project* project) {
+        return {project->getProjectPath(), project->getName().empty() ? "jasperengine-project" : project->getLibName()};
+    }
+
+}
+
 std::vector<editor::ProjectChecks::ShaderUse> editor::ProjectChecks::shaderForksUsingFiles(Project* project, const std::vector<std::string>& files) {
     std::vector<ShaderUse> result;
+    exportfiles::ExportFolderFinder exports = exportsInProject(project);
     std::set<std::string> covered;
     const std::vector<ShaderUse> forks = shaderForksInUse(project);
     auto addUses = [&](const std::vector<ShaderUse>& uses) {
@@ -1554,7 +1566,8 @@ std::vector<editor::ProjectChecks::ShaderUse> editor::ProjectChecks::shaderForks
             continue;
         }
         // a UI effect: its own forms (not a fork's half)
-        if (ext == ".frag" && isUiEffectFile(project->getProjectPath() / editor::FileUtils::pathFromUtf8(file))) {
+        if (ext == ".frag" && !exports.contains(editor::FileUtils::pathFromUtf8(file)) &&
+            isUiEffectFile(project->getProjectPath() / editor::FileUtils::pathFromUtf8(file))) {
             addUses(uiEffectUses(project, file));
             continue;
         }
@@ -1567,7 +1580,7 @@ std::vector<editor::ProjectChecks::ShaderUse> editor::ProjectChecks::shaderForks
                 if (covered.insert(forkKey(use)).second) result.push_back(use);
             }
         }
-        if (!found && (ext == ".vert" || ext == ".frag")) {
+        if (!found && (ext == ".vert" || ext == ".frag") && !exports.contains(editor::FileUtils::pathFromUtf8(file))) {
             // not used by anything yet: check it if its pair exists
             const std::string base = (fs::path(file).parent_path() / fs::path(file).stem()).generic_string();
             std::error_code ec;
@@ -1589,7 +1602,9 @@ std::vector<editor::ProjectChecks::ShaderUse> editor::ProjectChecks::shaderForks
         usedFiles.insert(paths.frag);
     }
     const fs::path root = project->getProjectPath();
+    exportfiles::ExportFolderFinder exports = exportsInProject(project);
     for (const fs::path& vert : findProjectFiles(root, {".vert"})) {
+        if (exports.contains(vert)) continue;
         const std::string rel = projectRelative(root, vert);
         fs::path frag = vert;
         frag.replace_extension(".frag");
@@ -1636,8 +1651,9 @@ std::vector<editor::ProjectChecks::ShaderUse> editor::ProjectChecks::uiEffectUse
 std::vector<std::string> editor::ProjectChecks::uiEffectFiles(Project* project) {
     std::vector<std::string> files;
     const fs::path root = project->getProjectPath();
+    exportfiles::ExportFolderFinder exports = exportsInProject(project);
     for (const fs::path& frag : findProjectFiles(root, {".frag"})) {
-        if (isUiEffectFile(frag)) files.push_back(projectRelative(root, frag));
+        if (!exports.contains(frag) && isUiEffectFile(frag)) files.push_back(projectRelative(root, frag));
     }
     return files;
 }
