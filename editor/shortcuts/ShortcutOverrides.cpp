@@ -82,6 +82,7 @@ void ShortcutOverrides::load(const std::filesystem::path& file, CommandCatalog& 
             Out::warning("Shortcuts: %s could not be read (%s); the default shortcuts apply. Edit > Shortcuts... rewrites it.",
                          file.generic_string().c_str(), error.c_str());
             overrides.clear();
+            userfiles::setAsideOnWrite(file, error);
         }
     }
     const std::vector<CommandCatalog::Rejected> rejected = catalog.loadOverrides(overrides);

@@ -72,7 +72,9 @@ goes wrong, and the rules code that writes files or adds serialized data follows
   their changes (each writes only the settings it changed; recent projects are merged: one
   added in either editor is listed, one removed in either is not). A
   settings file that cannot be read is set aside as `settings.yaml.corrupt-<date>` instead of
-  being overwritten.
+  being overwritten. So are the shortcuts, the saved layouts, and a project's bookmarks, searches and
+  window layout: the editor starts without them, and the first save after that moves the old file
+  aside, with a console warning that says where. If it cannot be moved, nothing is saved over it.
 - **Interrupted saves are kept.** When a project opens, temporary files left by a session that
   crashed between writing and renaming are moved to `.jasperengine/backup/orphans/` (they can
   hold the newest copy of a document) and deleted after 7 days.

@@ -226,6 +226,10 @@ async def test_layout_presets(ed: Editor):
     last = await ed.call("edit_layout_presets", action="apply", name="A")
     ed.check(last["dock_nodes"] <= nodes + 2, f"dock nodes after 51 applies: {last['dock_nodes']} (was {nodes})")
 
+    # a folder named like a layout is none (the rename below reads the directory again)
+    folder = preset_file.parent / "folder.layout.yaml"
+    folder.mkdir()
+
     # rename, export, import makes a unique name
     await ed.call("edit_layout_presets", action="rename", name="A", new_name="Wide")
     export = ed.scratch.root / "wide.layout.yaml"
@@ -234,6 +238,8 @@ async def test_layout_presets(ed: Editor):
     imported = await ed.call("edit_layout_presets", action="import", path=str(export))
     names = [p["name"] for p in imported["presets"]]
     ed.check("Wide (2)" in names, f"importing again: a unique name: {names}")
+    ed.check("folder" not in names, f"the folder is not listed: {names}")
+    folder.rmdir()
     await ed.call("edit_layout_presets", action="delete", name="Wide (2)")
     refused = await ed.call("edit_layout_presets", action="delete", name="Default", expect_error=True)
     ed.check(refused, "Default cannot be deleted")

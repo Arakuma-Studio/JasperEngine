@@ -110,6 +110,8 @@ const std::vector<LayoutManager::CachedPreset>& LayoutManager::cachedPresets() c
         const std::string fileName = it->path().filename().string();
         if (fileName.size() <= std::string(LayoutPresets::FILE_SUFFIX).size() ||
             !fileName.ends_with(LayoutPresets::FILE_SUFFIX)) continue;
+        // a folder is no layout: listed, Delete would remove it
+        if (std::error_code kind; it->is_directory(kind)) continue;
         std::string text;
         LayoutPreset preset;
         if (!userfiles::read(it->path(), text) || !LayoutPresets::parse(text, preset) || preset.name.empty()) {
@@ -214,14 +216,14 @@ void LayoutManager::beforeFrame() {
         if (!projectPath.empty()) {
             const fs::path file = workingLayoutFile();
             std::string text;
-            std::error_code ec;
-            if (fs::exists(file, ec) && userfiles::read(file, text)) {
+            if (userfiles::read(file, text)) {
                 LayoutPreset working;
                 std::string why;
                 if (LayoutPresets::parse(text, working, &why)) {
                     schedule(working, working.activePreset);
                 } else {
                     Out::warning("Layout: %s could not be read (%s); the Default layout is used.", file.generic_string().c_str(), why.c_str());
+                    userfiles::setAsideOnWrite(file, why);
                     scheduleBuiltin(LayoutPresets::DEFAULT_NAME);
                 }
             } else {
