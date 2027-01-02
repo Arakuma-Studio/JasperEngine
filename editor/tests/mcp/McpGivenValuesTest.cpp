@@ -191,7 +191,7 @@ TEST_F(McpGivenValuesTest, AValueTheDecodeWouldDropIsAnError) {
     }
 }
 
-// What does not come back as it was read, and why. Each is an error or more than the value, never a loss
+// What does not come back as it was read, and why: more than the value, never a loss
 struct NotAsRead {
     const char* property;   // "component.name", every index as []
     const char* what;       // in what the test reports
@@ -207,10 +207,6 @@ const NotAsRead NOT_AS_READ[] = {
     {"recttransform.anchorOffsetTop", "to \"usingAnchors: true\""},
     {"recttransform.anchorOffsetRight", "to \"usingAnchors: true\""},
     {"recttransform.anchorOffsetBottom", "to \"usingAnchors: true\""},
-    // another tool sets it, and the error names the tool
-    {"lattice.resolutionX", "edit_lattice"},
-    {"lattice.resolutionY", "edit_lattice"},
-    {"lattice.resolutionZ", "edit_lattice"},
 };
 
 // What get_entity returns is taken back: every property of every component, its lists filled, by the
@@ -333,6 +329,9 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
     EXPECT_EQ(set(camera, ComponentType::CameraComponent, "type", "perspective"), "");
     EXPECT_EQ(set(camera, ComponentType::CameraComponent, "type", "camera_perspective"), "") << "the scene file's name of the type it has";
     EXPECT_NE(set(camera, ComponentType::CameraComponent, "type", "camera_ui").find("is not one of"), std::string::npos);
+    // another resolution is edit_lattice's
+    const Entity lattice = make(ComponentType::LatticeComponent);
+    EXPECT_NE(set(lattice, ComponentType::LatticeComponent, "resolutionX", 7).find("edit_lattice"), std::string::npos);
     for (const std::string& line : odd) ADD_FAILURE() << "does not come back as it was read: " << line;
     for (const NotAsRead& entry : NOT_AS_READ) EXPECT_TRUE(met.count(entry.property)) << entry.property << " comes back now: take it off the table";
     // these write nothing at their defaults
