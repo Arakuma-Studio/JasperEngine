@@ -616,6 +616,8 @@ void editor::ProjectShaders::addPlayShaderKeysToWarmup(const std::map<uint32_t, 
     ShaderVariantCollector::addBuildRequiredKeys(required);
 
     std::set<ShaderKey> added, reachable;
+    // the build's prefabs, gathered once if a scene's collection needs them
+    std::unique_ptr<Project::ShaderKeyPrefabs, void (*)(Project::ShaderKeyPrefabs*)> prefabs(nullptr, [](Project::ShaderKeyPrefabs*) {});
     for (const auto& [sceneId, keys] : played) {
         std::set<ShaderKey> candidates, shipping;
         for (ShaderKey key : keys.drawn) {
@@ -634,15 +636,7 @@ void editor::ProjectShaders::addPlayShaderKeysToWarmup(const std::map<uint32_t, 
         if (candidates.empty() && shipping.empty()) {
             continue;
         }
-        // the scene's static collection, as a build gathers it: its file's keys and what its
-        // content needs (an open scene's computed now it is back to its edit-time state)
-        if (const SceneProject* editorScene = facade().getScene(sceneId)) {
-            std::set<ShaderKey> known = editorScene->shaderKeys;
-            if (editorScene->scene) {
-                collectSceneShaderKeys(editorScene, known);
-                collectRequiredShaderKeys(editorScene, known);
-            }
-            known.insert(required.begin(), required.end());
+        const auto leaveOut = [&](const std::set<ShaderKey>& known) {
             std::set<ShaderKey> normalized;
             for (ShaderKey key : known) {
                 normalized.insert(ShaderPool::normalizeKey(key));
@@ -652,6 +646,20 @@ void editor::ProjectShaders::addPlayShaderKeysToWarmup(const std::map<uint32_t, 
             for (ShaderKey key : normalized) {
                 candidates.erase(key);
                 shipping.erase(key);
+            }
+        };
+        // the scene's static collection, as a build gathers it: its file's keys (all there is to leave out
+        // when the scripts made nothing new) and what its content needs (an open scene's computed now it is
+        // back to its edit-time state)
+        if (const SceneProject* editorScene = facade().getScene(sceneId)) {
+            std::set<ShaderKey> known = editorScene->shaderKeys;
+            known.insert(required.begin(), required.end());
+            leaveOut(known);
+            if (editorScene->scene && !(candidates.empty() && shipping.empty())) {
+                if (!prefabs) prefabs = gatherShaderKeyPrefabs();
+                collectSceneShaderKeys(editorScene, known);
+                collectRequiredShaderKeys(editorScene, known, *prefabs);
+                leaveOut(known);
             }
         }
         added.insert(candidates.begin(), candidates.end());

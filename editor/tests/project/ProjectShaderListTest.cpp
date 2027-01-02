@@ -598,6 +598,21 @@ TEST_F(ProjectShaderList, WhatAScriptMadeShipsAsIfItStoodInTheScene) {
             component.surfaceLayers.resize(5);
             made.push_back(std::move(terrain));
         }},
+        // (the last one: the project keeps the prefab) a muzzle flash, gone at Stop or never spawned
+        {"the light of a prefab", "Shw", [&](Made& made) {
+            Scene source;
+            Light flash(&source);
+            flash.setType(LightType::POINT);
+            flash.setShadows(true);
+            YAML::Node prefab = YAML::Load("type: Prefab\nversion: 11\nguid: 6a1b7d2f3e4c5b60987f6e5d4c3b2a24\nnextEntity: 2002\nroot: 2001\nmembers: []\n");
+            YAML::Node member = Stream::encodeEntity(flash.getEntity(), &source);
+            member["entity"] = 2001;
+            prefab["members"].push_back(member);
+            fs::create_directories(dir.path() / "prefabs");
+            projectShaderListWriteText(dir.path() / "prefabs" / "Flash.prefab", YAML::Dump(prefab) + "\n");
+            project.prefabs().setStandalonePrefabs({"prefabs/Flash.prefab"});
+            sphere(made, [](Material&) {});
+        }},
     };
     const auto nameOf = [](ShaderKey key) {
         const uint16_t custom = ShaderPool::getCustomIdFromKey(key);
@@ -618,7 +633,7 @@ TEST_F(ProjectShaderList, WhatAScriptMadeShipsAsIfItStoodInTheScene) {
         {
             Made made;
             test.make(made);
-            project.shaders().collectPlayedShaderKeys(open, played.reachable);
+            project.shaders().collectPlayedShaderKeys(open, played.reachable, *project.shaders().gatherShaderKeyPrefabs());
             const std::vector<Entity> authored = open->entities;
             for (const auto& object : made) open->entities.push_back(object->getEntity());
             project.shaders().collectRequiredShaderKeys(open, placed);

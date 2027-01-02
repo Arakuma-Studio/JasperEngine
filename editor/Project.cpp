@@ -5825,20 +5825,20 @@ void editor::ProjectShaders::collectRequiredShaderKeys(const SceneProject* scene
     collectRequiredShaderKeys(sceneProject, keys, *gatherShaderKeyPrefabs());
 }
 
-void editor::ProjectShaders::collectContentShaderKeys(Scene* scene, const std::vector<Entity>& entities, const std::vector<ShaderVariantContent>& prefabContents,
-                                                     const Project::ShaderKeyPrefabs& prefabs, std::set<ShaderKey>& keys) const {
+void editor::ProjectShaders::collectContentShaderKeys(Scene* scene, const std::vector<Entity>& entities, const Project::ShaderKeyPrefabs& prefabs,
+                                                     std::set<ShaderKey>& keys) const {
     ShaderVariantContent sceneContent;
     sceneContent.registry = scene;
     sceneContent.entities = entities;
     const bool scriptsPost = scriptsSetPostProcessing();
-    ShaderVariantCollector::collectScene(scene, sceneContent, prefabContents, keys, facade().getProjectPath(), scriptsSetLightCapacity(),
+    ShaderVariantCollector::collectScene(scene, sceneContent, prefabs.prefabContents, keys, facade().getProjectPath(), scriptsSetLightCapacity(),
                                          scriptsPost, scriptsPost ? scriptsPostProcessingFields() : std::vector<std::string>(),
                                          scriptsSetShadowQuality(), scriptsMention("litQuality"), facade().settings().getMobilePbrTier(),
                                          facade().cook().getShippedTerrainTiers() | prefabs.terrainTiers,
                                          scriptsSetLight2D(), scriptsMention("Outline"), prefabs.scriptedSSAO);
 }
 
-void editor::ProjectShaders::collectPlayedShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys) const {
+void editor::ProjectShaders::collectPlayedShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys, const Project::ShaderKeyPrefabs& prefabs) const {
     if (!sceneProject || !sceneProject->scene) {
         return;
     }
@@ -5866,8 +5866,8 @@ void editor::ProjectShaders::collectPlayedShaderKeys(const SceneProject* scenePr
     for (Entity entity : scene->getEntityList()) {
         if (entity >= EntityManager::firstUserEntity() && !listed.count(entity)) entities.push_back(entity);
     }
-    // the prefabs' own variants are the edited scene's list's
-    collectContentShaderKeys(scene, entities, {}, *gatherShaderKeyPrefabs(), keys);
+    // with the prefabs: the light of one a script spawns for a moment (a muzzle flash) lights these too
+    collectContentShaderKeys(scene, entities, prefabs, keys);
 }
 
 void editor::ProjectShaders::collectRequiredShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys, const Project::ShaderKeyPrefabs& prefabs) const {
@@ -5875,7 +5875,7 @@ void editor::ProjectShaders::collectRequiredShaderKeys(const SceneProject* scene
         return;
     }
 
-    collectContentShaderKeys(sceneProject->scene, sceneProject->entities, prefabs.prefabContents, prefabs, keys);
+    collectContentShaderKeys(sceneProject->scene, sceneProject->entities, prefabs, keys);
     // a fluid a script makes (FluidSimulation in Lua or C++) needs its programs too
     if (scriptsMention("FluidSimulation"))
         ShaderVariantCollector::addFluidKeys(keys);
@@ -8744,6 +8744,9 @@ bool editor::Project::restorePlaySnapshot(SceneProject* sceneProject) {
 }
 
 void editor::Project::Impl::collectPlayShaderKeys(PlaySession& session, const std::vector<PlayRuntimeScene>& entries, bool atStop) {
+    // the build's prefabs, gathered once for every scene
+    std::unique_ptr<ShaderKeyPrefabs, void (*)(ShaderKeyPrefabs*)> prefabs(nullptr, [](ShaderKeyPrefabs*) {});
+    if (atStop) prefabs = facade().shaders().gatherShaderKeyPrefabs();
     for (const PlayRuntimeScene& entry : entries) {
         const uint32_t owner = entry.persistent ? session.mainSceneId : entry.sourceSceneId;
         if (owner == NULL_PROJECT_SCENE) continue;
@@ -8751,7 +8754,7 @@ void editor::Project::Impl::collectPlayShaderKeys(PlaySession& session, const st
         if (!sceneProject || !sceneProject->scene) continue;
         ProjectShaders::PlayedShaderKeys keys;
         facade().shaders().collectSceneShaderKeys(sceneProject, keys.drawn, true);
-        if (atStop) facade().shaders().collectPlayedShaderKeys(sceneProject, keys.reachable);
+        if (prefabs) facade().shaders().collectPlayedShaderKeys(sceneProject, keys.reachable, *prefabs);
         std::scoped_lock lock(playSessionMutex);
         ProjectShaders::PlayedShaderKeys& played = session.playShaderKeys[owner];
         played.drawn.insert(keys.drawn.begin(), keys.drawn.end());

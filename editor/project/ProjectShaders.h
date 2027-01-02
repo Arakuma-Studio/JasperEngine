@@ -38,8 +38,8 @@ namespace jasperengine::editor{
         Project& facade();
         const Project& facade() const;
         // ShaderVariantCollector::collectScene with what the project's scripts and settings add
-        void collectContentShaderKeys(Scene* scene, const std::vector<Entity>& entities, const std::vector<ShaderVariantContent>& prefabContents,
-                                      const Project::ShaderKeyPrefabs& prefabs, std::set<ShaderKey>& shaderKeys) const;
+        void collectContentShaderKeys(Scene* scene, const std::vector<Entity>& entities, const Project::ShaderKeyPrefabs& prefabs,
+                                      std::set<ShaderKey>& shaderKeys) const;
 
     public:
         explicit ProjectShaders(Project::Impl& impl): impl(impl) {}
@@ -120,7 +120,7 @@ namespace jasperengine::editor{
         // The shader keys a playing scene needs as its scripts left it: its GameObjects, those made
         // during Play too, in every lighting setup and Device Tier, as collectRequiredShaderKeys gives
         // for a scene that holds them. What it drew with (collectSceneShaderKeys) is this computer's alone
-        void collectPlayedShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& shaderKeys) const;
+        void collectPlayedShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& shaderKeys, const Project::ShaderKeyPrefabs& prefabs) const;
         // the terrain Quality tiers the build's prefabs ask for (ProjectCook::getTerrainTiersOf)
         uint32_t prefabTerrainTiers() const;
         // The shader keys a save writes into the scene file (shaderKeys): what the content needs
