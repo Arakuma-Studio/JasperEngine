@@ -5,8 +5,13 @@
 #include "profiler/Profile.h"
 
 #include "Log.h"
+#include "pool/TextureDataPool.h"
 #include "render/SystemRender.h"
+#include "thread/ResourceProgress.h"
 
+#include <array>
+#include <atomic>
+#include <functional>
 #include <vector>
 #include <cmath>
 #include <cstdlib>
@@ -30,15 +35,14 @@ namespace {
     };
 
     const float* getSRGBToLinearLUT(){
-        static float lut[256];
-        static bool initialized = false;
-        if (!initialized){
+        static const std::array<float, 256> lut = [](){
+            std::array<float, 256> values;
             for (int i = 0; i < 256; i++){
-                lut[i] = powf(i / 255.0f, 2.2f);
+                values[i] = powf(i / 255.0f, 2.2f);
             }
-            initialized = true;
-        }
-        return lut;
+            return values;
+        }();
+        return lut.data();
     }
 
     unsigned char linearToSRGB8(float v){
@@ -402,8 +406,25 @@ bool IBLEnvironment::canGenerate(std::array<TextureData,6>& faces){
     return true;
 }
 
+struct IBLEnvironment::Maps{
+    std::vector<CubeLevel> chain;                       // linear, from readFaces
+    std::array<std::vector<unsigned char>, 6> irradiance;
+    std::vector<std::vector<uint8_t>> specular;
+    HorizonRing horizonRing;
+};
+
 bool IBLEnvironment::generate(const std::string& label, std::array<TextureData,6>& faces, TextureRender& irradianceMap, TextureRender& prefilteredMap,
                               HorizonRing* horizonRing){
+    Maps maps;
+    if (!readFaces(label, faces, maps))
+        return false;
+    makeMaps(maps);
+    if (horizonRing)
+        *horizonRing = maps.horizonRing;
+    return createMaps(label, maps, irradianceMap, prefilteredMap);
+}
+
+bool IBLEnvironment::readFaces(const std::string& label, std::array<TextureData,6>& faces, Maps& maps){
 
     // every face or none: a half-read sky would light with black
     std::string unreadable;
@@ -424,7 +445,8 @@ bool IBLEnvironment::generate(const std::string& label, std::array<TextureData,6
     }
 
     // ---- build a linear float mip chain of the environment ----
-    std::vector<CubeLevel> chain(SPECULAR_MIPS);
+    std::vector<CubeLevel>& chain = maps.chain;
+    chain.resize(SPECULAR_MIPS);
     chain[0].size = SPECULAR_BASE_SIZE;
     for (int f = 0; f < 6; f++){
         if (!resampleFaceLinear(faceView(faces, f), SPECULAR_BASE_SIZE, chain[0].faces[f])){
@@ -432,31 +454,34 @@ bool IBLEnvironment::generate(const std::string& label, std::array<TextureData,6
             return false;
         }
     }
+    return true;
+}
+
+void IBLEnvironment::makeMaps(Maps& maps){
+    std::vector<CubeLevel>& chain = maps.chain;
     for (int level = 1; level < SPECULAR_MIPS; level++){
         downsampleLevel(chain[level - 1], chain[level]);
     }
 
     // ---- the horizon ring: 0 to 5 degrees of elevation, per azimuth sector ----
-    if (horizonRing){
-        const CubeLevel& ringSource = chain[2]; // 32 texels a face: about 2.8 degrees a texel
-        const int azimuthSamples = 8;
-        const int elevationSamples = 4;
-        for (int k = 0; k < HORIZON_AZIMUTHS; k++){
-            float sum[3] = {0.0f, 0.0f, 0.0f};
-            for (int a = 0; a < azimuthSamples; a++){
-                const float azimuth = 2.0f * IBL_PI * ((float)k + ((float)a + 0.5f) / (float)azimuthSamples - 0.5f) / (float)HORIZON_AZIMUTHS;
-                for (int e = 0; e < elevationSamples; e++){
-                    const float elevation = (5.0f * IBL_PI / 180.0f) * ((float)e + 0.5f) / (float)elevationSamples;
-                    Vec3f dir = {sinf(azimuth) * cosf(elevation), sinf(elevation), cosf(azimuth) * cosf(elevation)};
-                    float color[3];
-                    sampleCube(ringSource, dir, color);
-                    for (int c = 0; c < 3; c++)
-                        sum[c] += color[c];
-                }
+    const CubeLevel& ringSource = chain[2]; // 32 texels a face: about 2.8 degrees a texel
+    const int azimuthSamples = 8;
+    const int elevationSamples = 4;
+    for (int k = 0; k < HORIZON_AZIMUTHS; k++){
+        float sum[3] = {0.0f, 0.0f, 0.0f};
+        for (int a = 0; a < azimuthSamples; a++){
+            const float azimuth = 2.0f * IBL_PI * ((float)k + ((float)a + 0.5f) / (float)azimuthSamples - 0.5f) / (float)HORIZON_AZIMUTHS;
+            for (int e = 0; e < elevationSamples; e++){
+                const float elevation = (5.0f * IBL_PI / 180.0f) * ((float)e + 0.5f) / (float)elevationSamples;
+                Vec3f dir = {sinf(azimuth) * cosf(elevation), sinf(elevation), cosf(azimuth) * cosf(elevation)};
+                float color[3];
+                sampleCube(ringSource, dir, color);
+                for (int c = 0; c < 3; c++)
+                    sum[c] += color[c];
             }
-            const float count = (float)(azimuthSamples * elevationSamples);
-            (*horizonRing)[k] = Vector3(sum[0] / count, sum[1] / count, sum[2] / count);
         }
+        const float count = (float)(azimuthSamples * elevationSamples);
+        maps.horizonRing[k] = Vector3(sum[0] / count, sum[1] / count, sum[2] / count);
     }
 
     // ---- lambertian (irradiance) map: cosine convolution divided by PI ----
@@ -481,10 +506,7 @@ bool IBLEnvironment::generate(const std::string& label, std::array<TextureData,6
         }
     }
 
-    std::vector<unsigned char> irrPixels[6];
-    void* irrData[6];
-    size_t irrSize[6];
-
+    std::array<std::vector<unsigned char>, 6>& irrPixels = maps.irradiance;
     for (int f = 0; f < 6; f++){
         irrPixels[f].resize(IRRADIANCE_SIZE * IRRADIANCE_SIZE * 4);
         for (int y = 0; y < IRRADIANCE_SIZE; y++){
@@ -514,13 +536,20 @@ bool IBLEnvironment::generate(const std::string& label, std::array<TextureData,6
                 dst[3] = 255;
             }
         }
-        irrData[f] = irrPixels[f].data();
-        irrSize[f] = irrPixels[f].size();
     }
 
     // ---- GGX prefiltered map: one roughness per mip level ----
-    std::vector<std::vector<uint8_t>> specLevels;
-    ggxLevels(chain, SPECULAR_BASE_SIZE, SPECULAR_MIPS, specLevels);
+    ggxLevels(chain, SPECULAR_BASE_SIZE, SPECULAR_MIPS, maps.specular);
+}
+
+bool IBLEnvironment::createMaps(const std::string& label, const Maps& maps, TextureRender& irradianceMap, TextureRender& prefilteredMap){
+    void* irrData[6];
+    size_t irrSize[6];
+    for (int f = 0; f < 6; f++){
+        irrData[f] = const_cast<unsigned char*>(maps.irradiance[f].data());
+        irrSize[f] = maps.irradiance[f].size();
+    }
+    const std::vector<std::vector<uint8_t>>& specLevels = maps.specular;
     void* specData[SPECULAR_MIPS];
     size_t specSize[SPECULAR_MIPS];
     for (int level = 0; level < SPECULAR_MIPS; level++){
@@ -556,6 +585,45 @@ bool IBLEnvironment::generate(const std::string& label, std::array<TextureData,6
     }
 
     return true;
+}
+
+IBLEnvironmentLoad::IBLEnvironmentLoad(const std::string& label, std::array<TextureData,6>& faces)
+    : label(label){
+    auto made = std::make_shared<IBLEnvironment::Maps>();
+    if (!IBLEnvironment::readFaces(label, faces, *made))
+        return;
+    maps = made;
+    // (a loading scene, a screenshot and a recording wait for it, as for the decode of a terrain's layers)
+    static std::atomic<uint64_t> serial{0};
+    progressId = std::hash<std::string>{}(label) ^ (++serial * 0x9E3779B97F4A7C15ull);
+    ResourceProgress::startBuild(progressId, ResourceType::Texture, "sky light maps");
+    TextureDataPool::beginArrayDecode(progressId, label);
+    task = jobs::submit([made, label, id = progressId](){
+        struct Done{
+            uint64_t id;
+            ~Done(){
+                TextureDataPool::endArrayDecode(id);
+                ResourceProgress::completeBuild(id);
+            }
+        } done{id};
+        TextureDataPool::holdDecodeForTests(label + "|ibl");
+        IBLEnvironment::makeMaps(*made);
+    // (not Heavy: a phone has one slot for that, which the scene's textures and a navmesh bake are queued for)
+    }, {jobs::Lane::Background, jobs::GateClass::Default, "sky-light-maps", jobs::Tag::Asset});
+}
+
+IBLEnvironmentLoad::~IBLEnvironmentLoad(){
+    if (!maps || !task.cancel())
+        return;
+    TextureDataPool::endArrayDecode(progressId);
+    ResourceProgress::failBuild(progressId);
+}
+
+bool IBLEnvironmentLoad::create(TextureRender& irradianceMap, TextureRender& prefilteredMap, IBLEnvironment::HorizonRing& horizonRing){
+    if (!maps || task.status() != jobs::TaskStatus::Completed)
+        return false;
+    horizonRing = maps->horizonRing;
+    return IBLEnvironment::createMaps(label, *maps, irradianceMap, prefilteredMap);
 }
 
 bool IBLEnvironment::prefilterSpecular(std::array<TextureData,6>& faces, int baseSize, int levels, std::vector<std::vector<uint8_t>>& out){

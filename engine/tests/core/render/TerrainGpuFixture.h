@@ -23,11 +23,13 @@
 #include "ImageCompare.h"
 #include "Readback.h"
 #include "TempDir.h"
+#include "support/JobsTestUtil.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -47,7 +49,8 @@ namespace jasperengine { namespace test {
         unsigned char r, g, b, a;
     };
 
-    // Holds the job that decodes the layers of a terrain or a volume, whose first image is `name`
+    // Holds the job that decodes the layers of a terrain or a volume, whose first image is `name`. Not for good: a frame
+    // that waits for the job it holds fails the test, and does not hang it
     class HeldLayers {
     public:
         explicit HeldLayers(const std::string& name){
@@ -55,7 +58,8 @@ namespace jasperengine { namespace test {
                 if (path.find(name) == std::string::npos || std::this_thread::get_id() == frame)
                     return;
                 ++*count;
-                gate.wait();
+                if (gate.wait_for(std::chrono::duration<double>(testsupport::hangGuardSeconds() / 2)) != std::future_status::ready)
+                    ADD_FAILURE() << path << " was held until the hang guard: something waits for its job";
             });
         }
         // (a broken promise opens the gate too: a failed assertion leaves no job waiting)

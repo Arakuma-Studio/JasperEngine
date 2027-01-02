@@ -90,6 +90,7 @@ namespace jasperengine{
 	struct BakedLightingData;
 	// V1: what painted meshes bind (subsystem/VertexColorRenderer.h)
 	class VertexColorRenderer;
+	class IBLEnvironmentLoad;
 	// S52 (component/SpriteBatchComponent.h)
 	struct SpriteBatchComponent;
 	struct SpriteBatchState;
@@ -3161,7 +3162,16 @@ namespace jasperengine{
 		void destroyShadowCaster2DPass();
 		bool loadAndProcessFog();
 		void releaseSkyEnvironment(SkyboxComponent& sky);
-		void updateSkyEnvironment(SkyboxComponent& sky);
+		// `now`: in this call, for a mesh that loads in the call and binds the maps
+		void updateSkyEnvironment(SkyboxComponent& sky, bool now = false);
+		// whether nothing a sky lights is on screen: its first maps may take some frames then
+		bool showsNothingLit() const;
+		// #1365: the first maps of the scene's sky, made on a job. What is not on screen yet waits for them
+		// (groundPending) and loads as lit by them, so nothing shows without its sky light
+		std::shared_ptr<IBLEnvironmentLoad> skyMapsLoad;
+		std::string skyMapsLoadId;
+		static constexpr int SKY_MAPS_QUEUED_FRAMES = 2;
+		int skyMapsFrames = 0;      // that have seen its job not begun
 		// A six-file cube whose faces IBL cannot read: Wait while the editor cooks them again with
 		// their CPU copy (one request an image generation, at most MAX_CUBE_COPY_ASKS a cube id),
 		// Report the first time it cannot (no editor, the bound reached), Quiet after that for the
@@ -3450,9 +3460,10 @@ namespace jasperengine{
 		// on screen, and an explicit load(), wait for it in the call
 		bool prepareTerrainDetailArray(Entity entity, const TerrainComponent& terrain, TerrainDetailArray*& array);
 		void destroyTerrainDetailArray(Entity entity);
-		// #1365: a scene's first terrain waits for its array or its uploads. What is not on screen yet waits with it, so that
-		// no object shows longer without its ground than when one frame read it all. Each frame anew, by what the terrain
-		// waits for then: one that cannot load (no height map, a full pool) holds nothing
+		// #1365: a scene's first terrain waits for its array or its uploads, and its objects for the sky's light maps.
+		// What is not on screen yet waits with them, so that no object shows longer without its ground, or without
+		// its light, than when one frame made it all. Each frame anew, by what the terrain waits for then: one that
+		// cannot load (no height map, a full pool) holds nothing
 		bool groundPending = false;
 		bool groundWaited = false;      // the scene's first terrains are there, or an object is without them
 		std::vector<Entity> firstTerrains; // (this frame's; they load before the other objects)

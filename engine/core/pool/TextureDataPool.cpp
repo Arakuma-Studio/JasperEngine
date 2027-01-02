@@ -1957,7 +1957,7 @@ std::string TextureDataPool::describeLoading(size_t max, bool log){
             if (++count <= max) lines.push_back(job->id + " (transcode waiting for the main thread, " + age(job->started) + ")");
         }
         for (const auto& [id, decode] : arrayDecodes){
-            if (++count <= max) lines.push_back(decode.path + " (decoding with the other layers of its array, " + age(decode.started) + ")");
+            if (++count <= max) lines.push_back(decode.path + " (its array or light maps are being made, " + age(decode.started) + ")");
         }
     }
     if (count == 0) return "";
