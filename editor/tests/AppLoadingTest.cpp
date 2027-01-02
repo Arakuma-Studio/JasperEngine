@@ -86,9 +86,9 @@ void opensAProjectWithAScaledModel(const std::filesystem::path& dir) {
 // import Scale Factor its cook applies waits for the cook by then, instead of loading at its source's size
 TEST(AppLoadingDeathTest, AModelWaitsForItsCookFromTheFirstFrameOfItsProject) {
     jasperengine::test::TestTempDir dir{"app-loading-scaled"};
-    std::ofstream(dir.path() / "project.yaml") << "name: scaled\n";
+    std::ofstream(dir.path() / "project.yaml") << "name: scaled\nassetsDir: assets\n";
     jasperengine::editor::test::writeTwoPartGltf(dir.path() / "assets", "scaled");
-    std::ofstream(dir.path() / "assets" / "scaled.gltf.meta") << "import:\n  modelImporter:\n    version: 1\n    scaleFactor: 100\n";
+    std::ofstream(dir.path() / "assets" / "scaled.gltf.meta") << "metaVersion: 1\nguid: 0123456789abcdef0123456789abcdef\nimport:\n  modelImporter:\n    version: 1\n    scaleFactor: 100\n";
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     EXPECT_EXIT(opensAProjectWithAScaledModel(dir.path()), ::testing::ExitedWithCode(0), "");
 }
