@@ -14,9 +14,7 @@
 #include "texture/TextureCooker.h"
 
 #include <filesystem>
-#include <fstream>
 #include <memory>
-#include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -24,15 +22,6 @@ using titleart::TitleRectI;
 namespace fs = std::filesystem;
 
 namespace {
-
-    bool readAll(const fs::path& path, std::string& out) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        std::ostringstream buffer;
-        buffer << in.rdbuf();
-        out = buffer.str();
-        return true;
-    }
 
     bool planKtx2(TitleExportContext& ctx) {
         const TitleJson& o = ctx.request.options;
@@ -95,14 +84,14 @@ namespace {
                         c->fail("cook_failed", "cooking the KTX2: " + cooked.error);
                         return;
                     }
-                    std::string bytes;
-                    if (!readAll(cache.artifactPath(cooked.plan.key), bytes)) {
-                        c->fail("cook_failed", "the cooked KTX2 is not in the cache");
+                    std::vector<uint8_t> bytes;
+                    if (!cache.readArtifact(cooked.plan.key, bytes)) {
+                        c->fail("cook_failed", "cannot read the cooked KTX2 from the cache");
                         return;
                     }
                     cache.close();
                     c->result.extra["format_" + (code.empty() ? std::string("source") : code)] = cooked.record.label;
-                    c->write(c->fileName("", code, "ktx2"), std::move(bytes));
+                    c->write(c->fileName("", code, "ktx2"), std::string(bytes.begin(), bytes.end()));
                 }, width, height);
             });
         }

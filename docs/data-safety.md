@@ -37,6 +37,15 @@ goes wrong, and the rules code that writes files or adds serialized data follows
   voxel volume without them is read again at once. Until the answer it is not written, by a save of the scene or by
   the write that follows a paint stroke, and the scene is not saved. Reload reads the file and drops the edits
   and their undo steps. Play runs from memory, as above.
+- **A `.meta` that can't be read is left alone.** One that can't be opened, does not parse or holds a
+  merge conflict is not written by the editor, and the Console names it. Until it reads, its asset keeps its
+  GUID (from the file's own `guid:` line, or as the project knew it) and has default import settings. When
+  nothing tells its GUID it has none, so a reference to it stores only its path. An export treats such an asset
+  as a missing one. Fix the file, and it is taken without a restart; delete it to start fresh.
+  An empty one, or one that lost its `guid:` line, gets the GUID the project knew back, and the Console says so.
+- **A file that is there but cannot be read is not written over** (no permission, a disk error, a lock of another
+  program): it may still hold the work. A scene, a prefab and `project.yaml` ask as above, a material's save fails
+  and names the file. An auto-saved copy that cannot be read moves to `.jasperengine/backup/stale/`.
 - **The editor's GUID waits for the file.** A new `.material`, `.prefab`, `.scene` or clip of another
   program may still be being written, and replacing it then takes the rest of its bytes. Its GUID is in
   memory at once and goes into the file when that kept still for 2 s (S04, deviation 20). A build stops,
@@ -264,6 +273,13 @@ writes left (append-only logs, private temp files, export and import staging) ar
 `tools/raw_writes_allowlist.txt`. A file watcher ignores `io::isTemporarySiblingName()` names
 and subscribes to `io::setPublishListener` for its own writes (S05; nothing else may).
 `io::ScopedFileLock` is the cross-process lock (shared or exclusive, blocking or not).
+
+**Reading files.** A file that is written again, kept for undo or copied from what was read is read with
+`SharedFileReader` (`engine/core/io/watch/SharedFileReader.h`: `readAll`, or `read` in pieces) or `assetio::readFile`,
+and a failed read ends the step before anything is written. Not with an `std::ifstream`: it does not reliably tell a
+disk error from the end of the file (which one it is depends on the platform's library), and a part of the file would go over
+the whole. A test makes a read fail with
+`setReadFaultInjector` (`editor/tests/UnreadableFilesTest.cpp`).
 
 **Changing the format.** Scenes, `project.yaml` and `.material` files carry `formatVersion`
 (current: `StreamMigrations::currentVersion`) as their first key; prefabs keep `version` (current 5). Loaders run

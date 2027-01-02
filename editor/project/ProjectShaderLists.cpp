@@ -15,6 +15,7 @@
 #include "System.h"
 #include "players/ModuleUsage.h"
 #include "players/PlayerRuntimes.h"
+#include "device/QualityResolver.h"
 #include "pool/ShaderPool.h"
 #include "project/ProjectCook.h"
 #include "shader/ShaderVariantCollector.h"
@@ -24,6 +25,7 @@
 #include "vfx/VfxBaked.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -483,6 +485,43 @@ editor::ShaderListStatus editor::ProjectShaders::refreshClosedSceneShaderKeys(co
     return status;
 }
 
+void editor::ProjectShaders::withSettingsOf(const Project& build, const std::function<void()>& work) {
+    struct Values {
+        std::array<ShadowTier, ShadowTiers::PLATFORM_COUNT> shadows;
+        std::array<terraincore::TerrainQuality, terraincore::TerrainQualitySettings::PLATFORM_COUNT> terrains;
+        DeviceSettings device;
+        LightMode lights;
+        PbrTier materials;
+
+        explicit Values(const ProjectSettings& from)
+            : device(from.getDeviceSettings()), lights(from.getLightMode()), materials(from.getMobilePbrTier()) {
+            for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) shadows[platform] = from.getShadowTier(platform);
+            for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) terrains[platform] = from.getTerrainQualityTier(platform);
+        }
+        void apply(ProjectSettings& to) const {
+            for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) to.setShadowTier(platform, shadows[platform]);
+            for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) to.setTerrainQualityTier(platform, terrains[platform]);
+            to.setDeviceSettings(device);
+            to.setLightMode(lights);
+            to.setMobilePbrTier(materials);
+        }
+    };
+    // the engine's too, which the lists read: back in place before the editor draws its next frame
+    struct Restore {
+        ProjectSettings& settings;
+        const Values before;
+        explicit Restore(ProjectSettings& settings) : settings(settings), before(settings) { QualityResolver::pushState(); }
+        ~Restore() {
+            before.apply(settings);
+            QualityResolver::popState();
+        }
+    };
+    if (&build == &facade()) return work();
+    const Restore restore(facade().settings());
+    Values(build.settings()).apply(facade().settings());
+    work();
+}
+
 void editor::ProjectShaders::collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks,
                                                     const std::set<uint32_t>* onlyScenes, std::set<ShaderKey>* onlyDrawn) const {
     // the generated main.cpp registers every scene stack, so any of them can be loaded; the
@@ -566,7 +605,7 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
     ShaderVariantCollector::addDirectionalOnlyTwins(keys);
     ShaderVariantCollector::addShadowTierTwins(keys);
     // a scene of Quality Auto lists the High filters' variants for any platform of High: no backend's build
-    // has them when there is none (an export leaves them out per backend, Exporter::buildAndSaveShaders)
+    // has them when there is none (an export leaves them out per backend, Exporter::cooksHighShadows)
     if (std::none_of(std::begin(impl->shadowTiers), std::end(impl->shadowTiers), ShadowTiers::usesHighFilters) && !buildAsksForHighShadows()) {
         const auto isHigh = [](const ShaderKey& key) {
             return ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && (key.properties & ShaderPool::getShadowsHQProperty());

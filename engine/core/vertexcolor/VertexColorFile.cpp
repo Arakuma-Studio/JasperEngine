@@ -7,14 +7,13 @@
 #include "vertexcolor/VertexColorFile.h"
 #include "vertexcolor/VertexColorFileFormat.h"
 
+#include "io/watch/SharedFileReader.h"
 #include "texture/TexturePrepare.h"
 
 #include "zstd.h"
 
 #include <cmath>
 #include <cstring>
-#include <fstream>
-#include <iterator>
 
 namespace jasperengine::vertexcolor {
 
@@ -238,14 +237,10 @@ namespace jasperengine::vertexcolor {
     }
 
     bool readFile(const std::filesystem::path& path, Data& out, std::string& error) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) {
-            error = "cannot open '" + path.generic_string() + "'";
-            return false;
-        }
-        const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        if (in.bad()) {
-            error = "cannot read '" + path.generic_string() + "'";
+        std::vector<uint8_t> bytes;
+        if (!SharedFileReader::readAll(path, bytes)) {
+            std::error_code ec;
+            error = (std::filesystem::exists(path, ec) ? "cannot read '" : "cannot open '") + path.generic_string() + "'";
             return false;
         }
         std::string reason;

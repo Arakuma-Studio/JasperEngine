@@ -10,6 +10,7 @@
 
 #include "util/FileUtils.h"
 #include "io/watch/FileWatchService.h"
+#include "io/watch/SharedFileReader.h"
 
 #include <algorithm>
 #include <atomic>
@@ -18,7 +19,6 @@
 #include <cstddef>
 #include <cstring>
 #include <deque>
-#include <fstream>
 #include <iostream>
 #include <iterator>
 #include <memory>
@@ -947,16 +947,12 @@ namespace jasperengine::editor::safewrite {
             const std::string& text;
             bool given = false;
         };
-        class StreamSource : public ByteSource {
+        class FileSource : public ByteSource {
         public:
-            explicit StreamSource(std::istream& in) : in(in), buffer(1u << 20) {}
+            explicit FileSource(SharedFileReader& in) : in(in), buffer(1u << 20) {}
             bool next(const char*& data, size_t& size, bool& failed) override {
-                in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-                const std::streamsize n = in.gcount();
-                if (in.bad()) {
-                    failed = true;
-                    return false;
-                }
+                const int64_t n = in.read(buffer.data(), buffer.size());
+                failed = n < 0;
                 if (n <= 0) return false;
                 data = buffer.data();
                 size = static_cast<size_t>(n);
@@ -964,7 +960,7 @@ namespace jasperengine::editor::safewrite {
             }
 
         private:
-            std::istream& in;
+            SharedFileReader& in;
             std::vector<char> buffer;
         };
 
@@ -1561,8 +1557,8 @@ namespace jasperengine::editor::safewrite {
                 return false;
             }
             // streamed into the temporary file (a large asset is never held in memory whole)
-            std::ifstream in(from, std::ios::binary);
-            if (!in) {
+            SharedFileReader in(from);
+            if (!in.isOpen()) {
                 error = "can't read " + shown(from) + ".";
                 return false;
             }
@@ -1571,7 +1567,7 @@ namespace jasperengine::editor::safewrite {
                 error = refusal;
                 return false;
             }
-            StreamSource source(in);
+            FileSource source(in);
             if (!writeSourceBeneath(resolvedPath(root), writeLocation(absoluteIn(root, to)), source, error, nullptr)) return false;
             return true;
         }

@@ -1794,7 +1794,12 @@ void ExportWindow::startConfiguredExport(bool overwriteTarget) {
             return;
         }
         if (exportConfig.graphicBackend.empty()) exportConfig.graphicBackend = jasperengine::editor::platformBackends(exportConfig.platform).front();
-        parseAndroidFormat(m_project->settings().getAndroidProjectSettings().packageFormat, exportConfig.androidFormat);
+        const std::shared_ptr<Project> settings = settingsOfProfile(*m_project, exportConfig.buildProfile, error);
+        if (!settings) {
+            editor::getEditorHost().registerAlert("Cannot Build", error);
+            return;
+        }
+        parseAndroidFormat(settings->settings().getAndroidProjectSettings().packageFormat, exportConfig.androidFormat);
         const LocalBuildSettings build = AppSettings::getBuildSettings(m_project->getProjectPath() / "project.yaml");
         exportConfig.cmakeCCompiler = build.cCompiler;
         exportConfig.cmakeCxxCompiler = build.cxxCompiler;
@@ -1814,35 +1819,25 @@ void ExportWindow::startConfiguredExport(bool overwriteTarget) {
         applyRunDevice(exportConfig, m_patchRun);
         // S103 R12: Rebuild Android Template applies to this build
         exportConfig.rebuildAndroidTemplate = m_rebuildAndroidTemplate;
-        // a signed Windows build asks the certificate's password first (never saved)
-        if (!takeSigningPassword(exportConfig, overwriteTarget)) return;
+        // a signed build asks its passwords first (never saved)
+        if (!takeKeystorePasswords(exportConfig, *settings, overwriteTarget) || !takeSigningPassword(exportConfig, *settings, overwriteTarget)) return;
         m_rebuildAndroidTemplate = false;
         m_lastExportConfig = exportConfig;
-        m_lastExportConfig.signingPassword.clear();
+        for (std::string* password : {&m_lastExportConfig.signingPassword, &m_lastExportConfig.keystorePassword, &m_lastExportConfig.keyPassword}) password->clear();
         m_step = Step::Progress;
         m_exporter.startExport(m_project, exportConfig);
         return;
     }
 
     if (m_mode == ExportMode::Player) {
-        // an Android release build with a keystore asks its passwords first (never saved)
-        const AndroidProjectSettings& android = m_project->settings().getAndroidProjectSettings();
-        if (shipPlatform() == ShipPlatform::Android && !android.keystorePath.empty() && !m_askKeystorePasswords &&
-            m_keystorePassword[0] == '\0' && !std::getenv("JASPER_ANDROID_KS_PASS")) {
-            m_askKeystorePasswords = true;
-            m_pendingOverwrite = overwriteTarget;
-            return;
-        }
-        exportConfig.destinationDir = m_targetDir;
         exportConfig.platform = shipPlatform();
+        // an Android build with a keystore asks its passwords first (never saved)
+        if (!takeKeystorePasswords(exportConfig, *m_project, overwriteTarget)) return;
+        exportConfig.destinationDir = m_targetDir;
         exportConfig.graphicBackend = playerBackend();
         exportConfig.iosSimulator = m_iosSimulator;
         exportConfig.androidFormat = AndroidFormat::Aab;
-        parseAndroidFormat(android.packageFormat, exportConfig.androidFormat);
-        exportConfig.keystorePassword = m_keystorePassword;
-        exportConfig.keyPassword = m_keyPassword;
-        std::fill(std::begin(m_keystorePassword), std::end(m_keystorePassword), '\0');
-        std::fill(std::begin(m_keyPassword), std::end(m_keyPassword), '\0');
+        parseAndroidFormat(m_project->settings().getAndroidProjectSettings().packageFormat, exportConfig.androidFormat);
         // what a Compile build of this computer or the web uses
         const LocalBuildSettings build = AppSettings::getBuildSettings(m_project->getProjectPath() / "project.yaml");
         exportConfig.cmakeCCompiler = build.cCompiler;
@@ -1921,10 +1916,10 @@ void ExportWindow::startConfiguredExport(bool overwriteTarget) {
     // S103 R12: Rebuild Android Template applies to this build
     exportConfig.rebuildAndroidTemplate = m_rebuildAndroidTemplate;
     // a signed Windows build asks the certificate's password first (never saved)
-    if (!takeSigningPassword(exportConfig, overwriteTarget)) return;
+    if (!takeSigningPassword(exportConfig, *m_project, overwriteTarget)) return;
     m_rebuildAndroidTemplate = false;
     m_lastExportConfig = exportConfig;
-    m_lastExportConfig.signingPassword.clear();
+    for (std::string* password : {&m_lastExportConfig.signingPassword, &m_lastExportConfig.keystorePassword, &m_lastExportConfig.keyPassword}) password->clear();
     m_step = Step::Progress;
     m_exporter.startExport(m_project, exportConfig);
 }

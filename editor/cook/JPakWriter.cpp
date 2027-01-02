@@ -5,10 +5,10 @@
 
 #include "io/AtomicFile.h"
 #include "io/JPak.h"
+#include "io/watch/SharedFileReader.h"
 #include "util/Fnv.h"
 
 #include <algorithm>
-#include <fstream>
 #include <map>
 #include <set>
 
@@ -59,12 +59,10 @@ bool editor::cook::writeJPak(const fs::path& root, const fs::path& output, const
     std::vector<std::string> blobs;
     uint64_t indexBytes = 0;
     for (const auto& [relative, path] : files) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) {
+        if (!SharedFileReader::readAll(path, blobs.emplace_back())) {
             error = "cannot read " + path.string();
             return false;
         }
-        blobs.emplace_back((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         indexBytes += 4 + relative.size() + 24;
     }
     std::string pack(JPak::MAGIC, JPak::MAGIC + 8);

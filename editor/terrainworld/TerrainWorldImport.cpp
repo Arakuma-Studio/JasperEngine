@@ -14,6 +14,7 @@
 #include "subsystem/TerrainWorldRuntime.h"
 #include "subsystem/TerrainWorldSystem.h"
 #include "terrain/TerrainRawIO.h"
+#include "terrainworld/TerrainWorldEditor.h"
 #include "terrainworld/TerrainWorldFiles.h"
 #include "util/FileUtils.h"
 #include "util/Scheduler.h"
@@ -131,11 +132,6 @@ namespace {
         const uintmax_t kept = ec ? old : 0;
         fs::remove(probe, ec);
         return terrainWorldRoomProblem(stash, 2 * staged + kept);
-    }
-
-    // An import's error as its callers show it
-    std::string nothingChanged(const std::string& why) {
-        return why + (why.empty() || why.back() == '.' ? "" : ".") + " Nothing was changed.";
     }
 
     // What the job carries: copies, never the runtime
@@ -351,7 +347,7 @@ std::shared_ptr<TerrainWorldImportTask> jasperengine::editor::startTerrainWorldI
     if (!runtime || !source || runtime->playing()) {
         if (failed.error.empty()) failed.error = runtime && runtime->playing() ? "a Terrain World's tiles change only outside Play: stop Play first"
                                                                                : "the Terrain World is not running";
-        failed.error = nothingChanged(failed.error);
+        failed.error = terrainWorldFailure(failed.error, false);
         task->finish();
         done(failed);
         return task;
@@ -364,7 +360,7 @@ std::shared_ptr<TerrainWorldImportTask> jasperengine::editor::startTerrainWorldI
     if (!failed.error.empty()) {
         std::error_code ec;
         fs::remove_all(stash, ec);
-        failed.error = nothingChanged(failed.error);
+        failed.error = terrainWorldFailure(failed.error, false);
         task->finish();
         done(failed);
         return task;
@@ -400,7 +396,7 @@ std::shared_ptr<TerrainWorldImportTask> jasperengine::editor::startTerrainWorldI
         }
         if (!result.ok) {
             fs::remove_all(work->stash, ec);
-            result.error = result.cancelled ? std::string("the import was cancelled; nothing was changed") : nothingChanged(result.error);
+            result.error = terrainWorldFailure(result.cancelled ? std::string("the import was cancelled") : result.error, false);
             work->task->finish();
             done(result);
             return;
@@ -411,7 +407,7 @@ std::shared_ptr<TerrainWorldImportTask> jasperengine::editor::startTerrainWorldI
         if (!history || !history->addCommandNoMerge(command)) {
             if (!history) delete command;
             result.ok = false;
-            result.error = reason->empty() ? nothingChanged("the import could not be applied") : *reason;
+            result.error = reason->empty() ? terrainWorldFailure("the import could not be applied", false) : *reason;
         } else {
             result.changed = static_cast<int>(work->plan.changed.size());
         }

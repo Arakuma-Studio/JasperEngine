@@ -44,6 +44,7 @@
 #include "animation/ModelSubClips.h"
 #include "audio/AudioMixer.h"
 #include "audio/TimelineAudio.h"
+#include "io/watch/SharedFileReader.h"
 #include "component/AudioSourceComponent.h"
 #include "util/AssetDatabase.h"
 #include "component/ActionComponent.h"
@@ -683,10 +684,7 @@ Json bindingsJson(SceneProject* scene, const ClipValidationReport& report, const
     bool fileRead = false;
     std::set<std::pair<std::string, ClipChannel>> taken;
     if (clip && clip->data) {
-        std::ifstream in(clip->file, std::ios::binary);
-        fileRead = in.good();
-        if (fileRead) fileText.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        fileRead = fileRead && !in.bad() && !fileText.empty();
+        fileRead = SharedFileReader::readAll(clip->file, fileText) && !fileText.empty();
         for (const ClipTrackData& track : clip->data->tracks) taken.insert({track.path, track.channel});
     }
     bool notCanonical = false;

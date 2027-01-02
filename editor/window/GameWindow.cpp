@@ -205,6 +205,22 @@ void editor::GameWindow::applySimulation() {
     // a resolution preset's dpi (Screen.dpi, Constant Physical Size); a device has its own
     Platform::setSimulatedDpi(device ? 0.0f : (settings.resolution.empty() ? 0.0f : settings.resolutionDpi));
     editPassDirty = true;
+    syncWebPixelRatio();
+    applyFixedSize();
+}
+
+void editor::GameWindow::syncWebPixelRatio() {
+    const DeviceProfile* device = Platform::getSimulation().device;
+    float ratio = 0.0f;
+    if (device && getDeviceSimulation().platform == jasperengine::Platform::Web) {
+        // (as JasperEngineWeb::fitCanvas: pixel art draws at all of the screen's)
+        const Scaling scaling = project->settings().getScalingMode();
+        const bool pixelArt = Engine::getPixelPerfectView().active || scaling == Scaling::INTEGER || scaling == Scaling::INTEGER_EXPAND;
+        const float most = pixelArt ? device->scale : project->settings().getWebProjectSettings().maxPixelRatio.value_or(1.0f);
+        ratio = std::max(1.0f, std::min(device->scale, most));
+    }
+    if (ratio == Platform::getSimulation().webPixelRatio) return;
+    Platform::setSimulatedWebPixelRatio(ratio);
     applyFixedSize();
 }
 
@@ -253,6 +269,13 @@ bool editor::GameWindow::getFixedResolution(int& fixedWidth, int& fixedHeight, f
     if (const DeviceProfile* device = Platform::getSimulation().device) {
         profileSize(*device, Platform::getSimulation().orientation, fixedWidth, fixedHeight);
         dpi = device->dpi;
+        // a web game's canvas: the page's pixels times the ratio it draws at
+        const float ratio = Platform::getSimulation().webPixelRatio;
+        if (ratio > 0.0f && device->scale > 0.0f) {
+            fixedWidth = (int)std::round((float)fixedWidth / device->scale * ratio);
+            fixedHeight = (int)std::round((float)fixedHeight / device->scale * ratio);
+            dpi = ratio * 96.0f;
+        }
         return fixedWidth > 0 && fixedHeight > 0;
     }
     if (!settings.resolution.empty() && isValidGameResolution(settings.resolutionWidth, settings.resolutionHeight, settings.resolutionDpi)) {
@@ -697,6 +720,7 @@ bool editor::GameWindow::computeAspect(float& aspect) const {
 void editor::GameWindow::show() {
     loadSettings();
     // also while the view is closed: the engine renders at the render size whatever is shown
+    syncWebPixelRatio();
     syncSafeArea();
 
     const bool wasVisible = visible;
@@ -1308,14 +1332,16 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
     std::string sizeLabel = aspectName(settings.aspect);
     if (device) {
         int deviceWidth = 0, deviceHeight = 0;
-        profileSize(*device, simulation.orientation, deviceWidth, deviceHeight);
+        float deviceDpi = 0.0f;
+        getFixedResolution(deviceWidth, deviceHeight, deviceDpi);
         sizeLabel = std::to_string(deviceWidth) + "x" + std::to_string(deviceHeight);
     } else if (!settings.resolution.empty()) {
         sizeLabel = std::to_string(settings.resolutionWidth) + "x" + std::to_string(settings.resolutionHeight);
     }
     // (cut rather than gone in the narrowest view)
     addCombo("##GameAspect", "Aspect", "", sizeLabel, std::min(Theme::dpi(170.0f), std::max(room - textfit::buttonWidth("\xC2\xBB") - spacing, comboFrame)), 100,
-             device == nullptr, device ? "The simulated device's screen sets the resolution"
+             device == nullptr, device ? (simulation.webPixelRatio > 0.0f ? "What the web game draws at on this device: its screen, up to Project Settings > Web > Max Pixel Ratio"
+                                                                       : "The simulated device's screen sets the resolution")
                                        : "Aspect ratio, or a fixed resolution the game renders at (fitted to the view)", [this] { drawAspectItems(); });
 
     // S41 R20: a shown scene drawn through a Pixel Perfect Camera gets the Pixel Scale, and its image
@@ -2128,7 +2154,7 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
             }
             const ImVec2 inputScale(engineScale.x / zoom, engineScale.y / zoom);
             if (inputBlockedReason.empty()) {
-                playInput->forward(sceneId, imageMin, inputScale, hovered, focused);
+                playInput->forward(sceneId, imageMin, inputScale, hovered, focused, Backend::hasFocus());
                 cursorInView = hovered;
             } else {
                 playInput->release(sceneId);

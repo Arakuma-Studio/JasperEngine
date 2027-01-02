@@ -275,6 +275,8 @@ namespace jasperengine::editor {
         bool m_pendingOverwrite = false;
         char m_keystorePassword[256] = {};
         char m_keyPassword[256] = {};
+        std::string m_keystoreAsked;                     // the keystore and alias they are for
+        bool takeKeystorePasswords(ExportConfig& config, const Project& settings, bool overwriteTarget);
         void drawKeystorePasswordDialog();
 
         // Build Settings > Windows > Code Signing (ExportWindowShipping.cpp): each edit one undo step of the
@@ -287,7 +289,7 @@ namespace jasperengine::editor {
         bool setSigningValue(const char* key, const std::string& value);
         bool setSigningValue(const char* key, bool value);
         bool setSigningValue(const char* key, const mcp::Json& value);
-        bool takeSigningPassword(ExportConfig& config, bool overwriteTarget);
+        bool takeSigningPassword(ExportConfig& config, const Project& settings, bool overwriteTarget);
         void drawSigningPasswordDialog();
         std::map<std::string, std::array<char, 1024>> m_signingText;   // the text rows' buffers
         std::string m_signingEditing;                                    // the row being typed into
@@ -295,6 +297,7 @@ namespace jasperengine::editor {
         std::string m_signingStatus;                                     // signingBlocker, refreshed now and then
         double m_signingStatusTime = -1.0;
         bool m_askSigningPassword = false;
+        std::string m_signingAsked;                                      // the question, of the build that asks
         bool m_signingPasswordEntered = false;
         char m_signingPassword[256] = {};
 

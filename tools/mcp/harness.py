@@ -980,6 +980,7 @@ class Editor:
               by ui_items() / ui_rect(): UI tests click widgets wherever the layout puts them
     open_last start without --project: the editor opens the copy as settings.yaml's last project
     stderr_events  observe lines from the local editor without waking it
+    headless  False, with xvfb "harness": no --headless, an editor with a window and a user (Platform::isHeadless)
     """
 
     def __init__(self, project: str | Path | None = None, *, create: bool = False, name: str = "Scratch",
@@ -989,7 +990,7 @@ class Editor:
                  settings: dict[str, Any] | None = None, startup_timeout: float = 180.0,
                  call_timeout: float = 300.0, keep: bool | None = None, label: str = "",
                  scratch_prefix: str | None = None, ui_probe: bool = False, open_last: bool = False,
-                 stderr_events: bool = False):
+                 stderr_events: bool = False, headless: bool = True):
         if url is None and project is None and not create and os.environ.get("JASPER_MCP_URL"):
             url = os.environ["JASPER_MCP_URL"]
         if fake is None:
@@ -1013,6 +1014,7 @@ class Editor:
         self.scratch_prefix = scratch_prefix
         self.ui_probe = ui_probe
         self.open_last = open_last
+        self.headless = headless
         self.stderr_events = asyncio.Event() if stderr_events else None
 
         self.scratch: Scratch | None = None
@@ -1087,8 +1089,8 @@ class Editor:
                     extra_env = await asyncio.to_thread(build_cache.release_engine_library_env, extra_env)
             argv, env, cwd = launch_spec(
                 self.scratch, create=self.create, name=self.name, command=self.command,
-                display=display, extra_args=self.extra_args, inherit_display=inherit, extra_env=extra_env,
-                ui_probe=self.ui_probe, open_last=self.open_last)
+                display=display, headless=self.headless, extra_args=self.extra_args, inherit_display=inherit,
+                extra_env=extra_env, ui_probe=self.ui_probe, open_last=self.open_last)
             self.argv = argv
             self._stderr_file = open(self.scratch.stderr_log, "w", buffering=1)
             params = StdioServerParameters(command=argv[0], args=argv[1:], env=env, cwd=str(cwd))

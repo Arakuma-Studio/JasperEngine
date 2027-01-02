@@ -134,6 +134,15 @@ async def test_all_or_nothing(ed: Editor):
     message = await ed.check_error("edit_terrain_world", scene=sid, create=create, ops=[{"op": "add_tiles", "tiles": [[1, 0]]}, {"op": "remove_tiles", "tiles": [[5, 5]]}])
     ed.check("ops[1]" in message, f"the op is the reason: {message}")
     ed.check(not list(ed.project.rglob("Again.terrainworld")), "a create taken back leaves no folder")
+    # the second removal fails only once the ops run: a focus is no undo step, so it stays, but not without its World
+    ops = [{"op": "set_focus", "x": 10, "z": 10}, {"op": "remove_tiles", "tiles": [[0, 0]]}, {"op": "remove_tiles", "tiles": [[0, 0]]}]
+    message = await ed.check_error("edit_terrain_world", scene=sid, create=create, ops=ops)
+    ed.check("ops[2]" in message and message.count("Nothing was changed.") == 1 and "focus" not in message, f"the World went with its focus: {message}")
+    ed.check(not list(ed.project.rglob("Again.terrainworld")), "nor does this one")
+    message = await ed.check_error("edit_terrain_world", scene=sid, entity=world, ops=ops)
+    ed.check("ops[2]" in message and "Nothing was changed" not in message and "The focus and streaming changes of the ops before it stay." in message,
+             f"the focus stays in a World that was there: {message}")
+    ed.check_eq(files(folder), before, "its tiles are back")
     out = await ed.call("edit_terrain_world", scene=sid, create=create, ops=[{"op": "add_tiles", "tiles": [[1, 0]]}])
     ed.check_eq(out["tile_count"], 5, "the same create with a good op")
 

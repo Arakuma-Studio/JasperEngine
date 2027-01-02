@@ -271,17 +271,32 @@ namespace {
         }
     }
 
-    // The variant this game draws a recorded one's objects with: a list recorded at a desk holds the general
-    // shadowed variants, where a phone at the Low shadow tier draws with that tier's own ('Lim')
+    // Whether the running tier filters with the High filters, as RenderSystem::updateShadowTier decides it: a build
+    // without a shader compiler has them only where its export cooked them
+    bool drawsHighFilters(ShadowTier tier, ShadowQuality quality){
+        if (!ShadowTiers::usesHighFilters(tier) || quality == ShadowQuality::NONE)
+            return false;
+#if !defined(JASPERENGINE_EDITOR) && !defined(JASPERENGINE_RUNTIME_SHADERS)
+        return ShadowTiers::cooksHighFilters(static_cast<int>(ShaderPool::getShaderBackend()));
+#else
+        return true;
+#endif
+    }
+
+    // The variant this game draws a recorded one's objects with: a list holds the shadowed variants of the
+    // tier it was recorded at (a desk's are High's, 'Shq'), and a phone at the Low tier draws with that
+    // tier's own ('Lim')
     ShaderKey drawnKey(ShaderKey key){
         // 'Shw'
-        if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || !(key.properties & shaderPropertyBit(4)) ||
-                (key.properties & ShaderPool::getShadowsHQProperty()))
+        if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || !(key.properties & shaderPropertyBit(4)))
             return key;
         const Scene* scene = Engine::getScene();
-        const ShadowTier tier = ShadowTiers::resolve(scene ? scene->getShadowQuality() : ShadowQuality::AUTO);
-        key.properties &= ~ShaderPool::getShadowsLowProperty();
-        if (tier == ShadowTier::LOW && ShadowTiers::usesLowVariants(static_cast<int>(Device::getQualityPlatform())))
+        const ShadowQuality quality = scene ? scene->getShadowQuality() : ShadowQuality::AUTO;
+        const ShadowTier tier = ShadowTiers::resolve(quality);
+        key.properties &= ~(ShaderPool::getShadowsLowProperty() | ShaderPool::getShadowsHQProperty());
+        if (drawsHighFilters(tier, quality))
+            key.properties |= ShaderPool::getShadowsHQProperty();
+        else if (tier == ShadowTier::LOW && ShadowTiers::usesLowVariants(static_cast<int>(Device::getQualityPlatform())))
             key.properties |= ShaderPool::getShadowsLowProperty();
         return key;
     }

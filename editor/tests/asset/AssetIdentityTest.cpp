@@ -20,6 +20,7 @@
 #include "asset/TextReferences.h"
 #include "util/AssetDatabase.h"
 #include "util/SafeWrite.h"
+#include "Out.h"
 #include "io/AtomicFile.h"
 #include "io/watch/FileWatchService.h"
 
@@ -53,6 +54,7 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <map>
 #include <random>
@@ -675,6 +677,329 @@ TEST(AssetDatabase, AMetaBeingWrittenIsReadWhenItIsWhole) {
     EXPECT_EQ(assetIdentityRead(meta), whole);
 }
 
+// ---- a meta that is there and can't be read: left as it is
+
+namespace {
+
+    const char* const kHeroGuid = "0123456789abcdef0123456789abcdef";
+
+    // as git leaves a file both sides changed
+    std::string conflict(const std::string& before, const std::string& ours, const std::string& theirs) {
+        return before + "<<<<<<< HEAD\n" + ours + "=======\n" + theirs + ">>>>>>> theirs\n";
+    }
+    std::string heroMeta(const std::string& size) {
+        return std::string("metaVersion: 1\nguid: ") + kHeroGuid + "\nimport:\n  textureImporter: {version: 1, maxSize: " + size + "}\nlabels: [hero]\n";
+    }
+    const std::string& conflictedImport() {
+        static const std::string text = conflict(std::string("metaVersion: 1\nguid: ") + kHeroGuid + "\nimport:\n",
+                                                 "  textureImporter: {version: 1, maxSize: 64}\n", "  textureImporter: {version: 1, maxSize: 512}\n");
+        return text;
+    }
+
+    // written long ago: no program is in the middle of it
+    void writeOldMeta(const fs::path& meta, const std::string& text, int secondsAgo = 30) {
+        assetIdentityWrite(meta, text);
+        fs::last_write_time(meta, fs::file_time_type::clock::now() - std::chrono::seconds(secondsAgo));
+    }
+
+    std::vector<std::string> metaErrors(uint64_t since) {
+        std::vector<std::string> lines;
+        for (const jasperengine::editor::LogEntry& entry : Out::getLogsSince(since)) {
+            if (entry.message.find(".meta") != std::string::npos && entry.message.find("can't be read") != std::string::npos) lines.push_back(entry.message);
+        }
+        return lines;
+    }
+    size_t logsWith(uint64_t since, const std::string& text) {
+        size_t count = 0;
+        for (const jasperengine::editor::LogEntry& entry : Out::getLogsSince(since)) count += entry.message.find(text) != std::string::npos;
+        return count;
+    }
+    uint64_t lastLog() {
+        const std::vector<jasperengine::editor::LogEntry> entries = Out::getLogsSince(0);
+        return entries.empty() ? 0 : entries.back().id;
+    }
+
+    class UnreadableMeta : public ::testing::Test {
+    protected:
+        AssetTestDir dir;
+        AssetDatabase database;
+        const std::string hero = "assets/hero.png";
+        fs::path meta;
+        uint64_t since = 0;
+
+        void SetUp() override {
+            if (!Out::memorySinkId()) Out::startLogging();   // what metaErrors reads: no test before this one may have
+            database.setBackgroundHashing(false);
+            meta = dir.path / (hero + ".meta");
+            assetIdentityWrite(dir.path / hero, "hero");
+            since = lastLog();
+        }
+        void open() { database.open(dir.path, "assets"); }
+        Guid guid(const std::string& path) { return database.getAssetGuid(path); }
+    };
+
+}
+
+TEST(AssetMeta, DamageTellsWhatIsLeftAlone) {
+    EXPECT_EQ(AssetMeta::damageOf(heroMeta("64")), "");
+    EXPECT_EQ(AssetMeta::damageOf("import:\n  spriteSheet: {mode: multiple}\n"), "") << "settings written before the GUID";
+    for (const char* blank : {"", " \n\t\r\n", "\xEF\xBB\xBF"}) EXPECT_EQ(AssetMeta::damageOf(blank), "") << "nothing to lose";
+    EXPECT_EQ(AssetMeta::damageOf("\xEF\xBB\xBF \n\t\nlabels: [hero]\n"), "") << "blank lines before the first key";
+    EXPECT_EQ(AssetMeta::damageOf(conflictedImport()), "an unresolved merge conflict");
+    EXPECT_NE(AssetMeta::damageOf("metaVersion: 1\nguid: nope\n"), "");
+    EXPECT_NE(AssetMeta::damageOf("import: [1, 2\n"), "");
+    EXPECT_EQ(AssetMeta::guidsNamedIn(conflictedImport()), std::vector<Guid>{Guid::parse(kHeroGuid)});
+    EXPECT_EQ(AssetMeta::guidsNamedIn(conflict("", std::string("guid: ") + kHeroGuid + "\n", std::string("guid: ") + kOutsideGuid + "\n")).size(), 2u);
+    EXPECT_TRUE(AssetMeta::guidsNamedIn("  guid: 0123456789abcdef0123456789abcdef\nguid: nope\n").empty());
+}
+
+// A merge conflict in the settings: the GUID beside it is the asset's. Nothing is written, in this session, at its
+// end and in the next, and one Console line names the file
+TEST_F(UnreadableMeta, AConflictInTheSettingsKeepsTheGuidAndTheFile) {
+    writeOldMeta(meta, conflictedImport());
+    open();
+    EXPECT_EQ(guid(hero).str(), kHeroGuid);
+    EXPECT_EQ(database.resolve(Guid::parse(kHeroGuid), "", AssetType::Texture, false).path, hero);
+    database.refresh();
+    touchLater(dir.path / hero);
+    database.refresh();
+    std::string error;
+    EXPECT_FALSE(database.addFormerGuid(hero, Guid::parse(kOutsideGuid), &error));
+    EXPECT_NE(error.find("merge conflict"), std::string::npos) << error;
+    database.close();
+    open();
+    EXPECT_EQ(guid(hero).str(), kHeroGuid);
+    EXPECT_EQ(assetIdentityRead(meta), conflictedImport()) << "written over";
+    ASSERT_EQ(database.getUnreadableMetas().size(), 1u);
+    EXPECT_TRUE(database.getUnreadableMetas()[0].identified);
+    const std::vector<std::string> lines = metaErrors(since);
+    ASSERT_EQ(lines.size(), 2u) << "once per session";
+    EXPECT_NE(lines[0].find(hero + ".meta can't be read (an unresolved merge conflict)"), std::string::npos) << lines[0];
+
+    writeOldMeta(meta, heroMeta("512"), 20);
+    database.refresh();
+    EXPECT_TRUE(database.getUnreadableMetas().empty());
+    EXPECT_EQ(guid(hero).str(), kHeroGuid);
+    EXPECT_EQ(assetIdentityRead(meta), heroMeta("512"));
+}
+
+// Nothing tells the GUID (a first open): no asset until the meta reads, never one with a GUID made up meanwhile
+TEST_F(UnreadableMeta, WithoutAGuidItIsNoAssetUntilItReads) {
+    const std::string bad = "metaVersion: 1\nguid: [cut\n";
+    writeOldMeta(meta, bad);
+    open();
+    EXPECT_TRUE(guid(hero).isNull());
+    EXPECT_FALSE(database.lookupPath(hero).found());
+    EXPECT_TRUE(database.refresh().empty());
+    EXPECT_TRUE(database.importAssets(dir.path / hero).empty());
+    database.registerAsset(hero, kOutsideGuid);
+    EXPECT_TRUE(guid(hero).isNull()) << "a GUID no file holds";
+    EXPECT_EQ(assetIdentityRead(meta), bad);
+    EXPECT_EQ(metaErrors(since).size(), 1u);
+
+    writeOldMeta(meta, heroMeta("64"), 20);
+    const std::vector<AssetDatabase::Change> changes = database.refresh();
+    ASSERT_EQ(changes.size(), 1u);
+    EXPECT_EQ(changes[0].type, AssetDatabase::Change::Type::Added);
+    EXPECT_EQ(guid(hero).str(), kHeroGuid);
+    EXPECT_TRUE(database.getUnreadableMetas().empty());
+}
+
+TEST_F(UnreadableMeta, DeletingItStartsFresh) {
+    writeOldMeta(meta, "guid: [cut\n");
+    open();
+    ASSERT_TRUE(guid(hero).isNull());
+    fs::remove(meta);
+    database.refresh();
+    EXPECT_FALSE(guid(hero).isNull());
+    AssetMeta written;
+    ASSERT_TRUE(AssetMeta::parse(assetIdentityRead(meta), written));
+    EXPECT_EQ(written.guid, guid(hero));
+    EXPECT_TRUE(database.getUnreadableMetas().empty());
+}
+
+// What the session, or the cache of the last one, knows of the asset stays: its GUID, former GUIDs and the sub-asset
+// GUIDs its keys do not give
+TEST_F(UnreadableMeta, TheKnownIdentityStays) {
+    const std::string ship = "assets/ship.gltf", shipMeta = ship + ".meta", hull = "fedcba9876543210fedcba9876543210";
+    assetIdentityWrite(dir.path / ship, assetIdentityGltf({"Hull"}));
+    writeOldMeta(dir.path / shipMeta, std::string("metaVersion: 1\nguid: ") + kHeroGuid + "\nformerGuids: [" + kOutsideGuid +
+                 "]\nsubAssets:\n  - {key: \"material:Paint\", guid: aaaa0000000011112222333344445555, name: Paint}\n  - {key: \"mesh:Hull\", guid: " + hull + ", name: Hull}\n");
+    open();
+    const auto subAssets = subAssetGuids(database, ship);
+    ASSERT_EQ(subAssets.at("mesh:Hull").str(), hull);
+    const std::string bad = "metaVersion: 1\nsubAssets: [cut\n";
+    writeOldMeta(dir.path / shipMeta, bad, 20);
+    for (const bool nextSession : {false, true}) {
+        if (nextSession) {
+            database.close();
+            open();
+        } else {
+            database.refresh();
+        }
+        EXPECT_EQ(guid(ship).str(), kHeroGuid) << nextSession;
+        EXPECT_EQ(database.resolve(Guid::parse(kOutsideGuid), "", AssetType::Model, false).path, ship) << nextSession;
+        EXPECT_EQ(subAssetGuids(database, ship), subAssets) << nextSession;
+        EXPECT_EQ(assetIdentityRead(dir.path / shipMeta), bad) << nextSession;
+    }
+}
+
+// Two GUIDs on the line itself: the one this project used, if it is one of them
+TEST_F(UnreadableMeta, AConflictOnTheGuidKeepsTheOneInUse) {
+    writeOldMeta(meta, heroMeta("64"));
+    open();
+    const std::string both = conflict("metaVersion: 1\n", std::string("guid: ") + kOutsideGuid + "\n", std::string("guid: ") + kHeroGuid + "\n");
+    writeOldMeta(meta, both, 20);
+    database.refresh();
+    EXPECT_EQ(guid(hero).str(), kHeroGuid);
+    EXPECT_EQ(assetIdentityRead(meta), both);
+    writeOldMeta(meta, conflict("metaVersion: 1\n", std::string("guid: ") + kOutsideGuid + "\n", "guid: aaaa0000000011112222333344445555\n"), 10);
+    database.refresh();
+    EXPECT_TRUE(guid(hero).isNull());
+}
+
+// A copy comes with its original's GUID, and its own can't be written into that meta
+TEST_F(UnreadableMeta, ACopyHasNoGuidAndTheOriginalKeepsItsOwn) {
+    writeOldMeta(meta, conflictedImport());
+    open();
+    const std::string copy = "assets/copy.png", other = "assets/other.png";
+    assetIdentityWrite(dir.path / copy, "hero");
+    writeOldMeta(dir.path / (copy + ".meta"), conflictedImport());
+    database.refresh();
+    assetIdentityWrite(dir.path / other, "hero");
+    writeOldMeta(dir.path / (other + ".meta"), conflictedImport());
+    database.importAssets(dir.path / other, true);
+    for (const std::string& path : {copy, other}) {
+        EXPECT_TRUE(guid(path).isNull()) << path;
+        EXPECT_EQ(assetIdentityRead(dir.path / (path + ".meta")), conflictedImport()) << path;
+    }
+    EXPECT_EQ(guid(hero).str(), kHeroGuid);
+}
+
+// Empty (a crash, a full disk), or settings that lost their guid line: what the session or the cache of the last one
+// knows goes back into the file, also when the asset itself changed since, and the Console says it once
+TEST_F(UnreadableMeta, OneWithoutAGuidGetsTheKnownOneBack) {
+    const std::string ship = "assets/ship.gltf", shipMeta = ship + ".meta", hull = "fedcba9876543210fedcba9876543210";
+    const std::string identity = std::string("guid: ") + kHeroGuid + "\nformerGuids: [" + kOutsideGuid + "]\n";
+    const std::string rest = "subAssets:\n  - {key: \"mesh:Hull\", guid: " + hull + ", name: Hull}\n";
+    struct Case { const char* text; const char* said; };
+    for (const Case& lost : {Case{"", "was empty"}, Case{" \n\t\r\n", "was empty"}, Case{"metaVersion: 1\nlabels: [hero]\n", "had lost its guid line"}}) {
+        for (const bool nextSession : {false, true}) {
+            SCOPED_TRACE(std::string(lost.said) + (nextSession ? ", next session" : ", this session"));
+            assetIdentityWrite(dir.path / ship, assetIdentityGltf({"Hull"}));
+            writeOldMeta(dir.path / shipMeta, "metaVersion: 1\n" + identity + rest);
+            open();
+            const auto subAssets = subAssetGuids(database, ship);
+            ASSERT_EQ(subAssets.at("mesh:Hull").str(), hull);
+            if (nextSession) database.close();
+            const uint64_t before = lastLog();
+            assetIdentityWrite(dir.path / ship, assetIdentityGltf({"Hull"}) + "\n");
+            touchLater(dir.path / ship);
+            writeOldMeta(dir.path / shipMeta, lost.text, 20);
+            if (nextSession) open();
+            database.refresh();
+            database.refresh();
+            EXPECT_EQ(guid(ship).str(), kHeroGuid);
+            EXPECT_EQ(database.resolve(Guid::parse(kOutsideGuid), "", AssetType::Model, false).path, ship);
+            EXPECT_EQ(subAssetGuids(database, ship), subAssets);
+            AssetMeta written;
+            ASSERT_TRUE(AssetMeta::parse(assetIdentityRead(dir.path / shipMeta), written));
+            EXPECT_EQ(written.guid.str(), kHeroGuid);
+            EXPECT_EQ(written.formerGuids, std::vector<Guid>{Guid::parse(kOutsideGuid)});
+            EXPECT_EQ(written.subAssets.size(), subAssets.size());
+            EXPECT_EQ(assetIdentityRead(dir.path / shipMeta).find("labels: [hero]") != std::string::npos, std::string(lost.text).find("labels") != std::string::npos);
+            EXPECT_EQ(logsWith(before, shipMeta + " " + lost.said), 1u);
+            database.close();
+        }
+    }
+}
+
+// With nothing known it gets a new one, and that is said too; a file that says the GUID goes before one only the cache
+// gives it to
+TEST_F(UnreadableMeta, AnEmptyOneTakesNoGuidAnotherFileHolds) {
+    writeOldMeta(meta, "");
+    open();
+    const Guid made = guid(hero);
+    EXPECT_FALSE(made.isNull());
+    EXPECT_EQ(logsWith(since, "nothing tells the GUID its asset had"), 1u);
+    // moved with its meta while the editor was closed, another file put in its place
+    const std::string tree = "assets/tree.png";
+    assetIdentityWrite(dir.path / tree, "tree");
+    writeOldMeta(dir.path / (tree + ".meta"), heroMeta("64"));
+    database.refresh();
+    ASSERT_EQ(guid(tree).str(), kHeroGuid);
+    database.close();
+    const auto replaceWith = [&](const std::string& file, const std::string& moved, const std::string& left) {
+        fs::rename(dir.path / file, dir.path / moved);
+        fs::rename(dir.path / (file + ".meta"), dir.path / (moved + ".meta"));
+        assetIdentityWrite(dir.path / file, "another");
+        writeOldMeta(dir.path / (file + ".meta"), left);
+    };
+    replaceWith(hero, "assets/moved hero.png", "");
+    replaceWith(tree, "assets/moved tree.png", "metaVersion: 1\nlabels: [cut\n");
+    open();
+    EXPECT_EQ(guid("assets/moved hero.png"), made);
+    EXPECT_EQ(guid("assets/moved tree.png").str(), kHeroGuid);
+    EXPECT_FALSE(guid(hero).isNull());
+    EXPECT_NE(guid(hero), made);
+    EXPECT_TRUE(guid(tree).isNull());
+}
+
+// A whole folder (its permissions, a bad merge): one line with the count and the first names, and an open that takes no
+// longer than it would
+TEST_F(UnreadableMeta, ManyAreNamedOnOneLine) {
+    constexpr int TILES = 500;
+    const auto tile = [](int i) { return "assets/tile" + std::to_string(100 + i) + ".png"; };
+    const auto timedOpen = [&]() {
+        fs::remove_all(dir.path / ".jasperengine");
+        const auto start = std::chrono::steady_clock::now();
+        open();
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    };
+    for (int i = 0; i < TILES; i++) {
+        assetIdentityWrite(dir.path / tile(i), "tile" + std::to_string(i));
+        writeOldMeta(dir.path / (tile(i) + ".meta"), "metaVersion: 1\nguid: " + Guid::derive(Guid::parse(kHeroGuid), tile(i)).str() + "\n");
+    }
+    const double readable = timedOpen();
+    database.close();
+    for (int i = 0; i < TILES; i++) writeOldMeta(dir.path / (tile(i) + ".meta"), "guid: [cut\n");
+    const double damaged = timedOpen();
+    std::cout << "open with " << TILES << " assets: " << readable << " ms, with every .meta damaged: " << damaged << " ms\n";
+    RecordProperty("open_readable_ms", std::to_string(readable));
+    RecordProperty("open_damaged_ms", std::to_string(damaged));
+    database.refresh();
+    const std::vector<std::string> lines = metaErrors(since);
+    ASSERT_EQ(lines.size(), 1u);
+    EXPECT_NE(lines[0].find("500 .meta files"), std::string::npos) << lines[0];
+    EXPECT_NE(lines[0].find("assets/tile100.png.meta, assets/tile101.png.meta, assets/tile102.png.meta and 497 more"), std::string::npos) << lines[0];
+}
+
+#if !defined(_WIN32)
+// The permission given back changes neither its time nor its size
+TEST_F(UnreadableMeta, OneThatCannotBeOpenedIsTakenWhenItOpens) {
+    if (::geteuid() == 0) GTEST_SKIP() << "root reads every file";
+    writeOldMeta(meta, heroMeta("64"));
+    fs::permissions(meta, fs::perms::none);
+    open();
+    EXPECT_TRUE(guid(hero).isNull());
+    EXPECT_EQ(metaErrors(since).size(), 1u);
+    fs::permissions(meta, fs::perms::owner_read | fs::perms::owner_write);
+    database.refresh();
+    EXPECT_EQ(guid(hero).str(), kHeroGuid);
+    // and taken away again, in the session and before the next: the identity known stays, and it is said
+    fs::permissions(meta, fs::perms::none);
+    database.refresh();
+    EXPECT_EQ(guid(hero).str(), kHeroGuid);
+    EXPECT_EQ(database.getUnreadableMetas().size(), 1u);
+    database.close();
+    open();
+    EXPECT_EQ(guid(hero).str(), kHeroGuid);
+    EXPECT_EQ(metaErrors(since).size(), 3u);
+    fs::permissions(meta, fs::perms::owner_read | fs::perms::owner_write);
+    EXPECT_EQ(assetIdentityRead(meta), heroMeta("64"));
+}
+#endif
+
 // A scene file caught mid-write (a non-atomic writer, as git checkout or a script's write_bytes,
 // truncated it and writes it next) is not given its GUID back now: that write would be published
 // over the rest of the writer's, leaving a file of one GUID line (test_save_completeness on CI)
@@ -1090,6 +1415,66 @@ TEST_F(AssetSettling, AReferenceToAGuidThatWasDroppedFindsTheAsset) {
     const AssetDatabase::Resolution found = database.resolve(made, file, AssetType::Material, true);
     EXPECT_EQ(found.guid, own);
     EXPECT_EQ(found.by, AssetDatabase::ResolvedBy::PathFallback);
+}
+
+// A new file's meta that does not parse may still be being written: the file has a GUID in memory meanwhile, as before.
+// Kept still, it goes; a reference made in between finds the asset by the GUID its meta tells once it is fixed
+TEST_F(AssetSettling, AMetaThatStaysUnreadableGivesUpTheGuidInMemory) {
+    const std::string file = "assets/new.png", meta = file + ".meta", cut = "metaVersion: 1\nguid: 0123";
+    write(file, "new");
+    write(meta, cut);
+    database.refresh();
+    const Guid made = database.getAssetGuid(file);
+    ASSERT_FALSE(made.isNull());
+    EXPECT_TRUE(database.getUnreadableMetas().empty()) << "not said of a file being written";
+    later(2000);
+    ASSERT_TRUE(database.identitiesDue());
+    database.refresh();
+    EXPECT_TRUE(database.getAssetGuid(file).isNull());
+    ASSERT_EQ(database.getUnreadableMetas().size(), 1u);
+    EXPECT_FALSE(database.identitiesDue());
+    EXPECT_EQ(read(meta), cut);
+    writeLater(meta, "metaVersion: 1\nguid: " + own.str() + "\n");
+    database.refresh();
+    EXPECT_EQ(database.getAssetGuid(file), own);
+    EXPECT_EQ(database.replacementOf(made), own);
+}
+
+// A conflict on the guid line of a known asset, resolved to the other side's GUID while the project is open: the one
+// this project's references hold becomes a former GUID, in the file too once that keeps still
+TEST_F(AssetSettling, AConflictResolvedToTheOtherGuidKeepsTheFormerOne) {
+    const std::string file = "assets/hero.png", meta = file + ".meta";
+    const Guid theirs = Guid::parse("fedcba9876543210fedcba9876543210");
+    const auto metaOf = [](const Guid& guid) { return "metaVersion: 1\nguid: " + guid.str() + "\n"; };
+    write(file, "hero");
+    write(meta, metaOf(own));
+    database.refresh();
+    ASSERT_EQ(database.getAssetGuid(file), own);
+    const std::string both = conflict("metaVersion: 1\n", "guid: " + own.str() + "\n", "guid: " + theirs.str() + "\n");
+    writeLater(meta, both);
+    database.refresh();
+    later(2000);
+    database.refresh();
+    ASSERT_EQ(database.getUnreadableMetas().size(), 1u);
+    EXPECT_EQ(database.getAssetGuid(file), own);
+    EXPECT_EQ(read(meta), both);
+
+    writeLater(meta, metaOf(theirs) + "labels: [hero]\n");
+    database.refresh();
+    EXPECT_TRUE(database.getUnreadableMetas().empty());
+    EXPECT_EQ(database.getAssetGuid(file), theirs);
+    EXPECT_EQ(database.resolve(own, "", AssetType::Texture, false).path, file) << "at once";
+    EXPECT_EQ(read(meta), metaOf(theirs) + "labels: [hero]\n") << "being written, maybe";
+    later(2000);
+    ASSERT_TRUE(database.identitiesDue());
+    database.refresh();
+    AssetMeta written;
+    ASSERT_TRUE(AssetMeta::parse(read(meta), written));
+    EXPECT_EQ(written.guid, theirs);
+    EXPECT_EQ(written.formerGuids, std::vector<Guid>{own});
+    EXPECT_NE(read(meta).find("labels: [hero]"), std::string::npos) << read(meta);
+    EXPECT_EQ(database.resolve(own, "", AssetType::Texture, false).path, file);
+    EXPECT_FALSE(database.identitiesDue());
 }
 
 // Another program's change with the same size and time as what was read is still another change

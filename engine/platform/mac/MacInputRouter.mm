@@ -99,8 +99,9 @@ namespace {
     // Captured: the pointer is pinned, so only the deltas are meaningful. A move
     // event's deltaY points down, like the engine coordinates.
     const NSSize delta = [view convertSizeToBacking:NSMakeSize([event deltaX], [event deltaY])];
-    _mousePoint.x += delta.width;
-    _mousePoint.y += delta.height;
+    const Vector2 step = Engine::capturedMouseStep(Vector2(delta.width, delta.height), Vector2([event deltaX], [event deltaY]));
+    _mousePoint.x += step.x;
+    _mousePoint.y += step.y;
     return _mousePoint;
 }
 

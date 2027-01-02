@@ -3,10 +3,9 @@
 
 #include "ZipArchive.h"
 
+#include "io/watch/SharedFileReader.h"
 #include "miniz.h"
 #include "util/FileUtils.h"
-
-#include <fstream>
 
 using namespace jasperengine::editor;
 namespace fs = std::filesystem;
@@ -172,12 +171,11 @@ bool ZipWriter::add(const std::string& name, const void* data, size_t size, bool
 }
 
 bool ZipWriter::addFile(const std::string& name, const fs::path& file, bool store, std::string& error) {
-    std::ifstream in(file, std::ios::binary);
-    if (!in) {
+    std::vector<uint8_t> bytes;
+    if (!SharedFileReader::readAll(file, bytes)) {
         error = "cannot read " + file.string();
         return false;
     }
-    const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     return add(name, bytes.data(), bytes.size(), store, error);
 }
 

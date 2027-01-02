@@ -1075,6 +1075,14 @@ namespace jasperengine {
         // says, what the editor loads beside it always in the background. Default false.
         static void setAsyncLoadingOutsideGame(bool enable);
         static bool isAsyncLoadingOutsideGame();
+        // While one lives its thread loads in the call, whatever the two settings say; neither changes
+        class JASPERENGINE_API LoadInCallScope {
+        public:
+            LoadInCallScope();
+            ~LoadInCallScope();
+            LoadInCallScope(const LoadInCallScope&) = delete;
+            LoadInCallScope& operator=(const LoadInCallScope&) = delete;
+        };
 
         // At a frame's start: the shaders and pipelines created off the render thread that are
         // ready, and a step of the shader warm-up list
@@ -1318,6 +1326,10 @@ namespace jasperengine {
         static void systemMouseDown(int button, float x, float y, int mods);
         static void systemMouseUp(int button, float x, float y, int mods);
         static void systemMouseMove(float x, float y, int mods);
+        // How far a captured mouse moves the position the platform gives systemMouseMove, in view pixels.
+        // pixels: the movement as the platform always gave it; raw: the mouse's own, without the system's
+        // acceleration and scale where there is one, else the closest. By Input::isRawMouseDelta
+        static Vector2 capturedMouseStep(const Vector2& pixels, const Vector2& raw);
         static void systemMouseScroll(float xoffset, float yoffset, int mods);
         static void systemMouseEnter();
         static void systemMouseLeave();

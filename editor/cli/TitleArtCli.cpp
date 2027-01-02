@@ -6,6 +6,7 @@
 #include "CallCommand.h"
 #include "CommandLine.h"
 #include "asset/AssetFileWrite.h"
+#include "io/watch/SharedFileReader.h"
 #include "titleart/TitleArtIO.h"
 #include "titleart/TitleArtOps.h"
 #include "titleart/interchange/TitleImport.h"
@@ -16,7 +17,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <fstream>
 #include <iostream>
 #include <map>
 #include <set>
@@ -140,15 +140,6 @@ namespace {
         return project;
     }
 
-    bool readAll(const fs::path& path, std::string& out) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        std::ostringstream buffer;
-        buffer << in.rdbuf();
-        out = buffer.str();
-        return true;
-    }
-
     bool writeAll(const std::vector<TitleOpFile>& files, std::string& error) {
         std::error_code ec;
         for (const TitleOpFile& f : files) {
@@ -187,7 +178,7 @@ namespace {
     // a strings file into the documents its rows name (or --title)
     bool importStrings(const fs::path& file, const fs::path& project, const Args& args, TitleJson& result, std::string& text) {
         std::string body, error;
-        if (!readAll(file, body)) {
+        if (!SharedFileReader::readAll(file, body)) {
             text = "cannot read the file";
             return false;
         }
@@ -214,7 +205,7 @@ namespace {
             const fs::path path = (FileUtils::pathFromUtf8(document).is_absolute() ? FileUtils::pathFromUtf8(document) : project / document).lexically_normal();
             std::string docText;
             titleart::TitleArtParseResult parsed;
-            if (readAll(path, docText)) parsed = titleart::parseTitleArt(docText);
+            if (SharedFileReader::readAll(path, docText)) parsed = titleart::parseTitleArt(docText);
             if (!parsed.ok) {
                 result.push_back(TitleJson{{"document", document}, {"ok", false}, {"error", parsed.error.message.empty() ? "cannot read it" : parsed.error.message}});
                 ok = false;
@@ -444,7 +435,7 @@ int TitleArtCli::runExport(int argc, char** argv, const char* executableName) {
         for (const fs::path& d : documents) {
             std::string text;
             titleart::TitleArtParseResult parsed;
-            if (readAll(d, text)) parsed = titleart::parseTitleArt(text);
+            if (SharedFileReader::readAll(d, text)) parsed = titleart::parseTitleArt(text);
             if (!parsed.ok) {
                 report(json, d.generic_string(), false, parsed.error.message.empty() ? "cannot read it" : parsed.error.message, nullptr);
                 return EXIT_FAILED;

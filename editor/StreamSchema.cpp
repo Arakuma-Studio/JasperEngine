@@ -102,6 +102,8 @@ const std::vector<std::string>& StreamSchema::knownRootKeys(RootKind kind) {
             "uiKeyboardAvoidance",
             // Project Settings > Input > Drag Threshold
             "dragThreshold",
+            // Project Settings > Input > Mouse Delta
+            "mouseDelta",
             // Project Settings > Voxels (T6 R7)
             "voxel",
             // Tags and Layers > Sorting Layers and Graphics > Transparency Sort Mode (S52, S94 F5)
