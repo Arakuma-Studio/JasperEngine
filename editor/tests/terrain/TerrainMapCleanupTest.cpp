@@ -21,6 +21,7 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <thread>
@@ -164,12 +165,13 @@ TEST_F(TerrainMapCleanupTest, KeepsTheMapsOfAnAutoSaveStillBeingWritten) {
 
     const fs::path copy = SceneBackups::backupPath(project->getProjectPath(), BackupKind::Scene, "Terrain.scene");
     std::promise<void> writing;
+    std::atomic<bool> closed{false};
     io::setAtomicFileFaultInjector([&, held = false](std::string_view step, const fs::path& file) mutable {
         if (step == "rename" && file.filename() == copy.filename() && !held) {
             held = true;
             writing.set_value();
-            // the write lasts until the close took the map, or for a second
-            for (int i = 0; i < 100 && fs::exists(unsaved); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            // the write outlasts the close, or ends as the close takes the map (half a minute, if neither comes)
+            for (int i = 0; i < 3000 && !closed && fs::exists(unsaved); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         return std::error_code();
     });
@@ -180,9 +182,10 @@ TEST_F(TerrainMapCleanupTest, KeepsTheMapsOfAnAutoSaveStillBeingWritten) {
     AppSettings::setAutosaveEnabled(autosave);
     const bool handedOver = writing.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready;
     EXPECT_TRUE(handedOver) << "Auto Save writes no copy";
-    EXPECT_FALSE(fs::exists(copy)) << "the copy is written before the close begins";
 
     project->endProjectSession(true);
+    EXPECT_FALSE(fs::exists(copy)) << "the copy's write was over before the close was";
+    closed = true;
     jobs::system().ioWriteChannel().submit([] {}).wait();
     io::setAtomicFileFaultInjector(nullptr);
 
@@ -306,6 +309,74 @@ TEST_F(TerrainMapCleanupTest, MovesNothingWhileAListedSceneOrALinkedFolderIsMiss
 #endif
     closeAgain();
     EXPECT_FALSE(fs::exists(stray));
+}
+
+// One that lost a part may have lost the name of a map. Most are told by their text, without a parse
+TEST_F(TerrainMapCleanupTest, MovesNothingWhileASceneOrPrefabIsNotWhole) {
+    const struct { const char* what; const char* file; std::string text; bool whole; } cases[] = {
+        {"nothing in it", "Level.scene", "", false},
+        {"an empty line", "Level.scene", "\n", false},
+        {"an empty prefab", "Crate.prefab", "", false},
+        {"zero bytes", "Level.scene", "name: Level\nid: " + std::string(64, '\0') + "\nnextEntity: 4\n", false},
+        {"zero bytes in a prefab", "Crate.prefab", "version: 12\nname: " + std::string(64, '\0') + "\nmembers: []\n", false},
+        {"the conflicts of a merge", "Level.scene", "name: Level\n<<<<<<< ours\nid: 3\n=======\nid: 4\n>>>>>>> theirs\n", false},
+        {"the conflicts of a merge in a prefab", "Crate.prefab", "version: 12\n<<<<<<< .mine\nname: A\n=======\nname: B\n>>>>>>> .r7\n", false},
+        {"cut short, and it parses", "Level.scene", "name: Level\nentities:\n  - heightMap: terrain_maps/terr", false},
+        {"a prefab cut short", "Crate.prefab", "version: 12\nmembers: [", false},
+        {"a Git LFS pointer", "Level.scene", "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a2146\nsize 12345\n", false},
+        {"a scene", "Level.scene", "name: Level\nid: 3\n", true},
+        {"a scene of a Windows checkout", "Level.scene", "name: Level\r\nid: 3\r\n", true},
+        {"a scene somebody wrote", "Level.scene", "{name: Level, id: 3}\n", true},
+        {"a prefab as the editor saves it", "Crate.prefab", "version: 12\nmembers: []", true},
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.what);
+        const fs::path stray = strayMap("terrain_edit_9_9_height_1.png");
+        const fs::path file = project->getProjectPath() / c.file;
+        jasperengine::test::TestTempDir::write(file, c.text);
+        closeAgain();
+        EXPECT_NE(fs::exists(stray), c.whole);
+        fs::remove(file);
+    }
+#ifdef __linux__
+    // a file whose size is not what was read of it, as of one that grows meanwhile
+    const fs::path stray = strayMap("terrain_edit_9_9_height_1.png");
+    fs::create_symlink("/proc/uptime", project->getProjectPath() / "Notes.txt");
+    closeAgain();
+    EXPECT_TRUE(fs::exists(stray)) << "it changed while it was read";
+#endif
+}
+
+// A document can spell a name of other characters in another way (an escape, %20): no such file is looked for,
+// so none is moved. The names the editor gives have none
+TEST_F(TerrainMapCleanupTest, LeavesAMapSomebodyNamed) {
+    const fs::path directory = project->getTerrainMapsDir();
+    const fs::path renamed[] = {directory / fs::path(u8"terrain_edit_cliffs_\u00e9.png"), directory / "terrain_edit_9_9_height_1 (1).png", directory / "terrain_edit_cliffs-old.png"};
+    fs::create_directories(directory);
+    for (const fs::path& file : renamed) {
+        jasperengine::test::TestTempDir::write(file, "renamed");
+        jasperengine::test::TestTempDir::write(fs::path(file) += ".meta", "labels: []\n");
+    }
+    jasperengine::test::TestTempDir::write(project->getProjectPath() / "Level.scene",
+        "map: \"terrain_maps/terrain_edit_cliffs_\\xE9.png\"\npage: terrain_maps/terrain_edit_9_9_height_1%20(1).png\nquoted: \"terrain_maps/terrain_edit_9_9_height_2.png\"\n");
+    const fs::path quoted = strayMap("terrain_edit_9_9_height_2.png"), stray = strayMap("terrain_edit_9_9_height_3.png");
+
+    closeAgain();
+
+    for (const fs::path& file : renamed) {
+        EXPECT_TRUE(fs::exists(file)) << file;
+        EXPECT_TRUE(fs::exists(fs::path(file) += ".meta")) << file;
+    }
+    EXPECT_TRUE(fs::exists(quoted));
+    EXPECT_FALSE(fs::exists(stray)) << "the collector did not run";
+
+    std::vector<std::string> given = {TreeDataFile::makePath(project.get(), scene->id, terrainEntity)};
+    for (const TerrainMapTarget target : {TerrainMapTarget::HeightMap, TerrainMapTarget::HoleMap, TerrainMapTarget::BlendMap, TerrainMapTarget::DensityMap}) {
+        given.push_back(TerrainMapUtils::makeEditableTexturePath(project.get(), scene->id, terrainEntity, TerrainMapRef(target)));
+    }
+    for (const std::string& path : given) {
+        EXPECT_EQ(fs::path(path).stem().string().find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_"), std::string::npos) << path;
+    }
 }
 
 // Without the lock another editor may have the project open, and maps only its memory names

@@ -20,6 +20,7 @@
 #include "DocumentFile.h"
 #include "SceneBackup.h"
 #include "asset/ExcludedFolders.h"
+#include "asset/AssetFileWrite.h"
 #include "asset/Guid.h"
 #include "io/watch/LinkedFolders.h"
 #include "jobs/JobSystem.h"
@@ -159,10 +160,50 @@ static void collectTerrainMapTokens(const std::string& content, std::unordered_s
 struct TerrainMapReferences {
     std::unordered_multimap<Guid, std::string> guids;   // the maps asked about, by the GUIDs in their sidecars
     std::unordered_set<std::string> named;
-    std::vector<fs::path> documents;    // scenes and prefabs that have to parse
+    std::set<fs::path> documents;       // the scenes and prefabs read
+    std::vector<fs::path> unsure;       // those whose text does not tell that they are whole: they have to parse
     std::vector<fs::path> others;       // what may be text too (a script): read only when maps are left
-    std::string failed;                 // what could not be read: it may hold the only reference to a map
+    std::string damaged;                // a scene or prefab that may have lost the name of a map, and why
+    std::string failed;                 // what could not be read, and why: it may hold the only reference to a map
 };
+
+// A file this editor named, with no character that a document could spell in another way (an escape in
+// YAML, %20 in a URL). One somebody gave another name is not looked for, and stays
+static bool isTerrainMapName(const std::string& filename){
+    std::unordered_set<std::string> names;
+    collectTerrainMapTokens(filename, names);
+    return names.count(filename) > 0;
+}
+
+// What a whole scene or prefab has none of, seen in its text: to parse every scene of a large project
+// takes more than a second, and most scenes cut short still parse. Other bad YAML has lost no name
+static std::string documentDamage(const std::string& content, bool scene){
+    if (content.find('\0') != std::string::npos) return "holds zero bytes, as a file a power cut left half written";
+    for (size_t line = 0; line < content.size();){
+        for (const char* marker : {"<<<<<<<", "|||||||", "=======", ">>>>>>>"}){
+            if (content.compare(line, 7, marker) == 0) return "has the conflicts of a merge in it";
+        }
+        const size_t end = content.find('\n', line);
+        if (end == std::string::npos) break;
+        line = end + 1;
+    }
+    // (the editor ends every scene with one, which one of its old versions did not; a prefab it saves has none)
+    if (scene && !content.ends_with('\n')) return "has no line break at its end, as a file cut short (if it is whole, save it again)";
+    return std::string();
+}
+
+// Whether a line starts with a key: none does in an empty file or a Git LFS pointer
+static bool hasTopLevelKey(const std::string& content){
+    for (size_t line = 0; line < content.size();){
+        size_t end = line;
+        while (end < content.size() && (std::isalnum(static_cast<unsigned char>(content[end])) || content[end] == '_')) end++;
+        if (end > line && end + 1 < content.size() && content[end] == ':' && std::isspace(static_cast<unsigned char>(content[end + 1]))) return true;
+        line = content.find('\n', end);
+        if (line == std::string::npos) break;
+        line++;
+    }
+    return false;
+}
 
 // Calls visit for each GUID of a text: a run of 32 hex digits, no more
 template<typename Visit>
@@ -184,11 +225,23 @@ static void forEachGuid(const std::string& content, Visit&& visit){
 }
 
 // A map counts as named by its file's name and by its GUID alone: a rename leaves the old name in closed scenes
-static bool readTerrainMapNames(const fs::path& file, const std::unordered_multimap<Guid, std::string>& guids, TerrainMapReferences& references){
+static bool readTerrainMapNames(const fs::path& file, const std::unordered_multimap<Guid, std::string>& guids, TerrainMapReferences& references, bool document = false){
     std::string content;
+    const assetio::ReadStamp before = assetio::stampOf(file);
     if (!DocumentFiles::readBytes(file, content)){
-        references.failed = FileUtils::pathToUtf8(file);
+        references.failed = FileUtils::pathToUtf8(file) + " could not be read.";
         return false;
+    }
+    if (assetio::stampOf(file) != before || content.size() != before.size){
+        references.failed = FileUtils::pathToUtf8(file) + " changed while it was read.";
+        return false;
+    }
+    if (document){
+        const bool scene = Util::isSceneFile(file.string());
+        references.documents.insert(file.lexically_normal());
+        const std::string damage = documentDamage(content, scene);
+        if (!damage.empty()) references.damaged = FileUtils::pathToUtf8(file) + " " + damage + ".";
+        else if (!content.ends_with('\n') || !hasTopLevelKey(content)) references.unsure.push_back(file);
     }
     collectTerrainMapTokens(content, references.named);
     if (!guids.empty()){
@@ -235,7 +288,7 @@ static bool collectTerrainMapDiskReferences(const Project& project, const fs::pa
         if (!fs::is_regular_file(status)){
             // a link that leads nowhere now (a drive that is not there): what is behind it is not known
             if (status.type() == fs::file_type::none || (!hidden && !fs::exists(status) && watch::isLink(*it))){
-                references.failed = FileUtils::pathToUtf8(path);
+                references.failed = FileUtils::pathToUtf8(path) + " cannot be reached.";
                 return false;
             }
             continue;
@@ -243,16 +296,15 @@ static bool collectTerrainMapDiskReferences(const Project& project, const fs::pa
         const std::string name = path.string();
         const bool scene = Util::isSceneFile(name) || Util::isPrefabFile(name);
         if (scene || Util::isMaterialFile(name) || path.extension() == presets::EXTENSION){
-            if (!readTerrainMapNames(path, references.guids, references)){
+            if (!readTerrainMapNames(path, references.guids, references, scene && !below(path, noAssets))){
                 return false;
             }
-            if (scene && !below(path, noAssets)) references.documents.push_back(path);
         }else if (!below(path, output) && filename.rfind("terrain_edit_", 0) != 0){   // (a map's sidecar names no other)
             references.others.push_back(path);
         }
     }
     if (ec){
-        references.failed = FileUtils::pathToUtf8(root) + " (" + ec.message() + ")";
+        references.failed = FileUtils::pathToUtf8(root) + " could not be read (" + ec.message() + ").";
         return false;
     }
     return true;
@@ -280,15 +332,13 @@ static bool collectTerrainMapTextReferences(TerrainMapReferences& references){
         }
         std::lock_guard<std::mutex> lock(mutex);
         references.named.insert(here.named.begin(), here.named.end());
-        if (!readable) references.failed = FileUtils::pathToUtf8(path);
+        if (!readable) references.failed = here.failed;
     });
-    if (!all && references.failed.empty()) references.failed = "A file of the project";
+    if (!all && references.failed.empty()) references.failed = "A file of the project could not be read.";
     return references.failed.empty();
 }
 
-// Empty when every document parses, else the first that does not and why: a file cut short, or one a
-// merge left with conflicts, may have lost the name of a map. Parsed in parallel: a large project's
-// scenes take seconds one after the other
+// Empty when every document parses, else the first that does not and why. Parsed in parallel
 static std::string findUnreadableDocument(const std::vector<fs::path>& documents){
     std::vector<std::string> problems(documents.size());
     const bool all = jobs::parallelFor(documents.size(), [&](size_t i){
@@ -298,7 +348,7 @@ static std::string findUnreadableDocument(const std::vector<fs::path>& documents
             problems[i] = documents[i].string() + " is not a readable document (" + e.what() + ").";
         }
     });
-    if (!all) return "the project's scenes were not all read.";
+    if (!all) return "the project's scenes and prefabs were not all read.";
     const auto first = std::find_if(problems.begin(), problems.end(), [](const std::string& problem){ return !problem.empty(); });
     return first == problems.end() ? std::string() : *first;
 }
@@ -333,7 +383,7 @@ void editor::TerrainEditWindow::collectUnusedTerrainMaps(Project* project){
 
     std::vector<fs::path> candidates;
     for (const auto& entry : fs::directory_iterator(directory, ec)){
-        if (entry.is_regular_file(ec) && entry.path().filename().string().rfind("terrain_edit_", 0) == 0){
+        if (entry.is_regular_file(ec) && isTerrainMapName(TerrainMapUtils::sidecarOwner(entry.path().filename().string()))){
             candidates.push_back(entry.path());
         }
     }
@@ -380,12 +430,8 @@ void editor::TerrainEditWindow::collectUnusedTerrainMaps(Project* project){
     for (const auto& [position, scene] : project->getUnresolvedScenes()){
         listed.push_back((path / scene).lexically_normal());
     }
-    std::set<fs::path> read;
-    for (const fs::path& document : references.documents) read.insert(document.lexically_normal());
     for (size_t i = 0; complete && i < listed.size(); i++){
-        if (!read.insert(listed[i]).second) continue;
-        complete = readTerrainMapNames(listed[i], references.guids, references);
-        references.documents.push_back(listed[i]);
+        if (references.documents.count(listed[i]) == 0) complete = readTerrainMapNames(listed[i], references.guids, references, true);
     }
     const auto dropNamed = [&](){
         std::erase_if(candidates, [&](const fs::path& file){ return references.named.count(TerrainMapUtils::sidecarOwner(file.filename().string())) > 0; });
@@ -396,14 +442,15 @@ void editor::TerrainEditWindow::collectUnusedTerrainMaps(Project* project){
         complete = collectTerrainMapTextReferences(references);
     }
     if (!complete){
-        keepAll(references.failed + " could not be read.");
+        keepAll(references.failed);
         return;
     }
     if (dropNamed()){
         return;
     }
-    if (const std::string unreadable = findUnreadableDocument(references.documents); !unreadable.empty()){
-        keepAll(unreadable);
+    if (references.damaged.empty()) references.damaged = findUnreadableDocument(references.unsure);
+    if (!references.damaged.empty()){
+        keepAll(references.damaged);
         return;
     }
     TerrainMapUtils::moveToMapBackups(*project, std::move(candidates));
