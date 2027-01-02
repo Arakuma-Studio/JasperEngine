@@ -626,8 +626,32 @@ jobmodel::BuildKind buildModelKind(ExportMode mode, BuildPlatform platform, bool
                                                                                                     : jobmodel::BuildKind::CompiledDesktop;
 }
 
+// The settings a build with that Build Profile has ("": the project's); null with `error` when it does not resolve
+std::shared_ptr<Project> settingsOfProfile(Project& project, const std::string& name, std::string& error) {
+    std::vector<BuildWarning> warnings;
+    if (name.empty()) return resolveBuildSettings(project, nullptr, warnings, error);
+    BuildProfile profile;
+    return buildprofiles::load(project.getProjectPath(), name, profile, error) ? resolveBuildSettings(project, &profile, warnings, error) : nullptr;
+}
+
+// The method the exporter will pick for a player build of `config` at `settings`, and the player it has for it
+struct PlayerMethod {
+    std::string runtimeId;
+    std::optional<PlayerInfo> runtime;
+    BuildMethodChoice choice;
+};
+PlayerMethod playerMethodOf(Project* project, const Project& settings, ExportConfig config) {
+    PlayerMethod method;
+    if (config.method == BuildMethod::Auto) parseBuildMethod(settings.settings().getBuildMethod(), config.method);
+    method.runtimeId = Exporter::playerIdFor(config, config.developmentBuild || settings.settings().isDevelopmentBuild());
+    std::string ignored;
+    method.runtime = PlayerRuntimes::find(method.runtimeId, config.playersDir, false, ignored);
+    method.choice = Exporter::chooseBuildMethod(project, config, method.runtime ? &*method.runtime : nullptr, &settings);
+    return method;
+}
+
 // S99 R13: the estimate at submit: the files and bytes of the Assets folder, and the method the
-// exporter will pick (chooseBuildMethod, as get_build_info shows it)
+// exporter will pick (playerMethodOf, as get_build_info shows it)
 void estimateBuildJob(BuildRun& run, Project* project) {
     std::error_code ec;
     size_t seen = 0;
@@ -642,13 +666,12 @@ void estimateBuildJob(BuildRun& run, Project* project) {
     }
     bool prebuilt = false;
     uint64_t bytes = 0;
-    if (run.mode == ExportMode::Player) {
-        std::string findError;
-        const std::optional<PlayerInfo> runtime = PlayerRuntimes::find(
-            Exporter::playerIdFor(run.config, run.config.developmentBuild || project->settings().isDevelopmentBuild()), run.config.playersDir, false, findError);
-        const BuildMethodChoice choice = Exporter::chooseBuildMethod(project, run.config, runtime ? &*runtime : nullptr);
-        prebuilt = choice.method == BuildMethod::Prebuilt && runtime;
-        if (prebuilt && runtime->shippedBytes > 0) bytes = runtime->shippedBytes + run.workBytes;
+    std::string error;
+    const std::shared_ptr<Project> settings = run.mode == ExportMode::Player ? settingsOfProfile(*project, run.config.buildProfile, error) : nullptr;
+    if (settings) {
+        const PlayerMethod method = playerMethodOf(project, *settings, run.config);
+        prebuilt = method.choice.method == BuildMethod::Prebuilt && method.runtime;
+        if (prebuilt && method.runtime->shippedBytes > 0) bytes = method.runtime->shippedBytes + run.workBytes;
     }
     const jobmodel::BuildKind kind = buildModelKind(run.mode, run.config.platform, prebuilt);
     run.job->estimateFor(project->getProjectPath(), buildHistoryKind(run.mode, run.config.platform, kind),
@@ -1909,11 +1932,7 @@ void getBuildInfoTool(const CallPtr& call) {
         ExportConfig config;
         config.mode = ExportMode::Player;
         config.platform = target;
-        parseBuildMethod(project->settings().getBuildMethod(), config.method);
-        std::string findError;
-        const std::string runtimeId = Exporter::playerIdFor(config, project->settings().isDevelopmentBuild());
-        const std::optional<PlayerInfo> runtime = PlayerRuntimes::find(runtimeId, {}, false, findError);
-        const BuildMethodChoice choice = Exporter::chooseBuildMethod(project, config, runtime ? &*runtime : nullptr);
+        const auto [runtimeId, runtime, choice] = playerMethodOf(project, *project, config);
         // a development editor's missing runtime this computer cannot build (an Apple one off a Mac, a
         // Windows one off Windows): where it is built, and the source export that works here
         const std::string host = buildPlatformName(hostBuildPlatform());
@@ -1995,6 +2014,18 @@ void getBuildInfoTool(const CallPtr& call) {
         Json item = {{"name", entry.name}, {"platform", entry.readable ? buildPlatformName(entry.profile.platform) : ""},
                      {"active", buildprofiles::find({entry}, activeProfile) != nullptr}, {"readable", entry.readable}};
         if (!entry.readable) item["error"] = entry.error;
+        // platforms[] is of a build without a profile: what this one's own settings make of it
+        std::string error;
+        if (const std::shared_ptr<Project> settings = entry.readable ? settingsOfProfile(*project, entry.name, error) : nullptr) {
+            ExportConfig config;
+            config.mode = ExportMode::Player;
+            if (applyBuildProfile(*project, entry.name, config, error)) {
+                const BuildMethodChoice choice = playerMethodOf(project, *settings, config).choice;
+                item["method"] = buildMethodName(choice.method);
+                item["compile_reasons"] = choice.reasons;
+            }
+        }
+        if (!error.empty()) item["error"] = error;
         profiles.push_back(item);
     }
     data["profiles"] = profiles;
@@ -2995,15 +3026,7 @@ bool runDataFolder(Project* project, const fs::path& exe, fs::path& dataDir, std
     }
     if (identifier.empty()) {
         // a compiled game, or a prebuilt one whose game.json is in its pack
-        std::shared_ptr<Project> settings;
-        std::vector<BuildWarning> warnings;
-        if (profileName.empty()) {
-            settings = resolveBuildSettings(*project, nullptr, warnings, error);
-        } else {
-            BuildProfile profile;
-            if (buildprofiles::load(project->getProjectPath(), profileName, profile, error))
-                settings = resolveBuildSettings(*project, &profile, warnings, error);
-        }
+        const std::shared_ptr<Project> settings = settingsOfProfile(*project, profileName, error);
         if (!settings) {
             error = "bundles: the settings this game was built with do not resolve (" + error + "): build it again with build_project.";
             return false;

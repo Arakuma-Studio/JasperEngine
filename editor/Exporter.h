@@ -1178,8 +1178,10 @@ namespace jasperengine::editor {
         ExportResult getResult() const;
         // R5: Prebuilt unless the project has C++ script sources, a ProjectBuild.cmake, capacities
         // above the player's, a feature the player lacks, or the user forced Compile. `player`
-        // may be null (no runtime installed: the capacities are the engine defaults)
-        static BuildMethodChoice chooseBuildMethod(Project* project, const ExportConfig& config, const PlayerInfo* player);
+        // may be null (no runtime installed: the capacities are the engine defaults). `settings`: a Build Profile's
+        // (resolveBuildSettings), whose native needs the build has; none: the project's
+        static BuildMethodChoice chooseBuildMethod(Project* project, const ExportConfig& config, const PlayerInfo* player,
+                                                   const Project* settings = nullptr);
         // the runtime id a Player build of this config uses
         static std::string playerIdFor(const ExportConfig& config, bool development);
         // S102: what a compiled build of `project` for that target would ask of the engine libraries,

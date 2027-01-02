@@ -170,7 +170,7 @@ namespace {
 
 }
 
-editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, const ExportConfig& cfg, const PlayerInfo* playerInfo) {
+editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, const ExportConfig& cfg, const PlayerInfo* playerInfo, const Project* settings) {
     BuildMethodChoice choice;
     const std::string appName = proj->getName().empty() ? "jasperengine-project" : toIdentifier(proj->getName());
     // (a) C++ scripts: what a script directory compiles (Generator::writeSourceFiles)
@@ -216,7 +216,7 @@ editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, con
         choice.reasons.push_back("player " + playerInfo->id + " holds fixed array capacities (built before " +
                                  "they were removed): use a player of this editor's version");
     // (d) native plugins and settings the player cannot carry (NativeNeeds: the rest is carried)
-    const NativeNeeds native = nativeNeedsFor(*proj, cfg.platform, playerInfo);
+    const NativeNeeds native = nativeNeedsFor(settings ? *settings : *proj, cfg.platform, playerInfo);
     choice.reasons.insert(choice.reasons.end(), native.compileReasons.begin(), native.compileReasons.end());
     choice.carried = native.carried;
     choice.nativeWarnings = native.mockWarnings;
@@ -339,7 +339,7 @@ void editor::Exporter::runPlayerBuild() {
     }
 
     resolvePlayer();
-    BuildMethodChoice choice = chooseBuildMethod(project, config, player.get());
+    BuildMethodChoice choice = chooseBuildMethod(project, config, player.get(), settings);
     // Auto without the player runtime: a build this computer can compile is made from source
     // (an engine checkout, or a release editor before its runtimes are downloaded), else the
     // missing runtime is the error below

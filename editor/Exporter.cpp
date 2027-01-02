@@ -1354,7 +1354,7 @@ bool editor::Exporter::isCompiledBuild() const {
     if (config.mode != ExportMode::Player) return true;
     BuildMethod method = config.method;
     if (method == BuildMethod::Auto) parseBuildMethod(settings->settings().getBuildMethod(), method);
-    return method == BuildMethod::Compile || (method == BuildMethod::Auto && chooseBuildMethod(project, config, nullptr).method == BuildMethod::Compile);
+    return method == BuildMethod::Compile || (method == BuildMethod::Auto && chooseBuildMethod(project, config, nullptr, settings).method == BuildMethod::Compile);
 }
 
 void editor::Exporter::keepCompiledBuild() {
