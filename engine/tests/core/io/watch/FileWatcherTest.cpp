@@ -365,6 +365,31 @@ TEST_P(FileWatcherTests, AFileStillBeingWrittenDuringARescanIsReportedOnce) {
     ASSERT_NO_FATAL_FAILURE(expectSaved(got, file, FileChangeKind::Added, size, size, {FileChangeKind::Added, FileChangeKind::Modified}));
 }
 
+// A file renamed and then written while the events were lost: the rescan finds the move at once, and its
+// new content like any other write
+TEST_P(FileWatcherTests, AFileMovedWithOtherBytesDuringARescanIsMovedThenModified) {
+    const fs::path from = dir.path / "a.lua", to = dir.path / "b.lua";
+    writeText(from, "one");
+    startWatching();
+    service.setSuppressDeliveryForTesting(true);
+    std::error_code ec;
+    fs::rename(from, to, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    writeText(to, "two, longer");
+    service.flush(hangGuard());   // the events so far are dropped
+    service.injectOverflowForTesting();
+    service.setSuppressDeliveryForTesting(false);
+    const std::vector<FileChange> got = collect(3);
+    ASSERT_EQ(got.size(), 3u) << fileWatcherDescribe(got);
+    EXPECT_EQ(got[0].kind, FileChangeKind::Rescan) << fileWatcherDescribe(got);
+    EXPECT_EQ(got[1].kind, FileChangeKind::Moved) << fileWatcherDescribe(got);
+    EXPECT_EQ(got[1].oldPath, from);
+    EXPECT_EQ(got[1].path, to);
+    EXPECT_EQ(got[2].kind, FileChangeKind::Modified) << fileWatcherDescribe(got);
+    EXPECT_EQ(got[2].path, to);
+    EXPECT_EQ(got[2].size, 11u);
+}
+
 // One rename brings the folder and everything in it, finished
 TEST_P(FileWatcherTests, AFolderMovedInFromOutsideBringsItsFiles) {
     WatchTempDir elsewhere;
