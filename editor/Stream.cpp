@@ -2949,6 +2949,9 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         root["dragThreshold"] = project->settings().getDragThreshold();
     if (project->settings().getLinuxTouch() != LinuxTouch::NotChosen)
         root["linuxTouch"] = project->settings().getLinuxTouch() == LinuxTouch::Touches ? "touches" : "mouse_click";
+    // Project Settings > Input > Mouse Delta, only when chosen: a file without it is an older project's
+    if (project->settings().isMouseDeltaDeclared())
+        root["mouseDelta"] = project->settings().isRawMouseDelta() ? "raw" : "canvas";
     if (project->settings().getFixedTimestep() != ProjectSettings::defaultFixedTimestep || project->settings().getMaximumDeltaTime() != ProjectSettings::defaultMaximumDeltaTime ||
         project->settings().getSmoothStartFrames() != 0) {
         YAML::Node time;
@@ -3495,6 +3498,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (web.oneStepPerWheelNotch) webNode["oneStepPerWheelNotch"] = *web.oneStepPerWheelNotch;
         if (web.maxPixelRatio) webNode["maxPixelRatio"] = *web.maxPixelRatio;
         if (web.canvasAntialiasing) webNode["canvasAntialiasing"] = *web.canvasAntialiasing;
+        if (web.memoryBudgetMB != defaultWeb.memoryBudgetMB) webNode["memoryBudgetMB"] = web.memoryBudgetMB;
         if (webNode.size() != 0) root["web"] = webNode;
     }
 
@@ -4032,6 +4036,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->settings().setDragThreshold(node["dragThreshold"].IsDefined() ? std::optional<float>(decodeFinite(node["dragThreshold"], 0.0f)) : std::nullopt);
         const std::string linuxTouch = node["linuxTouch"].IsDefined() ? node["linuxTouch"].as<std::string>("") : "";
         project->settings().setLinuxTouch(linuxTouch == "touches" ? LinuxTouch::Touches : linuxTouch == "mouse_click" ? LinuxTouch::MouseClick : LinuxTouch::NotChosen);
+        const std::string mouseDelta = node["mouseDelta"].IsDefined() ? node["mouseDelta"].as<std::string>("") : std::string();
+        project->settings().setRawMouseDelta(mouseDelta == "raw", mouseDelta == "raw" || mouseDelta == "canvas");
         const YAML::Node time = node["time"];
         const bool timeMap = time.IsDefined() && time.IsMap();
         // out of range (a hand edit): the default, as Project Settings > Time accepts no other
@@ -4811,6 +4817,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         if (webNode["maxPixelRatio"].IsDefined())
             web.maxPixelRatio = std::clamp(YamlNumbers::as<float>(webNode["maxPixelRatio"]), 1.0f, WebProjectSettings::PIXEL_RATIO_LIMIT);
         if (webNode["canvasAntialiasing"].IsDefined()) web.canvasAntialiasing = YamlNumbers::as<bool>(webNode["canvasAntialiasing"]);
+        if (webNode["memoryBudgetMB"].IsDefined()) web.memoryBudgetMB = std::min(YamlNumbers::as<unsigned int>(webNode["memoryBudgetMB"]), WebProjectSettings::maxMemoryBudgetMB);
     }
 
     if (node["linux"] && node["linux"].IsMap()) {

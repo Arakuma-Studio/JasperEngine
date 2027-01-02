@@ -497,8 +497,11 @@ TEST(AnimationLayersEditor, SetPropertiesValuesAndRefusals) {
     animationLayersWriteAll(animationLayersAssets() / "anim/bad.mask", "{\"format\": \"jasperengine.mask\",,}");
     EXPECT_FALSE(animationLayersApply(s, Json{{"animationplayer", {{"layers[1].mask", "assets/anim/bad.mask"}}}}, error));
     EXPECT_NE(error.find("does not load"), std::string::npos) << error;
-    EXPECT_FALSE(animationLayersApply(s, Json{{"animationplayer", {{"layers[1].maskGuid", MASK_GUID}}}}, error));
+    // (the GUID it has is no change)
+    EXPECT_FALSE(animationLayersApply(s, Json{{"animationplayer", {{"layers[1].maskGuid", "99992222333344445555666677778888"}}}}, error));
     EXPECT_NE(error.find("read-only"), std::string::npos) << error;
+    EXPECT_TRUE(animationLayersApply(s, Json{{"animationplayer", {{"layers[1].maskGuid", MASK_GUID}}}}, error)) << error;
+    EXPECT_EQ(s.player().layers[1].maskGuid, MASK_GUID);
     EXPECT_FALSE(animationLayersApply(s, Json{{"animationplayer", {{"clips", Json::array({Json{{"clip", "assets/anim/walk.anim"}, {"layer", 5}}})}}}}, error));
     EXPECT_NE(error.find("add the layer first"), std::string::npos) << error;
 

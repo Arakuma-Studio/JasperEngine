@@ -81,10 +81,10 @@ namespace jasperengine::editor {
         // a source export's Android Studio project written into targetDir (its workspaces/ and
         // platform/ copied there first); the export's error on failure
         static bool writeAndroidProjectSettings(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error,
-                                                bool development = false) {
+                                                bool development = false, Project* settings = nullptr) {
             exporter.project = project;
             // the settings an export reads (startExport sets them: the project, or a Build Profile's snapshot)
-            exporter.settings = project;
+            exporter.settings = settings ? settings : project;
             exporter.config.mode = ExportMode::SourceCode;
             exporter.config.targetDir = targetDir;
             exporter.config.developmentBuild = development;
@@ -96,9 +96,9 @@ namespace jasperengine::editor {
         // a prebuilt macOS build's bundle finished in stagingDir (a placeholder player staged there first, as the
         // runtime's is): bundle is the .app; the export's error on failure
         static bool finalizeMacOS(Exporter& exporter, Project* project, const std::filesystem::path& stagingDir, std::filesystem::path& bundle,
-                                  std::string& error) {
+                                  std::string& error, Project* settings = nullptr) {
             exporter.project = project;
-            exporter.settings = project;
+            exporter.settings = settings ? settings : project;
             exporter.stagingDir = stagingDir;
             bundle = stagingDir / (exporter.getAppName() + ".app");
             std::filesystem::create_directories(bundle / "Contents" / "MacOS");
@@ -109,11 +109,11 @@ namespace jasperengine::editor {
         }
 
         // a player build's cycle limits (Quality > Shader Cost > When Over Budget): "<code> <message>" of each warning, and
-        // the error of a build it stops
+        // the error of a build it stops. `settings`: a Build Profile's, none: the project's
         static bool checkShaderBudgets(Exporter& exporter, Project* project, BuildPlatform platform, std::vector<std::string>& warnings,
-                                       std::string& error) {
+                                       std::string& error, Project* settings = nullptr) {
             exporter.project = project;
-            exporter.settings = project;
+            exporter.settings = settings ? settings : project;
             exporter.config.mode = ExportMode::Player;
             exporter.config.platform = platform;
             exporter.resetResult();
@@ -136,9 +136,10 @@ namespace jasperengine::editor {
         }
 
         // what a prebuilt iOS build stages its Xcode project with, and the warnings it gave
-        static platform::IosProjectSettings iosProjectSettings(Exporter& exporter, Project* project, std::vector<BuildWarning>& warnings) {
+        static platform::IosProjectSettings iosProjectSettings(Exporter& exporter, Project* project, std::vector<BuildWarning>& warnings,
+                                                               Project* settings = nullptr) {
             exporter.project = project;
-            exporter.settings = project;
+            exporter.settings = settings ? settings : project;
             exporter.config.platform = BuildPlatform::IOS;
             exporter.resetResult();
             platform::IosProjectSettings values = exporter.iosProjectSettings();
@@ -146,9 +147,9 @@ namespace jasperengine::editor {
             return values;
         }
         // the version resource of a prebuilt Windows build's executable
-        static platform::WindowsVersionInfo windowsVersionInfo(Exporter& exporter, Project* project) {
+        static platform::WindowsVersionInfo windowsVersionInfo(Exporter& exporter, Project* project, Project* settings = nullptr) {
             exporter.project = project;
-            exporter.settings = project;
+            exporter.settings = settings ? settings : project;
             return exporter.windowsVersionInfo();
         }
         // what an iOS or macOS build, prebuilt or a source export, warns about its identifier
@@ -188,9 +189,9 @@ namespace jasperengine::editor {
         // a source export's Xcode workspace written into targetDir (its workspaces/xcode copied there
         // first); the export's error on failure
         static bool writeAppleProjectSettings(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error,
-                                              bool development = false) {
+                                              bool development = false, Project* settings = nullptr) {
             exporter.project = project;
-            exporter.settings = project;
+            exporter.settings = settings ? settings : project;
             exporter.config.mode = ExportMode::SourceCode;
             exporter.config.targetDir = targetDir;
             exporter.config.developmentBuild = development;
@@ -308,6 +309,63 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // what an export of `mode` takes from the build's settings where its caller names nothing
+        static ExportConfig takenBuildSettings(Project* project, Project* settings, ExportMode mode) {
+            Exporter exporter;
+            exporter.project = project;
+            exporter.settings = settings;
+            exporter.config.mode = mode;
+            exporter.takeBuildSettings();
+            return exporter.config;
+        }
+
+        static bool includesTests(Project* project, Project* settings) {
+            Exporter exporter;
+            exporter.project = project;
+            exporter.settings = settings;
+            return exporter.includesTests();
+        }
+
+        // the game.json of a player build for `platform` that cooked no scene, its start scene named
+        static void gameConfig(Project* project, Project* settings, BuildPlatform platform, player::PlayerConfig& game) {
+            Exporter exporter;
+            exporter.project = project;
+            exporter.settings = settings;
+            exporter.config.mode = ExportMode::Player;
+            exporter.config.platform = platform;
+            exporter.config.startSceneId = 1;
+            exporter.fillGameConfig(game);
+        }
+
+        // the web page's and the Linux desktop entry's values of a source export, written into targetDir
+        static bool writeExportSettingsScript(Project* project, Project* settings, const std::filesystem::path& targetDir, std::string& error) {
+            Exporter exporter;
+            exporter.project = project;
+            exporter.settings = settings;
+            exporter.config.mode = ExportMode::SourceCode;
+            exporter.config.targetDir = targetDir;
+            std::string cmake;
+            const bool ok = exporter.writeExportSettingsScript(cmake);
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
+        // the Build Report of a finished release player build for `platform` whose files are in outputDir: its budgets, and
+        // whether the build goes on
+        static bool reportBudgets(Project* project, Project* settings, BuildPlatform platform, const std::filesystem::path& outputDir, ExportResult& result) {
+            Exporter exporter;
+            exporter.project = project;
+            exporter.settings = settings;
+            exporter.config.mode = ExportMode::Player;
+            exporter.config.platform = platform;
+            exporter.config.assetsDir = project->getAssetsPath();
+            exporter.resetResult();
+            exporter.measureBuildEngine(outputDir);
+            const bool ok = exporter.writeBuildReport(outputDir, "prebuilt");
+            result = exporter.getResult();
+            return ok;
+        }
+
         // whether a player build whose method the settings choose compiles
         static bool compiles(Project* project, Project* settings) {
             Exporter exporter;
@@ -421,10 +479,11 @@ namespace jasperengine::editor {
             return ok;
         }
 
-        // the shared compile tree (S33 R8) of a Desktop build of `project` compiling `modules` (S102 D7)
-        static std::filesystem::path sharedBuildCacheDir(Exporter& exporter, Project* project, const std::vector<std::string>& modules) {
+        // the shared compile tree (S33 R8) of a Desktop build of `project` compiling `modules` (S102 D7; none: what the settings allow)
+        static std::filesystem::path sharedBuildCacheDir(Exporter& exporter, Project* project, const std::vector<std::string>& modules,
+                                                         Project* settings = nullptr) {
             exporter.project = project;
-            exporter.settings = project;
+            exporter.settings = settings ? settings : project;
             exporter.config.mode = ExportMode::Desktop;
             exporter.prebuiltModules = modules;
             return exporter.getSharedBuildCacheDir();

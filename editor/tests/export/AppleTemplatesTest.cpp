@@ -274,6 +274,35 @@ TEST(AppleTemplates, DevelopmentXcodeBuildsHaveTheRemoteConsole) {
     }
 }
 
+// The network entitlements of the macOS App Sandbox follow the game's code, not an earlier export's the project holds or
+// links to: its engine sources use UDP and HTTP, so such a game got both (red before). A folder without an export's
+// marker file is the game's own, whatever it holds (AndroidProject.AnEarlierExportsCodeAddsNoPermission has the cases)
+TEST(AppleTemplates, AnEarlierExportsCodeAddsNoNetworkEntitlement) {
+    for (const bool exported : {true, false}) {
+        SCOPED_TRACE(exported ? "an export" : "the game's own folder");
+        jasperengine::test::TestTempDir dir("apple-export-entitlements");
+        const fs::path folder = dir / "game" / "assets" / "old_export";
+        jasperengine::test::TestTempDir::write(folder / "core" / "net" / "Network.cpp", "#include \"net/Http.h\"\nauto transport = SocketTransport::Udp;\n");
+        if (exported) jasperengine::test::TestTempDir::write(folder / "jasperengine.py", "#");
+        std::ofstream(dir / "game" / "project.yaml") << "name: Net\nassetsDir: assets\nluaDir: assets\n";
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir / "game", false));
+        const fs::path target = dir / "export", entitlements = target / "platform/apple/macos/JasperEngine_macOS.entitlements";
+        fs::create_directories(target / "workspaces");
+        fs::copy(repo / "engine/workspaces/xcode", target / "workspaces" / "xcode", fs::copy_options::recursive);
+        fs::create_directories(target / "project" / "assets");
+        fs::create_directories(entitlements.parent_path());
+        fs::copy_file(repo / "engine/platform/apple/macos/JasperEngine_macOS.entitlements", entitlements);
+        Exporter exporter;
+        std::string error;
+        ASSERT_TRUE(ExporterTestAccess::writeAppleProjectSettings(exporter, &project, target, error)) << error;
+        const std::string text = readTemplateFile(entitlements);
+        for (const char* key : {"com.apple.security.network.client", "com.apple.security.network.server"})
+            EXPECT_EQ(text.find(key) != std::string::npos, !exported) << key;
+    }
+}
+
 // Player > Microphone Usage Description: a game that declares microphone use gets the usage string in
 // both apps' Info.plist, the macOS App Sandbox's audio-input entitlement and the iOS session bridge
 // compiled in its iOS app; an undeclared one gets none of them, also after a declared export in the

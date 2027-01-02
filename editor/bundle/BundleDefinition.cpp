@@ -5,6 +5,7 @@
 
 #include "Project.h"
 #include "asset/Guid.h"
+#include "io/watch/SharedFileReader.h"
 #include "util/AssetDatabase.h"
 #include "util/BuildGlob.h"
 #include "util/FileUtils.h"
@@ -15,9 +16,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
-#include <fstream>
 #include <set>
-#include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -198,16 +197,14 @@ bool BundleFile::parse(const std::string& text, BundleDefinition& out, std::stri
 }
 
 bool BundleFile::read(const fs::path& file, BundleDefinition& out, std::string& error, bool* newer) {
-    std::ifstream stream(file, std::ios::binary);
-    if (!stream) {
+    std::string text;
+    if (!SharedFileReader::readAll(file, text)) {
         error = "cannot be read";
         if (newer) *newer = false;
         return false;
     }
-    std::ostringstream text;
-    text << stream.rdbuf();
     out.name = FileUtils::pathToUtf8(file.stem());
-    return parse(text.str(), out, error, newer);
+    return parse(text, out, error, newer);
 }
 
 std::string BundleFile::encode(const BundleDefinition& bundle) {

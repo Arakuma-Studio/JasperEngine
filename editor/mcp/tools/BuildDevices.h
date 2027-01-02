@@ -34,6 +34,9 @@ namespace jasperengine::editor::mcp::builddevice {
         platform::DeployResult result;
     };
 
+    // The lowest Android version a build takes: the project's Min SDK, or its Build Profile's ("": none)
+    unsigned int minSdkOf(Project& project, const std::string& profileName);
+
     // The run on `device` of a build of `config` (Build Settings' and resolve's): the APK's ABI, the
     // player identity and patch or full install (R6); nullptr with the error naming the fix
     std::shared_ptr<BuildDeploy> prepare(Project* project, const ExportConfig& config, const platform::RunDevice& device,

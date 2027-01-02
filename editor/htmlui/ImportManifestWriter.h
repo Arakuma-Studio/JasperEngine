@@ -40,6 +40,8 @@ namespace jasperengine::editor::htmlui {
         static std::string nowIso8601();
 
     private:
+        // what add() and remove() start from; false when the file is there and can't be read whole
+        bool readForEdit(compat::ImportManifest& manifest, std::string* error) const;
         bool write(const compat::ImportManifest& manifest, std::string* error);
 
         std::filesystem::path assetsDir;

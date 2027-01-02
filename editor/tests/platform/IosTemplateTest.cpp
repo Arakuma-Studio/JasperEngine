@@ -8,6 +8,7 @@
 #include "support/TestTempDir.h"
 
 #include "Exporter.h"
+#include "io/watch/SharedFileReader.h"
 #include "platform/IosProject.h"
 #include "util/PlatformRules.h"
 #include "util/PngWriter.h"
@@ -99,6 +100,13 @@ TEST(IosTemplate, OrientationsFromPresentation) {
     EXPECT_EQ(plist.find("<key>UIRequiresFullScreen</key>"), plist.rfind("<key>UIRequiresFullScreen</key>"));
     // the markers are still filled
     EXPECT_EQ(plist.find("{{"), std::string::npos) << plist;
+
+    // a file of it that cannot be read whole is not written back as its first part
+    const fs::path staged = settings.projectDir / "Info.plist";
+    setReadFaultInjector([staged](const fs::path& path, uint64_t) { return path == staged; });
+    EXPECT_FALSE(platform::stageIosProject(settings, error));
+    setReadFaultInjector(nullptr);
+    EXPECT_NE(error.find("cannot read "), std::string::npos) << error;
 }
 
 // Red before: a prebuilt iOS game never hid the home indicator and stayed at 60 Hz, whatever the settings said

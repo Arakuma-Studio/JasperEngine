@@ -14,15 +14,14 @@
 #include "htmlui/compat/CompatApi.h"
 #include "htmlui/compat/Hash.h"
 #include "htmlui/compat/UrlResolver.h"
+#include "io/watch/SharedFileReader.h"
 
 #include "yaml-cpp/yaml.h"
 #include "util/FileUtils.h"
 
 #include <algorithm>
-#include <fstream>
 #include <mutex>
 #include <set>
-#include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor::htmlui;
@@ -35,13 +34,7 @@ namespace fs = std::filesystem;
 namespace {
 
     bool readFile(const fs::path& path, std::string& content){
-        std::ifstream file(path, std::ios::binary);
-        if (!file)
-            return false;
-        std::ostringstream stream;
-        stream << file.rdbuf();
-        content = stream.str();
-        return true;
+        return SharedFileReader::readAll(path, content);
     }
 
     struct CollectorState {
@@ -351,13 +344,23 @@ void jasperengine::editor::htmlui::setReferenceCollector(ReferenceCollector coll
     collectorState().collector = std::move(collector);
 }
 
-std::vector<DiscoveredReference> jasperengine::editor::htmlui::discoverRemoteReferences(const ImportTarget& target, const std::string& assetPath){
+std::vector<DiscoveredReference> jasperengine::editor::htmlui::discoverRemoteReferences(const ImportTarget& target, const std::string& assetPath,
+                                                                                          std::string* unreadable){
     ReferenceCollector collector;
     {
         std::lock_guard<std::mutex> lock(collectorState().mutex);
         collector = collectorState().collector;
     }
-    const compat::FileAccess files = target.fileAccess();
+    compat::FileAccess files = target.fileAccess();
+    if (unreadable){
+        files.read = [read = files.read, exists = files.exists, unreadable](const std::string& path, std::string& content){
+            if (read(path, content))
+                return true;
+            if (unreadable->empty() && exists(path))
+                *unreadable = path;
+            return false;
+        };
+    }
     const std::vector<compat::RemoteReference> references = collector ? collector(assetPath, files)
                                                                       : compat::collectRemoteReferences(assetPath, files);
 

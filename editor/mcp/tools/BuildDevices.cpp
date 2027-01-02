@@ -7,6 +7,7 @@
 #include "Out.h"
 #include "Platform.h"
 #include "Project.h"
+#include "buildprofile/BuildProfile.h"
 #include "mcp/McpContext.h"
 #include "mcp/McpServer.h"
 #include "platform/AndroidPackager.h"
@@ -152,15 +153,23 @@ namespace {
 
 }
 
+unsigned int builddevice::minSdkOf(Project& project, const std::string& profileName) {
+    std::string ignored;
+    const std::shared_ptr<Project> settings = settingsOfProfile(project, profileName, ignored);
+    return std::max((settings ? *settings : project).settings().getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR);
+}
+
 std::shared_ptr<builddevice::BuildDeploy> builddevice::prepare(Project* project, const ExportConfig& config, const RunDevice& device,
                                                                 std::optional<bool> patch, std::string& error) {
     const BuildPlatform platform = config.platform;
-    const bool development = config.developmentBuild || project->settings().isDevelopmentBuild();
+    const std::shared_ptr<Project> settings = settingsOfProfile(*project, config.buildProfile, error);
+    if (!settings) return nullptr;
+    const bool development = config.developmentBuild || settings->settings().isDevelopmentBuild();
     auto deploy = std::make_shared<BuildDeploy>();
     deploy->device = device;
     deploy->headless = runHeadless();
     if (platform == BuildPlatform::Android) {
-        deploy->androidAbi = chooseAbi(device, project->settings().getAndroidProjectSettings(), error);
+        deploy->androidAbi = chooseAbi(device, settings->settings().getAndroidProjectSettings(), error);
         if (deploy->androidAbi.empty()) return nullptr;
     }
     const PlayerIdentity identity = identityOf(config, development);
@@ -188,7 +197,7 @@ void builddevice::resolve(const CallPtr& call, Project* project, const ExportCon
                    buildPlatformName(hostBuildPlatform()) + ", android, ios or web.");
         return;
     }
-    const unsigned int minSdk = std::max(project->settings().getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR);
+    const unsigned int minSdk = minSdkOf(*project, config.buildProfile);
     struct Probe {
         std::atomic<bool> done{false};
         std::vector<RunDevice> devices;

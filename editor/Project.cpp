@@ -54,6 +54,7 @@
 #include "component/PrefabComponent.h"
 #include "io/watch/LinkedFolders.h"
 #include "io/watch/FileWatcher.h"
+#include "io/watch/SharedFileReader.h"
 #include "diag/HangWatchdog.h"
 #include "diag/Journal.h"
 #include "util/ProjectChecks.h"
@@ -7955,6 +7956,7 @@ void editor::Project::Impl::resetEngineConfigs(bool executeViewChanged) {
     Engine::setMaxDeltatime(static_cast<float>(ProjectSettings::defaultMaximumDeltaTime));
     Engine::setSmoothStartFrames(0);
     Engine::setCallTouchInMouseEvent(false);
+    Input::setRawMouseDelta(false);
     // a game's VisualEffect.reduceFlashing lasts as long as its Play
     VisualEffect::setReduceFlashing(ProjectSettings::defaultVfxReduceFlashing);
     Engine::setSimulationHeld(false);
@@ -8091,6 +8093,8 @@ void editor::Project::Impl::resetConfigs() {
     simulateTouchFromMouse = false;
     dragThreshold.reset();
     linuxTouch = LinuxTouch::NotChosen;
+    rawMouseDelta = false;
+    mouseDeltaDeclared = false;
     fixedTimestep = ProjectSettings::defaultFixedTimestep;
     maximumDeltaTime = ProjectSettings::defaultMaximumDeltaTime;
     smoothStartFrames = 0;
@@ -8987,6 +8991,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
         TextureProjectSettings newTextures = facade().settings().getTextureSettings();
         newTextures.lowMemoryFallback = TextureProjectSettings::newProjectLowMemoryFallback;
         facade().settings().setTextureSettings(newTextures);
+        // and with a mouse look that is the same in every window (old files keep Canvas Units)
+        facade().settings().setRawMouseDelta(true);
         // PlayerPrefs are the project's (.jasperengine/user/rundata): read from the new one
         UserSettingsStore::instance().unload();
         // and the SaveGame slots (rundata/saves): the store flushes and opens the new folder
@@ -9405,13 +9411,11 @@ bool editor::Project::writeVersionControlMetadata() {
         std::optional<std::string> existing;
         std::error_code ec;
         if (fs::exists(target, ec)) {
-            std::ifstream fin(target, std::ios::binary);
-            if (!fin) {
+            if (!SharedFileReader::readAll(target, existing.emplace())) {
                 Out::error("Failed to read %s", target.string().c_str());
                 success = false;
                 continue;
             }
-            existing = std::string(std::istreambuf_iterator<char>(fin), std::istreambuf_iterator<char>());
         }
         std::string content;
         if (vcsfiles::refresh(existing, file.second, file.first, content) == vcsfiles::Refresh::LeaveAlone) {
@@ -14211,6 +14215,7 @@ void editor::Project::Impl::runPlayStartup(const std::shared_ptr<PlaySession>& s
                 Engine::setCallTouchInMouseEvent(simulateTouchFromMouse);
                 Screen::setKeyboardAvoidance(uiKeyboardAvoidance.value_or(false));
                 Input::dragThreshold = dragThreshold.value_or(0.0f);
+                Input::setRawMouseDelta(rawMouseDelta);
                 // Visual Effects > Reduce Flashing, as a game's start sets it (VFX R35)
                 VisualEffect::setReduceFlashing(vfxReduceFlashing);
                 // runtime-made textures of the game start with the Default Filter Mode (S42 R3);

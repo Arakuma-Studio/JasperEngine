@@ -7,6 +7,7 @@
 #include "TitleRuntimeResources.h"
 #include "command/type/SetAssetMetaCmd.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 #include "titleart/TitleArtHash.h"
 
 #include "hb.h"
@@ -15,7 +16,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <fstream>
 #include <iterator>
 #include <set>
 
@@ -187,13 +187,6 @@ namespace {
         return out;
     }
 
-    bool readFile(const fs::path& path, std::vector<uint8_t>& out) {
-        std::ifstream file(path, std::ios::binary);
-        if (!file) return false;
-        out.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-        return !out.empty();
-    }
-
     // glyph count and family of a font that is about to ship
     void describe(const std::vector<uint8_t>& bytes, int faceIndex, TitleSubsetResult& result) {
         Blob blob(blobOf(bytes));
@@ -311,7 +304,7 @@ TitleSubsetResult TitleFontSubsetter::subset(const TitleSubsetRequest& request) 
         : cacheDir / (fontHash + "-" + std::to_string(request.faceIndex) + "-" + set.hash() + (rename ? "-r" : "") + "-v" +
                       SUBSET_OPTIONS_VERSION + ".font");
     std::error_code ec;
-    if (!cached.empty() && fs::is_regular_file(cached, ec) && readFile(cached, result.bytes)) {
+    if (!cached.empty() && fs::is_regular_file(cached, ec) && SharedFileReader::readAll(cached, result.bytes) && !result.bytes.empty()) {
         result.ok = true;
         result.cached = true;
         result.renamed = rename;

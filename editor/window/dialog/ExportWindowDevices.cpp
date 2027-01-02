@@ -85,7 +85,7 @@ void ExportWindow::pollRunDevices(bool force) {
     m_lastDeviceProbe = now;
     m_deviceProbe = std::make_unique<DeviceProbe>();
     m_deviceProbe->platform = platform;
-    const unsigned int minSdk = m_project ? std::max(m_project->settings().getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR) : 0;
+    const unsigned int minSdk = m_project ? mcp::builddevice::minSdkOf(*m_project, m_profiles.selectedName()) : 0;
     DeviceProbe* probe = m_deviceProbe.get();
     probe->thread = jasperengine::thread::spawnNamed("je-device-probe", [probe, platform, minSdk]() {
         probe->devices = platform::probeDevices(platform, minSdk);
@@ -143,7 +143,7 @@ void ExportWindow::refreshPatchState() {
     ExportConfig config;
     config.platform = platform;
     config.graphicBackend = m_profiles.hasSelection() ? std::string() : playerBackend();
-    config.developmentBuild = m_project->settings().isDevelopmentBuild();
+    config.buildProfile = m_profiles.selectedName();
     std::string error;
     const std::shared_ptr<mcp::builddevice::BuildDeploy> deploy = mcp::builddevice::prepare(m_project, config, *device, true, error);
     if (!deploy) {

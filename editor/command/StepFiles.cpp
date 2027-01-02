@@ -5,6 +5,8 @@
 
 #include "DocumentFile.h"
 #include "asset/AssetFileWrite.h"
+#include "io/watch/SharedFileReader.h"
+#include "util/FileUtils.h"
 
 #include <algorithm>
 #include <cctype>
@@ -37,6 +39,19 @@ namespace {
         return text && *text == bytes;
     }
 
+}
+
+bool editor::readStepText(const fs::path& file, std::optional<std::string>& text, std::string& error) {
+    text.reset();
+    std::error_code ec;
+    if (fs::status(file, ec).type() == fs::file_type::not_found) return true;
+    std::string bytes;
+    if (!SharedFileReader::readAll(file, bytes)) {
+        error = FileUtils::pathToGenericUtf8(file) + " cannot be read whole, so it is left as it is";
+        return false;
+    }
+    text = std::move(bytes);
+    return true;
 }
 
 std::vector<fs::path> editor::changedStepFiles(const std::vector<StepFile>& files) {

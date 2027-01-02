@@ -153,7 +153,8 @@ namespace jasperengine::editor::htmlui {
     // agree on what is remote. Unique by normalized URL, in order of appearance.
     using ReferenceCollector = std::function<std::vector<compat::RemoteReference>(const std::string& assetPath,
                                                                                  const compat::FileAccess& files)>;
-    std::vector<DiscoveredReference> discoverRemoteReferences(const ImportTarget& target, const std::string& assetPath);
+    // `unreadable`: the first file it needed that is there and can't be read whole (the list lacks its references).
+    std::vector<DiscoveredReference> discoverRemoteReferences(const ImportTarget& target, const std::string& assetPath, std::string* unreadable = nullptr);
     // Tests: the collector discovery uses (an empty function restores compat::collectRemoteReferences)
     void setReferenceCollector(ReferenceCollector collector);
 

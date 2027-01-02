@@ -13,6 +13,7 @@ foliageQuality:
   web: medium
 dragThreshold: 1.3
 linuxTouch: touches
+mouseDelta: raw
 htmlUiMsaaSamples: 0
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
@@ -46,7 +47,7 @@ web:
   oneStepPerWheelNotch: true
   maxPixelRatio: 2
   canvasAntialiasing: false
-startSceneId: 1351192798
+startSceneId: 3316123496
 loading:
   asyncLoading: true
 saveLocation: user_folder
@@ -65,4 +66,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: b7c8675f05ebb6b05bc73b06ea1ba136
+    filepathGuid: c063432a30cff7c6aabeb318834aeb70

@@ -3,6 +3,7 @@
 
 #include "ModelCooker.h"
 
+#include "io/watch/SharedFileReader.h"
 #include "model/GltfDocument.h"
 #include "model/LightmapUnwrap.h"
 #include "model/ModelSourceDecode.h"
@@ -2439,8 +2440,10 @@ namespace {
                 return false;
             }
             // a file the cook cannot rewrite safely ships as it is
-            std::ifstream in(request.source, std::ios::binary);
-            glb.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            if (!SharedFileReader::readAll(request.source, glb)){
+                error = request.assetPath + " cannot be read whole";
+                return false;
+            }
             record.passThrough = true;
             record.diskBytes = glb.size();
             record.requiredExtensions = record.sourceExtensions;

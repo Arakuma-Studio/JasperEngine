@@ -40,7 +40,10 @@ namespace jasperengine::editor {
 
     namespace fs = std::filesystem;
 
+    struct PlatformDefaultValues;   // project/PlatformDefaultValues.h
+
     class ProjectSettingsWindow {
+        friend struct ProjectSettingsWindowTestAccess;   // tests only
     private:
         bool m_isOpen = false;
         Project* m_project = nullptr;
@@ -78,8 +81,9 @@ namespace jasperengine::editor {
         // the shadow quality tier of each platform (Engine::Platform order), as ShadowTier ints
         int m_shadowTiers[6] = {2, 0, 1, 0, 2, 2};
         int m_shadowMemoryMiB[6] = {};
-        // Quality > Platform Defaults the rows it moves were read with
-        PlatformDefaultsMode m_platformDefaults = PlatformDefaultsMode::PER_PLATFORM;
+        // Quality > Platform Defaults and the rows it moves, as they were last read: a row that shows another value was
+        // edited here
+        std::shared_ptr<const PlatformDefaultValues> m_platformValues;
         // T3 R40: Project Settings > Graphics > Terrain
         int m_terrainTiers[6] = {0, 0, 0, 0, 0, 0};
         bool m_shipAllTerrainTiers = false;
@@ -164,6 +168,7 @@ namespace jasperengine::editor {
         bool m_simulateTouchFromMouse = false;
         std::optional<float> m_dragThreshold;   // nothing: not chosen (no key in project.yaml)
         LinuxTouch m_linuxTouch = LinuxTouch::NotChosen;
+        bool m_rawMouseDelta = false;
         GamepadCursorSettings m_gamepadCursor;
         char m_gamepadCursorGraphic[512] = {};
         std::vector<fs::path> m_inputActionsFiles;
@@ -232,6 +237,7 @@ namespace jasperengine::editor {
         bool m_webOneStepPerWheelNotch = true;
         float m_webMaxPixelRatio = 1.0f;
         bool m_webCanvasAntialiasing = false;
+        int m_webMemoryBudgetMB = 0;
         bool m_webHideEmscriptenUI = false;
         char m_linuxApplicationNameBuffer[256] = {0};
         char m_linuxCommentBuffer[512] = {0};

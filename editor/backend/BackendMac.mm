@@ -95,6 +95,9 @@ struct MacBackendData {
     MouseMode gameMouseMode = MouseMode::NORMAL;
     double virtualMouseX = 0.0;
     double virtualMouseY = 0.0;
+    // the captured mouse's movement the game has not had yet (holdGamePointer)
+    double gameLookX = 0.0;
+    double gameLookY = 0.0;
     double rawMouseX = 0.0;
     double rawMouseY = 0.0;
     double framePeriod = 1.0 / 60.0;
@@ -256,6 +259,7 @@ void captureEditorCursor() {
     backend->virtualMouseY = io.MousePos.y > -FLT_MAX
         ? io.MousePos.y : backend->view.bounds.size.height * 0.5;
     backend->rawMouseX = backend->rawMouseY = 0.0;
+    backend->gameLookX = backend->gameLookY = 0.0;
     WindowMac::setCursorCaptured(true, true);
     WindowMac::setCursorHidden(true);
     backend->gameCursorHidden = true;
@@ -266,10 +270,12 @@ void applyRelativeMouseData() {
         if (backend) backend->rawMouseX = backend->rawMouseY = 0.0;
         return;
     }
-    backend->virtualMouseX += backend->rawMouseX;
+    // a game's captured mouse leaves ImGui's pointer in the Game view (holdGamePointer)
+    const bool gameLook = backend->gameMouseMode == MouseMode::CAPTURED && !backend->mouseControlSuspended;
+    (gameLook ? backend->gameLookX : backend->virtualMouseX) += backend->rawMouseX;
     // A move event's deltaY comes from the CGEvent delta, which points down
     // like ImGui's coordinates (unlike scrollingDeltaY).
-    backend->virtualMouseY += backend->rawMouseY;
+    (gameLook ? backend->gameLookY : backend->virtualMouseY) += backend->rawMouseY;
     backend->rawMouseX = backend->rawMouseY = 0.0;
 
     // imgui_impl_osx posts an absolute position per move event, frozen at the
@@ -1327,6 +1333,16 @@ void editor::Backend::setMouseMode(MouseMode mode) {
     }
 }
 
+bool editor::Backend::holdGamePointer(ImVec2 at, ImVec2& moved) {
+    if (!backend || !WindowMac::isCursorCaptured() || backend->gameMouseMode != MouseMode::CAPTURED || backend->mouseControlSuspended) return false;
+    moved = ImVec2(static_cast<float>(backend->gameLookX), static_cast<float>(backend->gameLookY));
+    backend->gameLookX = backend->gameLookY = 0.0;
+    // (applyRelativeMouseData gives it to ImGui before the next frame)
+    backend->virtualMouseX = at.x;
+    backend->virtualMouseY = at.y;
+    return true;
+}
+
 void editor::Backend::setGameCursorInSceneRect(bool inSceneRect) {
     if (!backend) return;
     backend->gameCursorInSceneRect = inSceneRect;
@@ -1346,6 +1362,10 @@ bool editor::Backend::isPhysicalKeyDown(ImGuiKey key) {
 
 std::string editor::Backend::keyLabel(int key) {
     return macKeyLabel(key);
+}
+
+bool editor::Backend::hasFocus() {
+    return NSApp.active;
 }
 
 float editor::Backend::penPressure() {

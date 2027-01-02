@@ -9,6 +9,7 @@
 #include "Workspace.h"
 #include "command/CommandHistory.h"
 #include "command/type/DeviceSettingsCmd.h"
+#include "command/type/InputActionsCmd.h"
 #include "command/type/ProjectSettingsValuesCmd.h"
 #include "component/CharacterController2DComponent.h"
 #include "component/CharacterControllerComponent.h"
@@ -313,6 +314,24 @@ namespace {
         return notice;
     }
 
+    // raised by Play, when the game of a project older than the setting captures the mouse (PlayInput)
+    ProjectNotice mouseDeltaCanvas() {
+        ProjectNotice notice;
+        notice.id = "mouse-delta-canvas";
+        notice.text = "This game looks around with the captured mouse, and turns slower in a larger window. Mouse Delta = Raw, the setting new projects start with, turns the same in every window.";
+        notice.details = "Sets Mouse Delta to Raw: Input.getMouseDelta() then gives the captured mouse's own movement, from the next Play on. The game turns at "
+                         "another speed than before, so adjust its mouse sensitivity afterwards. One undo step.";
+        notice.button = "Use Raw";
+        notice.setting = "input.mouse_delta";
+        notice.pending = [](const Project& project, const mcp::Json&) { return !project.settings().isMouseDeltaDeclared(); };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new MouseDeltaCmd(&project, true);
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
     // A project made before Platform Defaults keeps its values per platform: said once, until it is equalized
     ProjectNotice platformsDiffer() {
         ProjectNotice notice;
@@ -338,7 +357,8 @@ namespace {
     // (a list: find() hands out pointers)
     std::list<ProjectNotice>& noticeTable() {
         static std::list<ProjectNotice> table = {deviceQualityOff(), asyncLoadingOff(), dragThreshold(), linuxTouch(), webCanvasSolid(), webWheelStrength(),
-                                                 webPixelRatio(), microphoneVoiceProcessing(), characterInterpolationNone(), platformsDiffer()};
+                                                 webPixelRatio(), microphoneVoiceProcessing(), mouseDeltaCanvas(),
+                                                 characterInterpolationNone(), platformsDiffer()};
         return table;
     }
 

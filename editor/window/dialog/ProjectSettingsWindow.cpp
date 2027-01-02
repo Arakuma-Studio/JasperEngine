@@ -1368,6 +1368,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_dragThreshold.reset();
     if (project->settings().isDragThresholdChosen()) m_dragThreshold = project->settings().getDragThreshold();
     m_linuxTouch = project->settings().getLinuxTouch();
+    m_rawMouseDelta = project->settings().isRawMouseDelta();
     m_fixedTimestep = project->settings().getFixedTimestep();
     m_maximumDeltaTime = project->settings().getMaximumDeltaTime();
     m_smoothStartFrames = project->settings().getSmoothStartFrames();
@@ -1435,6 +1436,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_webOneStepPerWheelNotch = web.oneStepPerWheelNotch.value_or(false);
     m_webMaxPixelRatio = web.maxPixelRatio.value_or(1.0f);
     m_webCanvasAntialiasing = web.canvasAntialiasing.value_or(true);
+    m_webMemoryBudgetMB = static_cast<int>(web.memoryBudgetMB);
 
     const LinuxProjectSettings& linuxSettings = project->settings().getLinuxProjectSettings();
     snprintf(m_linuxApplicationNameBuffer, sizeof(m_linuxApplicationNameBuffer), "%s", linuxSettings.applicationName.c_str());
@@ -1522,6 +1524,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_deviceSettings = project->settings().getDeviceSettings();
     m_navigation = project->settings().getNavigationSettings();
     m_titleArt = project->settings().getTitleArtSettings();
+    m_platformValues.reset();
     syncPlatformDefaults();
     m_localization = project->settings().getLocalizationSettings();
     m_dialogue = project->settings().getDialogueSettings();
@@ -1620,27 +1623,37 @@ void ProjectSettingsWindow::show() {
         m_globalsEdit.cancel();
 }
 
+// Reads the rows Platform Defaults moves again. One edited here and not applied yet keeps its edit, as OK writes it
 void ProjectSettingsWindow::syncPlatformDefaults() {
-    const PlatformDefaultValues values = PlatformDefaultValues::of(*m_project);
-    m_platformDefaults = values.mode;
+    const auto now = std::make_shared<const PlatformDefaultValues>(PlatformDefaultValues::of(*m_project));
+    const std::shared_ptr<const PlatformDefaultValues> was = m_platformValues;
+    const auto read = [&was](auto& row, const auto& before, const auto& value) {
+        if (!was || row == before) row = value;
+    };
+    const PlatformDefaultValues& before = was ? *was : *now;
     for (int i = 0; i < 3; i++) {
-        m_atmosphereQuality[i] = (int)values.atmosphereQuality[i];
-        m_foliageQuality[i] = (int)values.foliageQuality[i];
+        read(m_atmosphereQuality[i], (int)before.atmosphereQuality[i], (int)now->atmosphereQuality[i]);
+        read(m_foliageQuality[i], (int)before.foliageQuality[i], (int)now->foliageQuality[i]);
     }
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
-        m_shadowTiers[platform] = static_cast<int>(values.shadowTiers[platform]);
+        read(m_shadowTiers[platform], (int)before.shadowTiers[platform], (int)now->shadowTiers[platform]);
     }
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
-        m_terrainTiers[platform] = static_cast<int>(values.terrainQuality[platform]);
+        read(m_terrainTiers[platform], (int)before.terrainQuality[platform], (int)now->terrainQuality[platform]);
     }
-    m_mobilePbrTierIndex = findMobilePbrTierIndex(values.mobilePbrTier);
-    m_titleArt.realtime3DQuality = values.realtime3DQuality;
-    m_titleArt.effectsQuality = values.titleEffects;
+    read(m_mobilePbrTierIndex, findMobilePbrTierIndex(before.mobilePbrTier), findMobilePbrTierIndex(now->mobilePbrTier));
+    for (const char* platform : {"windows", "linux", "macos", "ios", "android", "web"}) {
+        if (std::string* tier = m_titleArt.realtime3DQuality.find(platform)) read(*tier, before.realtime3DQuality.of(platform), now->realtime3DQuality.of(platform));
+    }
+    for (const char* group : {"desktop", "mobile", "web"}) {
+        if (bool* full = m_titleArt.effectsQuality.find(group)) read(*full, before.titleEffects.of(group), now->titleEffects.of(group));
+    }
+    m_platformValues = now;
 }
 
 void ProjectSettingsWindow::drawSettings() {
     // undone, or set by an agent, while the dialog is open: OK must not write the old values back
-    if (m_project->settings().getPlatformDefaults() != m_platformDefaults) syncPlatformDefaults();
+    if (m_project->settings().getPlatformDefaults() != m_platformValues->mode) syncPlatformDefaults();
     // the Input page's Listen takes Escape: it must not close the dialog in the frame it ends
     const bool listening = m_inputListen.action >= 0;
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -4733,6 +4746,19 @@ void ProjectSettingsWindow::drawInputSettings() {
                     "chose neither keeps the mouse click, and its Linux export says so.");
             }
 
+            if (settingsui::beginRow("input.mouse_delta")) {
+                if (projectBeginSettingsRow("Mouse Delta", !m_rawMouseDelta)) m_rawMouseDelta = true;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                if (settingsui::beginCombo("##MouseDelta", m_rawMouseDelta ? "Raw" : "Canvas Units")) {
+                    if (ImGui::Selectable("Raw", m_rawMouseDelta)) m_rawMouseDelta = true;
+                    if (ImGui::Selectable("Canvas Units", !m_rawMouseDelta)) m_rawMouseDelta = false;
+                    ImGui::EndCombo();
+                }
+                endSettingsRow("What Input.getMouseDelta() gives while the mouse is captured. Raw: its own movement, without the "
+                    "window's size or the system's acceleration. Canvas Units: a larger window turns slower; projects "
+                    "made before this setting keep it. A free pointer always moves in canvas units.");
+            }
+
             if (settingsui::beginRow("input.rebinding_overrides")) {
                 projectBeginSettingsRow("Rebinding Overrides");
                 ImGui::BeginDisabled(m_inputActionsAsset.empty());
@@ -6381,6 +6407,17 @@ void ProjectSettingsWindow::drawWebSettings() {
         endSettingsRow("The browser smooths the edges of a scene without post-processing, which Play and the other platforms do not. "
                        "Off: the scene's MSAA setting decides everywhere. On, what web builds of older projects did, costs memory and "
                        "GPU time, also in scenes that do not show it.");
+    }
+
+    if (settingsui::beginRow("web.memory_budget_mb")) {
+        if (projectBeginSettingsRow("Memory Budget (MB)", m_webMemoryBudgetMB != 0)) {
+            m_webMemoryBudgetMB = 0;
+        }
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        ImGui::DragInt("##WebMemoryBudget", &m_webMemoryBudgetMB, 4.0f, 0, static_cast<int>(WebProjectSettings::maxMemoryBudgetMB),
+                       m_webMemoryBudgetMB == 0 ? "Automatic" : "%d", ImGuiSliderFlags_AlwaysClamp);
+        endSettingsRow("At 90 % of it the engine clears its caches and calls Device.onLowMemory. A phone's browser reloads a page "
+                       "that uses too much, without a warning of its own. Automatic: 768 on phones and tablets, elsewhere all a page may have.");
     }
 }
 
@@ -8281,6 +8318,9 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setSimulateTouchFromMouse(m_simulateTouchFromMouse);
     m_project->settings().setDragThreshold(m_dragThreshold);
     m_project->settings().setLinuxTouch(m_linuxTouch);
+    // (an older project's file gets the field only when the row changed)
+    if (m_project->settings().isRawMouseDelta() != m_rawMouseDelta)
+        m_project->getProjectCommandHistory()->addCommand(new MouseDeltaCmd(m_project, m_rawMouseDelta));
     m_project->settings().setFixedTimestep(m_fixedTimestep);
     m_project->settings().setMaximumDeltaTime(m_maximumDeltaTime);
     m_project->settings().setSmoothStartFrames(m_smoothStartFrames);
@@ -8340,6 +8380,7 @@ bool ProjectSettingsWindow::applySettings() {
     if (m_webOneStepPerWheelNotch != web.oneStepPerWheelNotch.value_or(false)) web.oneStepPerWheelNotch = m_webOneStepPerWheelNotch;
     if (m_webMaxPixelRatio != web.maxPixelRatio.value_or(1.0f)) web.maxPixelRatio = m_webMaxPixelRatio;
     if (m_webCanvasAntialiasing != web.canvasAntialiasing.value_or(true)) web.canvasAntialiasing = m_webCanvasAntialiasing;
+    web.memoryBudgetMB = static_cast<unsigned int>(m_webMemoryBudgetMB);
 
     LinuxProjectSettings& linuxSettings = m_project->settings().getLinuxProjectSettings();
     applyOverride(linuxSettings.applicationName, m_linuxApplicationNameBuffer, inheritedName);

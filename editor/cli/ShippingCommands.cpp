@@ -20,6 +20,7 @@
 #include "cli/StdoutToStderr.h"
 #include "cook/BuildReport.h"
 #include "io/JPak.h"
+#include "io/watch/SharedFileReader.h"
 #include "player/PlayerModules.h"
 #include "serialization/CookedScene.h"
 #include "util/Sha256.h"
@@ -185,8 +186,6 @@ namespace {
 
 int ShippingCommands::resolveBuildConfig(Project& project, const BuildCommandOptions& options, ExportConfig& config, std::string& error) {
     config.startSceneId = sceneIdOf(project, options.startScene);
-    // no --android-format: the project's (Project Settings > Android > Package Format)
-    if (options.androidFormat.empty()) parseAndroidFormat(project.settings().getAndroidProjectSettings().packageFormat, config.androidFormat);
     // a Build Profile supplies the platform, backend, flavour and folder; an explicit one that differs is refused
     const BuildPlatform asked = config.platform;
     const std::string askedBackend = normalizeBackend(config.graphicBackend);
@@ -210,6 +209,12 @@ int ShippingCommands::resolveBuildConfig(Project& project, const BuildCommandOpt
         config.graphicBackend = projectPlayerBackend(project, config.platform);
     }
     if (config.graphicBackend.empty()) config.graphicBackend = platformBackends(config.platform).front();
+    // no --android-format: the build's (Project Settings > Android > Package Format, or the profile's)
+    if (options.androidFormat.empty() && config.platform == BuildPlatform::Android) {
+        const std::shared_ptr<Project> settings = settingsOfProfile(project, config.buildProfile, error);
+        if (!settings) return 2;
+        parseAndroidFormat(settings->settings().getAndroidProjectSettings().packageFormat, config.androidFormat);
+    }
     applyProjectBuildSettings(project, config);
     config.leaveOutBrokenAdditions = true;    // a build server's script keeps the build it had
     if (!options.startScene.empty() && config.startSceneId == 0) {
@@ -440,7 +445,7 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
                 // --run-device: the device first (its ABI, patch or full install), then the build
                 if (!runDevice.empty()) {
                     std::string pickError;
-                    const std::vector<platform::RunDevice> devices = platform::devicesOf(config.platform, std::max(project.settings().getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR));
+                    const std::vector<platform::RunDevice> devices = platform::devicesOf(config.platform, mcp::builddevice::minSdkOf(project, config.buildProfile));
                     const platform::RunDevice* device = platform::pickDevice(devices, config.platform, runDevice, pickError);
                     if (!device) error = "--run-device: " + pickError;
                     else deploy = mcp::builddevice::prepare(&project, config, *device, noPatch ? std::optional<bool>(false) : std::nullopt, error);
@@ -699,13 +704,6 @@ namespace {
             executableName, executableName, executableName, executableName);
     }
 
-    bool bundleCliReadBytes(const fs::path& path, std::vector<uint8_t>& out) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        return !in.bad();
-    }
-
     std::string bundleCliJoined(const std::vector<std::string>& names) {
         std::string text;
         for (const std::string& name : names) text += (text.empty() ? "" : " ") + name;
@@ -771,7 +769,7 @@ namespace {
                 const fs::path content = it->path().parent_path().parent_path();
                 return parseAll([&](const std::string& relative, std::string& text) {
                     std::vector<uint8_t> bytes;
-                    if (!bundleCliReadBytes(content / FileUtils::pathFromUtf8(relative), bytes)) return false;
+                    if (!SharedFileReader::readAll(content / FileUtils::pathFromUtf8(relative), bytes)) return false;
                     text.assign(bytes.begin(), bytes.end());
                     return true;
                 });
@@ -927,7 +925,7 @@ int ShippingCommands::runBundle(int argc, char** argv, const char* executableNam
         if (!keyFile.empty()) {
             std::vector<uint8_t> text;
             BundleContentKey own;
-            if (!bundleCliReadBytes(keyFile, text) ||
+            if (!SharedFileReader::readAll(keyFile, text) ||
                 !bundle::parseOwnKey(std::string_view(reinterpret_cast<const char*>(text.data()), text.size()), own.key)) {
                 std::fprintf(stderr, "bundle info: --key %s is not a bundle key file (64 hex digits, as the export wrote it)\n", keyFile.string().c_str());
                 return 2;
@@ -961,7 +959,7 @@ int ShippingCommands::runBundle(int argc, char** argv, const char* executableNam
         std::printf("file: %s\n", file.string().c_str());
         if (std::memcmp(head.data(), bundle::CatalogFileLayout::MAGIC, 4) == 0) {
             std::vector<uint8_t> bytes;
-            if (!bundleCliReadBytes(file, bytes)) {
+            if (!SharedFileReader::readAll(file, bytes)) {
                 std::fprintf(stderr, "bundle info: cannot read %s\n", file.string().c_str());
                 return 1;
             }

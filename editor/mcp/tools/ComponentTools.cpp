@@ -712,7 +712,10 @@ void setPropertiesTool(const CallPtr& call) {
     }
     // aliases renamed (with a warning), read-only fields and values outside a hard range refused (S08 R26)
     std::vector<std::string> warnings;
-    if (!McpValues::checkReflectedChanges(changes, warnings, error)) {
+    const auto asRead = [&](const McpValues::Change& change) {
+        return std::all_of(entities.begin(), entities.end(), [&](Entity entity) { return McpValues::isAsRead(project, scene, entity, change, changes); });
+    };
+    if (!McpValues::checkReflectedChanges(changes, warnings, error, asRead)) {
         call->fail(error);
         return;
     }
@@ -742,7 +745,11 @@ void setPropertiesTool(const CallPtr& call) {
     const uint32_t sceneId = scene->id;
     // S105 R77: a bake input of a baked light, or a contributor, changed by this edit
     const lightingtools::BakeBaseline bake = lightingtools::bakeBaseline(project, sceneId);
-    if (!runSceneCommand(sceneId, multi, error)) {
+    // (only values as they were read: no step)
+    const bool changed = !multi->empty();
+    if (!changed) {
+        delete multi;
+    } else if (!runSceneCommand(sceneId, multi, error)) {
         call->fail(error);
         return;
     }
@@ -829,7 +836,7 @@ void setPropertiesTool(const CallPtr& call) {
         for (const std::string& warning : warnings) warningText += " Warning: " + warning + ".";
     }
     call->ok("Set " + std::to_string(changes.size()) + " propert" + (changes.size() == 1 ? "y" : "ies") + " on " +
-             std::to_string(entities.size()) + " GameObject(s) (one undo step). New values: " + data["values"].dump() + warningText, data);
+             std::to_string(entities.size()) + " GameObject(s) (" + (changed ? "one undo step" : "no change, no undo step") + "). New values: " + data["values"].dump() + warningText, data);
 }
 
 // ------------------------------------------------------------------ get_inspector_layout

@@ -411,6 +411,7 @@ void applySettings(const PlayerConfig& game) {
     Input::dragThreshold = game.dragThreshold;
     // before the window, which asks the X server for them
     platformConfig().linuxTouch = game.linuxTouch;
+    Input::setRawMouseDelta(game.rawMouseDelta);
     // before the first scene's scripts
     LuaBinding::setSharedScriptModules(game.sharedScriptModules);
     GamepadCursor::setDefaults(game.gamepadCursor);
