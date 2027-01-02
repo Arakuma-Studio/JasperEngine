@@ -1326,6 +1326,10 @@ namespace jasperengine {
         static void systemMouseDown(int button, float x, float y, int mods);
         static void systemMouseUp(int button, float x, float y, int mods);
         static void systemMouseMove(float x, float y, int mods);
+        // How far a captured mouse moves the position the platform gives systemMouseMove, in view pixels.
+        // pixels: the movement as the platform always gave it; raw: the mouse's own, without the system's
+        // acceleration and scale where there is one, else the closest. By Input::isRawMouseDelta
+        static Vector2 capturedMouseStep(const Vector2& pixels, const Vector2& raw);
         static void systemMouseScroll(float xoffset, float yoffset, int mods);
         static void systemMouseEnter();
         static void systemMouseLeave();

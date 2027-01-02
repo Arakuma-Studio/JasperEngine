@@ -28,6 +28,9 @@ namespace jasperengine::editor{
     bool ProjectSettings::isDragThresholdChosen() const { return impl->dragThreshold.has_value(); }
     void ProjectSettings::setLinuxTouch(LinuxTouch touch) { impl->linuxTouch = touch; }
     LinuxTouch ProjectSettings::getLinuxTouch() const { return impl->linuxTouch; }
+    void ProjectSettings::setRawMouseDelta(bool raw, bool declared) { impl->rawMouseDelta = raw; impl->mouseDeltaDeclared = declared; }
+    bool ProjectSettings::isRawMouseDelta() const { return impl->rawMouseDelta; }
+    bool ProjectSettings::isMouseDeltaDeclared() const { return impl->mouseDeltaDeclared; }
     void ProjectSettings::setFixedTimestep(double seconds) { impl->fixedTimestep = seconds; }
     double ProjectSettings::getFixedTimestep() const { return impl->fixedTimestep; }
     void ProjectSettings::setMaximumDeltaTime(double seconds) { impl->maximumDeltaTime = seconds; }

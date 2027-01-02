@@ -45,6 +45,7 @@ namespace {
                 Engine::systemGamepadDisconnect(pad);
             Engine::onKeyUp.remove(inputEdgeCallbackTag);
             Engine::setMouseMode(MouseMode::NORMAL);
+            Input::setRawMouseDelta(false);
             Engine::systemFocusChanged(true);
             Input::resetFrameState();
         }
@@ -307,6 +308,38 @@ TEST_F(InputEdgeTest, MouseDeltaSumsMoves){
     Engine::setCallMouseInTouchEvent(false);
     runFrame();
     inputEdgeExpectVector(Input::getMouseDelta(), Vector2(10, 0));
+}
+
+// Project Settings > Input > Mouse Delta: how far 100 of the mouse's units turn a captured look, in a
+// window of the canvas's size and in one three times as large, as the platforms add the movement up
+TEST_F(InputEdgeTest, ACapturedMouseMovesTheSameInEveryWindow){
+    const auto look = [](int width, int height, const Vector2& pixels, const Vector2& raw){
+        test::TestSystem::get().setScreenSize(width, height);
+        Engine::systemViewChanged();
+        Input::resetFrameState();
+        Vector2 position(50.0f, 50.0f);
+        Engine::systemMouseMove(position.x, position.y, 0);
+        runFrame();
+        for (int i = 0; i < 4; i++){
+            position += Engine::capturedMouseStep(pixels, raw);
+            Engine::systemMouseMove(position.x, position.y, 0);
+        }
+        runFrame();
+        return Input::getMouseDelta();
+    };
+    const Vector2 moved(25.0f, -10.0f);
+    Engine::setMouseMode(MouseMode::CAPTURED);
+
+    Input::setRawMouseDelta(true);
+    inputEdgeExpectVector(look(640, 360, moved, moved), Vector2(100, -40));
+    inputEdgeExpectVector(look(1920, 1080, moved, moved), Vector2(100, -40));
+    // a letterboxed view, and a system whose pixels are accelerated: the mouse's own movement counts
+    inputEdgeExpectVector(look(1920, 700, moved * 3.0f, moved), Vector2(100, -40));
+
+    // Canvas Units, what a project older than the setting keeps: a larger window turns slower
+    Input::setRawMouseDelta(false);
+    inputEdgeExpectVector(look(640, 360, moved, moved), Vector2(100, -40));
+    inputEdgeExpectVector(look(1920, 1080, moved, moved), Vector2(100.0f / 3.0f, -40.0f / 3.0f));
 }
 
 TEST_F(InputEdgeTest, MouseDeltaExcludesWarpAndEnter){

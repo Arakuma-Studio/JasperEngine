@@ -5646,6 +5646,8 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         // the same as properties (Unity): canvas px this frame, y down; wheel steps (y up)
         .addStaticProperty("mouseDelta", +[]() { return Input::getMouseDelta(); })
         .addStaticProperty("mouseScrollDelta", +[]() { return Input::getMouseScrollDelta(); })
+        // Project Settings > Input > Mouse Delta is its value at the start
+        .addStaticProperty("rawMouseDelta", &Input::isRawMouseDelta, &Input::setRawMouseDelta)
         .addStaticFunction("getTouchCount", &Input::getTouchCount)
         .addStaticProperty("touchCount", +[]() { return Input::getTouchCount(); })
         // index 0-based; nil when out of range

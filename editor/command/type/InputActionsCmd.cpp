@@ -115,3 +115,18 @@ std::vector<editor::StepFile> editor::InputActionsCmd::stepFiles(bool undo) cons
     const auto now = stepText(afterText);
     return {{project->getProjectPath() / afterAsset, undo ? now : before, undo ? before : now}};
 }
+
+editor::MouseDeltaCmd::MouseDeltaCmd(Project* project, bool raw):
+    project(project), oldRaw(project->settings().isRawMouseDelta()), oldDeclared(project->settings().isMouseDeltaDeclared()), newRaw(raw){
+}
+
+bool editor::MouseDeltaCmd::execute(){
+    project->settings().setRawMouseDelta(newRaw);
+    project->saveProjectFile();
+    return true;
+}
+
+void editor::MouseDeltaCmd::undo(){
+    project->settings().setRawMouseDelta(oldRaw, oldDeclared);
+    project->saveProjectFile();
+}

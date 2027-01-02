@@ -34,6 +34,10 @@ namespace jasperengine::editor {
         ImVec2 pinnedPos = ImVec2(0, 0);
         uint32_t mouseSceneId = 0;
         ImVec2 mousePos = ImVec2(0, 0);
+        // Mouse Delta = Raw, while the game holds the cursor: where ImGui's pointer was last frame
+        // (unknown on the first frame)
+        bool lookKnown = false;
+        ImVec2 lookMouse = ImVec2(0, 0);
 
         // An MCP agent drives the pointer (send_input): the real mouse is not forwarded
         // until it moves, scrolls or clicks, so it can't move the game's pointer back
@@ -66,9 +70,10 @@ namespace jasperengine::editor {
         // Forwards this frame's input to the game of sceneId. canvasMin is the screen
         // position of the game image's top-left corner and scale converts ImGui pixels
         // to engine (framebuffer) pixels. hovered: the pointer is over the game image;
-        // focused: the view owns the keyboard. Returns true when the game owns the
-        // mouse this frame, so the caller keeps its own mouse handling off.
-        bool forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale, bool hovered, bool focused);
+        // focused: the view owns the keyboard. hostFocus: the editor has the system's focus
+        // (Backend::hasFocus). Returns true when the game owns the mouse this frame, so the
+        // caller keeps its own mouse handling off.
+        bool forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale, bool hovered, bool focused, bool hostFocus);
 
         // Releases what is still held for sceneId (the view lost the game or play stopped).
         void release(uint32_t sceneId);

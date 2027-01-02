@@ -1368,6 +1368,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_dragThreshold.reset();
     if (project->settings().isDragThresholdChosen()) m_dragThreshold = project->settings().getDragThreshold();
     m_linuxTouch = project->settings().getLinuxTouch();
+    m_rawMouseDelta = project->settings().isRawMouseDelta();
     m_fixedTimestep = project->settings().getFixedTimestep();
     m_maximumDeltaTime = project->settings().getMaximumDeltaTime();
     m_smoothStartFrames = project->settings().getSmoothStartFrames();
@@ -1435,6 +1436,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_webOneStepPerWheelNotch = web.oneStepPerWheelNotch.value_or(false);
     m_webMaxPixelRatio = web.maxPixelRatio.value_or(1.0f);
     m_webCanvasAntialiasing = web.canvasAntialiasing.value_or(true);
+    m_webMemoryBudgetMB = static_cast<int>(web.memoryBudgetMB);
 
     const LinuxProjectSettings& linuxSettings = project->settings().getLinuxProjectSettings();
     snprintf(m_linuxApplicationNameBuffer, sizeof(m_linuxApplicationNameBuffer), "%s", linuxSettings.applicationName.c_str());
@@ -4733,6 +4735,19 @@ void ProjectSettingsWindow::drawInputSettings() {
                     "chose neither keeps the mouse click, and its Linux export says so.");
             }
 
+            if (settingsui::beginRow("input.mouse_delta")) {
+                if (projectBeginSettingsRow("Mouse Delta", !m_rawMouseDelta)) m_rawMouseDelta = true;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                if (settingsui::beginCombo("##MouseDelta", m_rawMouseDelta ? "Raw" : "Canvas Units")) {
+                    if (ImGui::Selectable("Raw", m_rawMouseDelta)) m_rawMouseDelta = true;
+                    if (ImGui::Selectable("Canvas Units", !m_rawMouseDelta)) m_rawMouseDelta = false;
+                    ImGui::EndCombo();
+                }
+                endSettingsRow("What Input.getMouseDelta() gives while the mouse is captured. Raw: its own movement, without the "
+                    "window's size or the system's acceleration. Canvas Units: a larger window turns slower; projects "
+                    "made before this setting keep it. A free pointer always moves in canvas units.");
+            }
+
             if (settingsui::beginRow("input.rebinding_overrides")) {
                 projectBeginSettingsRow("Rebinding Overrides");
                 ImGui::BeginDisabled(m_inputActionsAsset.empty());
@@ -6381,6 +6396,17 @@ void ProjectSettingsWindow::drawWebSettings() {
         endSettingsRow("The browser smooths the edges of a scene without post-processing, which Play and the other platforms do not. "
                        "Off: the scene's MSAA setting decides everywhere. On, what web builds of older projects did, costs memory and "
                        "GPU time, also in scenes that do not show it.");
+    }
+
+    if (settingsui::beginRow("web.memory_budget_mb")) {
+        if (projectBeginSettingsRow("Memory Budget (MB)", m_webMemoryBudgetMB != 0)) {
+            m_webMemoryBudgetMB = 0;
+        }
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        ImGui::DragInt("##WebMemoryBudget", &m_webMemoryBudgetMB, 4.0f, 0, static_cast<int>(WebProjectSettings::maxMemoryBudgetMB),
+                       m_webMemoryBudgetMB == 0 ? "Automatic" : "%d", ImGuiSliderFlags_AlwaysClamp);
+        endSettingsRow("At 90 % of it the engine clears its caches and calls Device.onLowMemory. A phone's browser reloads a page "
+                       "that uses too much, without a warning of its own. Automatic: 768 on phones and tablets, elsewhere all a page may have.");
     }
 }
 
@@ -8281,6 +8307,9 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setSimulateTouchFromMouse(m_simulateTouchFromMouse);
     m_project->settings().setDragThreshold(m_dragThreshold);
     m_project->settings().setLinuxTouch(m_linuxTouch);
+    // (an older project's file gets the field only when the row changed)
+    if (m_project->settings().isRawMouseDelta() != m_rawMouseDelta)
+        m_project->getProjectCommandHistory()->addCommand(new MouseDeltaCmd(m_project, m_rawMouseDelta));
     m_project->settings().setFixedTimestep(m_fixedTimestep);
     m_project->settings().setMaximumDeltaTime(m_maximumDeltaTime);
     m_project->settings().setSmoothStartFrames(m_smoothStartFrames);
@@ -8340,6 +8369,7 @@ bool ProjectSettingsWindow::applySettings() {
     if (m_webOneStepPerWheelNotch != web.oneStepPerWheelNotch.value_or(false)) web.oneStepPerWheelNotch = m_webOneStepPerWheelNotch;
     if (m_webMaxPixelRatio != web.maxPixelRatio.value_or(1.0f)) web.maxPixelRatio = m_webMaxPixelRatio;
     if (m_webCanvasAntialiasing != web.canvasAntialiasing.value_or(true)) web.canvasAntialiasing = m_webCanvasAntialiasing;
+    web.memoryBudgetMB = static_cast<unsigned int>(m_webMemoryBudgetMB);
 
     LinuxProjectSettings& linuxSettings = m_project->settings().getLinuxProjectSettings();
     applyOverride(linuxSettings.applicationName, m_linuxApplicationNameBuffer, inheritedName);

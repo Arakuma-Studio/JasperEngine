@@ -170,8 +170,13 @@ namespace jasperengine::editor::mcp {
         // The changes as the components' reflection tables see them (docs/specs/S08-reflection.md
         // R26): a property named by an alias is renamed to its field, with a warning ("light.old
         // is now light.new"); one that is read-only, or a value outside its hard range, is refused.
-        // Properties no table describes are left to the edit.
-        static bool checkReflectedChanges(std::vector<Change>& changes, std::vector<std::string>& warnings, std::string& error);
+        // Properties no table describes are left to the edit. `asRead`: a read-only value it is true for
+        // is taken when the component stores it; one the running editor computes stays refused
+        static bool checkReflectedChanges(std::vector<Change>& changes, std::vector<std::string>& warnings, std::string& error,
+                                          const std::function<bool(const Change&)>& asRead = nullptr);
+        // What get_entity returns of a property, given back as the only change of it in `changes`: no change, also of
+        // one that cannot be set (a UI camera's type) or that has no key while it is empty
+        static bool isAsRead(Project* project, SceneProject* scene, Entity entity, const Change& change, const std::vector<Change>& changes);
         // The anchor rules of a write of RectTransform anchor points or offsets (#601, #983): the
         // preset goes to none and usingAnchors on in the same command so they hold; with a preset
         // other than none or usingAnchors false in the same call it is refused (error names the fix)

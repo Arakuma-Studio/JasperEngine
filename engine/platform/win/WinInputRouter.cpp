@@ -216,8 +216,10 @@ bool WinInputRouter::handleMessage(HWND window, UINT message, WPARAM wParam,
             if (!WindowWin::readRawMouseDelta(
                     reinterpret_cast<HRAWINPUT>(lParam), deltaX, deltaY))
                 break;
-            mousePosX += deltaX;
-            mousePosY += deltaY;
+            const Vector2 moved(static_cast<float>(deltaX), static_cast<float>(deltaY));
+            const Vector2 step = Engine::capturedMouseStep(moved, moved);
+            mousePosX += step.x;
+            mousePosY += step.y;
             Engine::systemMouseMove(float(mousePosX), float(mousePosY),
                                     winKeyModifiers());
             break; // WM_INPUT still has to reach DefWindowProc

@@ -2154,7 +2154,7 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
             }
             const ImVec2 inputScale(engineScale.x / zoom, engineScale.y / zoom);
             if (inputBlockedReason.empty()) {
-                playInput->forward(sceneId, imageMin, inputScale, hovered, focused);
+                playInput->forward(sceneId, imageMin, inputScale, hovered, focused, Backend::hasFocus());
                 cursorInView = hovered;
             } else {
                 playInput->release(sceneId);

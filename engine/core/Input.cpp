@@ -153,6 +153,7 @@ namespace {
         bool mouseEntered = false;
         int modifiers = 0;
         PointerLockState pointerLock = PointerLockState::UNLOCKED;
+        bool rawMouseDelta = false;
         float penPressure = -1.0f;
 
         PadSlot pads[D_INPUT_MAX_GAMEPADS];
@@ -482,8 +483,20 @@ void Input::addMouseDelta(float dx, float dy){
     state().pendingDelta += Vector2(dx, dy);
 }
 
+void Input::setRawMouseDelta(bool raw){
+    state().rawMouseDelta = raw;
+}
+
+bool Input::isRawMouseDelta(){
+    return state().rawMouseDelta;
+}
+
 void Input::resetMouseMovement(){
     state().hasLastMove = false;
+}
+
+bool Input::isMouseMovementKnown(){
+    return state().hasLastMove;
 }
 
 void Input::setMouseScroll(float xoffset, float yoffset){

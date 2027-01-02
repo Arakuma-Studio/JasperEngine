@@ -3,6 +3,7 @@
 
 #include "JasperEngineWeb.h"
 #include "WebKeyMap.h"
+#include "WebMemoryPressure.h"
 #include "WebTextEntry.h"
 
 #include <stdio.h>
@@ -692,6 +693,11 @@ EM_JS(double, jasper_wheel_notches, (double delta, int mode, int vertical), {
     return -delta / 100;
 });
 
+EM_JS(int, jasper_web_memory_budget, (), {
+    var web = window.jasperengineWeb;
+    return web && web.memoryBudgetMB > 0 ? web.memoryBudgetMB : 0;
+});
+
 JasperEngineWeb::JasperEngineWeb(){
 
 }
@@ -1154,8 +1160,26 @@ void JasperEngineWeb::setMouseCursor(jasperengine::CursorType type){
 
 }
 
+// Emscripten asks the canvas for the lock, now or at the next gesture: with Mouse Delta = Raw the request
+// also asks for the movement without the system's acceleration, and again without where that is refused
+EM_JS(void, jasper_pointer_lock_unadjusted, (int raw), {
+    const canvas = Module.canvas;
+    if (!canvas || !canvas.requestPointerLock) return;
+    delete canvas.requestPointerLock;
+    if (!raw) return;
+    const request = canvas.requestPointerLock;
+    canvas.requestPointerLock = function() {
+        const asked = request.call(canvas, { unadjustedMovement: true });
+        if (!asked || !asked.catch) return asked;
+        return asked.catch(function(error) {
+            if (error.name === "NotSupportedError") return request.call(canvas);
+        });
+    };
+});
+
 void JasperEngineWeb::setMouseMode(jasperengine::MouseMode mode){
     if (mode == jasperengine::MouseMode::CAPTURED){
+        jasper_pointer_lock_unadjusted(jasperengine::Input::isRawMouseDelta());
         emscripten_request_pointerlock(canvas.c_str(), 1);
         return;
     }
@@ -1266,21 +1290,20 @@ std::string JasperEngineWeb::getGpuRendererName(){
 }
 
 void JasperEngineWeb::pollMemoryPressure(){
-    // every 5 s; a warning when the use crosses 90 %, again only once it fell under 80 %
     static double lastPoll = 0.0;
-    static bool pressed = false;
+    static jasperengine::web::MemoryPressure wasmPressure, scriptPressure;
+    static const uint64_t budget = jasperengine::web::memoryBudget(jasper_web_memory_budget(),
+        jasperengine::System::instance().getDeviceType() == jasperengine::DeviceType::Handheld, emscripten_get_heap_max());
     const double now = emscripten_get_now();
     if (now - lastPoll < 5000.0) return;
     lastPoll = now;
-    const double heapMax = (double)emscripten_get_heap_max();
-    const double wasmUse = heapMax > 0.0 ? (double)emscripten_get_heap_size() / heapMax : 0.0;
-    const double use = std::max(wasmUse, jasper_js_heap_use());
-    if (!pressed && use >= 0.9) {
-        pressed = true;
-        jasperengine::Log::warn("Memory: %.0f%% of the page's heap in use, a low-memory warning", use * 100.0);
+    const double wasmUse = budget > 0 ? (double)emscripten_get_heap_size() / (double)budget : 0.0;
+    const double scriptUse = jasper_js_heap_use();
+    const bool wasm = wasmPressure.update(wasmUse), script = scriptPressure.update(scriptUse);
+    if (wasm || script){
+        jasperengine::Log::warn("Memory: %.0f%% of the page's %s in use, a low-memory warning", (wasm ? wasmUse : scriptUse) * 100.0,
+                                wasm ? (std::to_string(budget >> 20) + " MB budget (Project Settings > Web > Memory Budget)").c_str() : "script heap");
         jasperengine::Device::reportLowMemory();
-    } else if (pressed && use < 0.8) {
-        pressed = false;
     }
 }
 
@@ -1671,8 +1694,10 @@ EM_BOOL JasperEngineWeb::mouse_callback(int eventType, const EmscriptenMouseEven
         mousePosY = targetY;
     }else{
         // movement comes in CSS pixels too (S41 R16)
-        mousePosX += e->movementX * webCanvasPixelRatio;
-        mousePosY += e->movementY * webCanvasPixelRatio;
+        const jasperengine::Vector2 raw((float)e->movementX, (float)e->movementY);
+        const jasperengine::Vector2 step = jasperengine::Engine::capturedMouseStep(raw * (float)webCanvasPixelRatio, raw);
+        mousePosX += step.x;
+        mousePosY += step.y;
     }
 
     const int modifiers = webMouseModifiers(e);
