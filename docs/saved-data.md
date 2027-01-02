@@ -270,7 +270,7 @@ Folder since, copies the players' `SaveGame` slots and `UserSettings.xml` there.
   logs, caches and downloaded bundles. A compiled build does not see them: a game that keeps its progress in
   such files, not in SaveGame slots or UserSettings, starts without it after the change. They are in the folder
   the prebuilt build was started in.
-- **A slot file that cannot be read** (a disk error, no permission) is tried again a few times in the same start, for
+- **A slot file that cannot be read** (a disk error, no permission, a link to a drive that is not there) is tried again a few times in the same start, for
   less than a second in all. Then the others are copied without it. It stays in the old folder, the log names it, and no later
   start copies it: by then the player may have newer saves. When it is the newest file of its slot, the game loads
   the slot's older one.

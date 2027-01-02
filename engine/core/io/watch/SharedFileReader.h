@@ -55,7 +55,7 @@ namespace jasperengine {
 
         // The whole file, read to its end whatever size it says it has; false, with empty output, when
         // it cannot be opened or a read fails (an empty file is a success with empty output). An
-        // std::ifstream does not tell a failed read from the end of the file (libc++, MSVC)
+        // std::ifstream does not reliably tell a failed read from the end of the file
         static bool readAll(const std::filesystem::path& path, std::vector<uint8_t>& out);
         static bool readAll(const std::filesystem::path& path, std::string& out);
 

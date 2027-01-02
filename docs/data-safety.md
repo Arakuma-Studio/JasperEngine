@@ -267,8 +267,9 @@ and subscribes to `io::setPublishListener` for its own writes (S05; nothing else
 
 **Reading files.** A file that is written again, kept for undo or copied from what was read is read with
 `SharedFileReader` (`engine/core/io/watch/SharedFileReader.h`: `readAll`, or `read` in pieces) or `assetio::readFile`,
-and a failed read ends the step before anything is written. Not with an `std::ifstream`: on macOS, Android and Windows
-it takes a disk error for the end of the file, and a part of the file would go over the whole. A test makes a read fail with
+and a failed read ends the step before anything is written. Not with an `std::ifstream`: it does not reliably tell a
+disk error from the end of the file (which one it is depends on the platform's library), and a part of the file would go over
+the whole. A test makes a read fail with
 `setReadFaultInjector` (`editor/tests/UnreadableFilesTest.cpp`).
 
 **Changing the format.** Scenes, `project.yaml` and `.material` files carry `formatVersion`

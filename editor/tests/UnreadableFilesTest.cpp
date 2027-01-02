@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 // A disk error in the middle of a file the editor reads to write it again, or to keep it for undo: the step
-// fails, and every file stays as it was. An std::ifstream tells such a read from the end of the file on
-// Linux alone, so these go through SharedFileReader, whose reads the test makes fail.
+// fails, and every file stays as it was. An std::ifstream does not reliably tell such a read from the
+// end of the file, so these go through SharedFileReader, whose reads the test makes fail.
 
 #include "Project.h"
 #include "bundle/BundleKeys.h"
