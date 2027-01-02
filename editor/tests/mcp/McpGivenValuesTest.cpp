@@ -330,7 +330,8 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
     looking["useTarget"] = true;
     EXPECT_EQ(text(camera, ComponentType::CameraComponent), YAML::Dump(looking));
     // the type only a UI camera reads is for that one alone
-    ASSERT_EQ(set(camera, ComponentType::CameraComponent, "type", "camera_perspective"), "");
+    EXPECT_EQ(set(camera, ComponentType::CameraComponent, "type", "perspective"), "");
+    EXPECT_EQ(set(camera, ComponentType::CameraComponent, "type", "camera_perspective"), "") << "the scene file's name of the type it has";
     EXPECT_NE(set(camera, ComponentType::CameraComponent, "type", "camera_ui").find("is not one of"), std::string::npos);
     std::string all;
     for (const std::string& line : odd) all += "\n  " + line;
