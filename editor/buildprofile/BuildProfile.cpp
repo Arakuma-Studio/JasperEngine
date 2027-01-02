@@ -148,6 +148,8 @@ namespace {
             return "player.product_name names the executable and the save folder of every variant: set Product Name (values.product_name) instead";
         if (key == "player.start_scene") return "player.start_scene is the project's: set the profile's Scene List and start scene instead";
         if (key == "player.target_platforms") return "player.target_platforms is the project's: a profile builds its own platform";
+        if (key == "quality.platform_defaults")
+            return "quality.platform_defaults is the project's: override the quality.* and graphics.* keys whose values the profile changes instead";
         if (key == "player.development_build") return "player.development_build is the profile's Development Build: set values.development instead";
         return std::string();
     }

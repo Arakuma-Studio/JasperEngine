@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -285,11 +286,22 @@ class CasesTest(unittest.TestCase):
             self.assertIn(c["kind"], {"bad", "guard", "control"}, c["id"])
             for key in ("prompt", "what_happened", "text_at_issue", "source", "checks"):
                 self.assertIn(key, c, f"{c['id']} lacks {key}")
-            known = {"calls", "must_not_call", "order", "sequence", "max_calls", "last_call", "shell_must", "shell_must_not",
-                     "reply_must", "reply_must_not", "edits_must_not", "any_of", "max_errors", "file_must", "min_calls",
-                     "file_must_not"}
-            self.assertLessEqual(set(c["checks"]), known, c["id"])
+            self.assertEqual(grade.unknown_keys(c), [])
         self.assertGreaterEqual(sum(1 for c in CASES if c["kind"] == "control"), 5)
+
+    def test_the_runner_refuses_a_key_nothing_reads(self):
+        good = {"id": "x", "checks": {"calls": ["play"]}, "mocks": [{"tool": "play", "result": {"text": "ok"}}]}
+        self.assertEqual(grade.unknown_keys(good), [])
+        for wrong in ({"results": []}, {"mocks": [{"tool": "play", "onec": True}]}, {"mocks": [{"tool": "play", "result": {"txt": "ok"}}]},
+                      {"checks": {"must_call": []}}, {"checks": {"any_of": [{"call": []}]}}):
+            self.assertEqual(len(grade.unknown_keys(good | wrong)), 1, wrong)
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = Path(tmp) / "cases.py"
+            cases.write_text("CASES = [{'id': 'x', 'results': []}]\n", encoding="utf-8")
+            ran = subprocess.run([sys.executable, str(HERE / "run.py"), "--account", "a", "--surface", tmp, "--out", tmp, "--cases", str(cases)],
+                                 capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 1)
+        self.assertIn("x: a case has no key 'results'", ran.stderr)
 
 
 if __name__ == "__main__":

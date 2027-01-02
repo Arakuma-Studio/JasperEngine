@@ -45,6 +45,10 @@ public:
 # survives the reload is the runtime one, not the scene's 1.0
 SOURCE = """#include "Mover.h"
 #include "Log.h"
+#include "save/SaveGameStore.h"
+#include "save/SaveValue.h"
+
+#include "json.hpp"
 
 #include <variant>
 
@@ -55,7 +59,14 @@ Mover::Mover(Scene* scene, Entity entity) : ScriptBase(scene, entity) {
     Log::print("Mover constructed version=%d reloading=%d", {version}, ScriptBase::isReloading() ? 1 : 0);
 }
 
+// a save whose completion comes a frame later: after Stop, when this library is unloaded
 Mover::~Mover() {
+    std::string payload;
+    savegame::SaveError error;
+    savegame::fromJson(nlohmann::json{{"version", {version}}}, payload, error);
+    savegame::SaveGameStore::instance().write("mover", "main", payload, savegame::WriteOptions(), [](const savegame::SaveError&) {
+        Log::print("Mover saved version=%d", {version});
+    });
 }
 
 void Mover::onUpdate() {
@@ -166,9 +177,17 @@ async def test_cpp_reload_keeps_state(ed: Editor):
         r = await ed.call("reload_scripts", language="cpp", timeout_seconds=1200, timeout=1300)
         ed.check([x for x in r["reloaded"] if x["language"] == "cpp"], f"reload {version}: {r}")
     await ed.call("wait", frames=10)
+    await ed.console_since(None, limit=1)
     stopped = await ed.call("play", action="stop", render=True)
     ed.check_eq(stopped["state"], "stopped", "Stop")
+    # the frames after it run what was posted to the main thread: a save's callback is the library's code
+    for _ in range(3):
+        await ed.call("screenshot", view="scene", scene=s["scene"], max_width=64)
     await ed.check_alive()
+    ed.check(not [e for e in await ed.console_since(limit=2000) if "Mover saved version=6" in e["message"]],
+             "no callback of the game runs after Stop")
+    saved = await ed.call("user_settings", store="saves", action="get", key="mover")
+    ed.check_eq(saved["value"], {"version": 6}, "the save made by the last destructor is written")
     await ed.call("set_script_settings", reload_cpp_during_play=False)
 
 

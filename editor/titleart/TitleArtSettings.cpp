@@ -46,6 +46,7 @@ bool editor::titleStaleBakesPolicyFromName(const std::string& name, TitleStaleBa
 namespace {
 
     const char* const kTitleArtPlatforms[] = {"windows", "linux", "macos", "ios", "android", "web"};
+    const char* const kTitleArtGroups[] = {"desktop", "mobile", "web"};
 
 }
 
@@ -65,11 +66,30 @@ std::string* TitleArtPlatformTiers::find(const std::string& platform) {
     return nullptr;
 }
 
+bool* TitleArtEffectsQuality::find(const std::string& group) {
+    return group == "desktop" ? &desktopFull : group == "mobile" ? &mobileFull : group == "web" ? &webFull : nullptr;
+}
+
+bool TitleArtEffectsQuality::of(const std::string& group) const {
+    const bool* full = const_cast<TitleArtEffectsQuality*>(this)->find(group);
+    return full && *full;
+}
+
+const char* editor::titleArtEffectsName(bool full) {
+    return full ? "full" : "mobile";
+}
+
+bool editor::titleArtEffectsFromName(const std::string& name, bool& full) {
+    if (name != "full" && name != "mobile") return false;
+    full = name == "full";
+    return true;
+}
+
 bool editor::isTitleArtRealtimeTier(const std::string& tier) {
     return tier == "high" || tier == "medium" || tier == "low";
 }
 
-YAML::Node TitleArtProjectSettings::encode() const {
+YAML::Node TitleArtProjectSettings::encode(const TitleArtPlatformTiers& defaultTiers, const TitleArtEffectsQuality& defaultEffects) const {
     const TitleArtProjectSettings defaults;
     YAML::Node node(YAML::NodeType::Map);
     if (autoBake != defaults.autoBake) node["autoBake"] = autoBake;
@@ -100,14 +120,22 @@ YAML::Node TitleArtProjectSettings::encode() const {
     // S86 R37: only the platforms whose tier is not the default
     YAML::Node tiers(YAML::NodeType::Map);
     for (const char* platform : kTitleArtPlatforms) {
-        if (realtime3DQuality.of(platform) != defaults.realtime3DQuality.of(platform)) tiers[platform] = realtime3DQuality.of(platform);
+        if (realtime3DQuality.of(platform) != defaultTiers.of(platform)) tiers[platform] = realtime3DQuality.of(platform);
     }
     if (tiers.size() > 0) node["realtime3DQuality"] = tiers;
+    YAML::Node effects(YAML::NodeType::Map);
+    for (const char* group : kTitleArtGroups) {
+        if (effectsQuality.of(group) != defaultEffects.of(group)) effects[group] = titleArtEffectsName(effectsQuality.of(group));
+    }
+    if (effects.size() > 0) node["effectsQuality"] = effects;
     return node;
 }
 
-TitleArtProjectSettings TitleArtProjectSettings::decode(const YAML::Node& node, std::vector<std::string>* warnings) {
+TitleArtProjectSettings TitleArtProjectSettings::decode(const YAML::Node& node, std::vector<std::string>* warnings, const TitleArtPlatformTiers& defaultTiers,
+                                                        const TitleArtEffectsQuality& defaultEffects) {
     TitleArtProjectSettings out;
+    out.realtime3DQuality = defaultTiers;
+    out.effectsQuality = defaultEffects;
     if (!node || !node.IsMap()) return out;
     try {
         if (node["autoBake"]) out.autoBake = node["autoBake"].as<bool>();
@@ -168,6 +196,15 @@ TitleArtProjectSettings TitleArtProjectSettings::decode(const YAML::Node& node, 
             const std::string tier = value.IsScalar() ? value.Scalar() : std::string();
             if (isTitleArtRealtimeTier(tier)) *out.realtime3DQuality.find(platform) = tier;
             else if (warnings) warnings->push_back("titleArt.realtime3DQuality." + std::string(platform) + " \"" + tier + "\" is not high, medium or low");
+        }
+    }
+    if (const YAML::Node effects = node["effectsQuality"]; effects && effects.IsMap()) {
+        for (const char* group : kTitleArtGroups) {
+            const YAML::Node value = effects[group];
+            if (!value) continue;
+            const std::string name = value.IsScalar() ? value.Scalar() : std::string();
+            if (!titleArtEffectsFromName(name, *out.effectsQuality.find(group)) && warnings)
+                warnings->push_back("titleArt.effectsQuality." + std::string(group) + " \"" + name + "\" is not full or mobile");
         }
     }
     return out;

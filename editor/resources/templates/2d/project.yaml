@@ -6,10 +6,11 @@ scalingMode: letterbox
 uiKeyboardAvoidance: true
 textureStrategy: none
 vsync: true
+platformDefaults: equal
 foliageQuality:
-  desktop: high
-  mobile: low
-  web: low
+  desktop: medium
+  mobile: medium
+  web: medium
 dragThreshold: 1.3
 linuxTouch: touches
 htmlUiMsaaSamples: 0
@@ -18,12 +19,12 @@ htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true
 graphics:
   terrainQuality:
-    macos: high
-    ios: low
+    macos: medium
+    ios: medium
     web: medium
-    android: low
-    linux: high
-    windows: high
+    android: medium
+    linux: medium
+    windows: medium
   compressTerrainLayers: true
 windowMode: windowed
 windowWidth: 1280
@@ -40,7 +41,9 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 1159541322
+startSceneId: 2647759525
+loading:
+  asyncLoading: true
 saveLocation: user_folder
 texture:
   platforms:
@@ -57,4 +60,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 70a192d96ed921eee3dd7d359ac4b79f
+    filepathGuid: 5f38c403bc55d54d773fc0094fb4b562

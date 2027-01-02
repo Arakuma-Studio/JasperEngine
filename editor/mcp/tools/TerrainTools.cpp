@@ -843,6 +843,12 @@ void editTerrainTool(const CallPtr& call) {
             call->fail("create: \"" + id + "\" is not a preset: test_patch, mobile, small, medium, large, huge.");
             return;
         }
+        // (before the next question: a height map that could not be read is empty())
+        std::string unread;
+        if (!canMakeTerrainMap(target.project, target.scene, target.entity, MapId{MapKind::Height, 0}, unread)) {
+            call->fail("create: " + unread);
+            return;
+        }
         if (!scene->getComponent<TerrainComponent>(target.entity).heightMap.empty()) {
             call->fail("create: the terrain already has a height map; leave create out to edit it.");
             return;

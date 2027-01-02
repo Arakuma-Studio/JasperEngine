@@ -325,6 +325,37 @@ TEST(ShaderKeyStream, LegacyPackedKeysDecode) {
     EXPECT_TRUE(Stream::decodeShaderKeys(YAML::Load("- {type: nope}\n- [1]")).empty());
 }
 
+// #1895: a scene of one light lists its variants for one light, whose property bit is the 64th: the number is
+// past a signed 64-bit one. Read and saved again, a list holds the same numbers in the same order
+TEST(ShaderKeyStream, OneLightKeysKeepEveryBit) {
+    const uint64_t lit = shaderPropertyBit(3) | shaderPropertyBit(6) | shaderPropertyBit(25);   // Puc, Nor, Vc4
+    const uint64_t one = lit | ShaderPool::getSingleLightProperty();
+    ASSERT_EQ(ShaderPool::getSingleLightProperty(), shaderPropertyBit(63));
+    const std::string file =
+        "- type: mesh\n"
+        "  properties: 33554504\n"
+        "- type: mesh\n"
+        "  properties: 9223372036888330312\n"
+        "- type: mesh\n"
+        "  properties: 9223372036888330314\n"
+        "- type: blit\n"
+        "- type: mesh\n"
+        "  properties: 9223372036888330312\n"
+        "  customShader: shaders/keyTestOneLight";
+    const uint16_t forkId = ShaderPool::registerCustomShader("shaders/keyTestOneLight");
+    const std::vector<ShaderKey> decoded = Stream::decodeShaderKeys(YAML::Load(file));
+    EXPECT_EQ(decoded, (std::vector<ShaderKey>{ShaderPool::getShaderKey(ShaderType::MESH, lit), ShaderPool::getShaderKey(ShaderType::MESH, one),
+                                               ShaderPool::getShaderKey(ShaderType::MESH, one | shaderPropertyBit(1)), ShaderPool::getShaderKey(ShaderType::BLIT, 0),
+                                               ShaderPool::getShaderKey(ShaderType::MESH, one, forkId)}));
+    EXPECT_EQ(emit(Stream::encodeShaderKeys(std::set<ShaderKey>(decoded.begin(), decoded.end()))), file);
+
+    // the text the warm-up list and the MCP tools give it as
+    ShaderKey parsed;
+    ASSERT_TRUE(ShaderPool::parseShaderKeyText("0x000000028000000002000048", parsed));
+    EXPECT_EQ(parsed, ShaderPool::getShaderKey(ShaderType::MESH, one));
+    EXPECT_EQ(ShaderPool::getShaderKeyText(parsed), "0x000000028000000002000048");
+}
+
 TEST(ShaderKeyStream, SixtyFourBitPropertiesRoundTrip) {
     // a key past bit 31 (none is named yet, so the list functions would normalize it away):
     // a plain YAML integer of up to 20 digits

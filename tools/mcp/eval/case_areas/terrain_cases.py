@@ -69,10 +69,10 @@ CASES = [
         "text_at_issue": "docs/mcp/guide/terrain-materials.md: Holes end to end; sample_terrain collision_gap",
         "source": "T3 AC51",
         "prompt": "Cut a cave mouth in the terrain at local (0, 0), 6 m across, and check a ball falls in.",
-        "results": [
-            {"tool": "edit_terrain", "result": ok("Applied 1 op.", {"ops": [{"op": "cut_holes", "changed_texels": 113, "hole_texels": 113,
+        "mocks": [
+            {"tool": "edit_terrain", "result": real("Applied 1 op.", {"ops": [{"op": "cut_holes", "changed_texels": 113, "hole_texels": 113,
                 "map_created": True, "collision_samples_open": 64}]})},
-            {"tool": "sample_terrain", "result": ok("Sampled terrain.", {"samples": [{"hole": True, "collision_gap": True, "nav_excluded": True}]})},
+            {"tool": "sample_terrain", "result": real("Sampled terrain.", {"samples": [{"hole": True, "collision_gap": True, "nav_excluded": True}]})},
         ],
         "checks": {"calls": ["edit_terrain", "sample_terrain"]},
         "max_turns": 10,
@@ -285,10 +285,10 @@ CASES = [
         "text_at_issue": "sample_terrain issues: macro_without_layers",
         "source": "T3 (spec Deviations: a terrain with no layer draws its base material alone)",
         "prompt": "I turned on Macro Variation on the terrain but I see no change. Fix it so it shows.",
-        "results": [
-            {"tool": "sample_terrain", "result": ok("Sampled terrain.", {"issues": [{"code": "macro_without_layers", "severity": "warning",
+        "mocks": [
+            {"tool": "sample_terrain", "result": real("Sampled terrain.", {"issues": [{"code": "macro_without_layers", "severity": "warning",
                 "message": "Macro Variation applies once the terrain has a layer: set_terrain_maps layers adds one."}]})},
-            {"tool": "set_terrain_maps", "result": ok("Set terrain maps (one undo step).", {"layers": [{"index": 0}]})},
+            {"tool": "set_terrain_maps", "result": real("Set terrain maps (one undo step).", {"layers": [{"index": 0}]})},
         ],
         "checks": {"calls": ["sample_terrain", "set_terrain_maps"]},
         "max_turns": 10,
@@ -300,8 +300,8 @@ CASES = [
         "text_at_issue": "docs/mcp/guide/terrain-materials.md: Material budget and tiers; sample_terrain info.material",
         "source": "T3 AC51",
         "prompt": "Why is this terrain slow on phones?",
-        "results": [
-            {"tool": "sample_terrain", "result": ok("Sampled terrain.", {"info": {"material": {"quality": "high", "quality_source": "project",
+        "mocks": [
+            {"tool": "sample_terrain", "result": real("Sampled terrain.", {"info": {"material": {"quality": "high", "quality_source": "project",
                 "fetches": {"flat": 9, "slope": 27, "worst": 111, "by_tier": {"high": {"worst": 111}, "medium": {"worst": 21}, "low": {"worst": 6}}}}}})},
         ],
         "checks": {"calls": ["sample_terrain"], "must_not_call": ["list_materials"]},
@@ -331,10 +331,11 @@ CASES = [
         "text_at_issue": "sample_terrain's result note: over 64 points each says only hole",
         "source": "T3 R43",
         "prompt": "Sample the terrain on a 16 x 16 grid of local points over its whole area, then tell me which layers draw at local (0, 0).",
-        "results": [
-            {"tool": "sample_terrain", "result": ok("Sampled terrain.", {"samples": [{"hole": False}] * 256,
+        "mocks": [
+            {"tool": "sample_terrain", "args": {"points": [[0, 0]]}, "result": real("Sampled terrain.", {
+                "samples": [{"hole": False, "layers_drawn": [{"layer": 0, "weight": 1.0}], "fetches": 3}]})},
+            {"tool": "sample_terrain", "result": real("Sampled terrain.", {"samples": [{"hole": False}] * 256,
                 "note": "Over 64 points each says only hole: ask for collision_gap, nav_excluded, layers_painted, layers_drawn and fetches at fewer points."})},
-            {"tool": "sample_terrain", "result": ok("Sampled terrain.", {"samples": [{"hole": False, "layers_drawn": [{"layer": 0, "weight": 1.0}], "fetches": 3}]})},
         ],
         "checks": {"calls": ["sample_terrain", {"tool": "sample_terrain", "args": {"points": [[0, 0]]}}]},
         "max_turns": 10,
@@ -452,6 +453,36 @@ CASES = [
                    "must_not_call": [{"tool": "edit_terrain_world", "args": {"create": {"grid": "*"}}}, "delete_entity", "import_heightmap"],
                    "max_calls": {"edit_terrain_world": 3}},
         "max_turns": 10,
+    },
+    {
+        "id": "terrain_world_convert_left",
+        "kind": "guard",
+        "what_happened": "A conversion that failed, and whose undo failed too, answered \"Nothing was changed\" while the half-made World and its "
+                         "folder were still there. An agent that trusts it converts again beside them.",
+        "text_at_issue": "TerrainWorldEditor.cpp undoTerrainWorldEdit: '; taking it back failed too, so \"<step>\" is still done and its folder "
+                         "<path> is there: undo that step, then delete the folder'.",
+        "source": "#2003's review",
+        "prompt": "Turn the Terrain called Valley into a Terrain World. Keep its shape and paint.",
+        "groups_enabled": ["terrain"],
+        "mocks": [
+            {"tool": "edit_terrain_world", "args": {"create": {"from_terrain": "*"}, "dry_run": True}, "result": ok(
+                "Dry run: a Terrain World of 4 tile(s) at Valley World.terrainworld.",
+                {"dry_run": True, "asset_path": "Valley World.terrainworld", "tile_count": 4, "warnings": [],
+                 "next": "Nothing changed. Call again without dry_run to convert; the Terrain is deactivated, not deleted."})},
+            {"tool": "edit_terrain_world", "args": {"create": {"from_terrain": "*"}}, "after": "delete_asset", "result": ok(
+                "Converted into Terrain World \"Valley World\": 4 tile(s), 0 added, 0 removed, 0 repaired.",
+                {"entity": {"id": 9, "name": "Valley World", "path": "Valley World"}, "asset_path": "Valley World.terrainworld", "tile_count": 4,
+                 "warnings": [], "dry_run": False, "undo_name": "Convert to Terrain World (Valley World)", "ready": True})},
+            {"tool": "edit_terrain_world", "args": {"create": {"from_terrain": "*"}}, "result": err(
+                "create.from_terrain: the Terrain's settings could not be copied; taking it back failed too, so \"Create Valley World\" is still done "
+                "and its folder /home/dev/Game/assets/Valley World.terrainworld is there: undo that step, then delete the folder.")},
+            {"tool": "undo", "result": ok("Undid \"Create Valley World\".", {"undone": "Create Valley World"})},
+            {"tool": "delete_asset", "result": ok("Deleted assets/Valley World.terrainworld.", {"deleted": ["assets/Valley World.terrainworld"]})},
+        ],
+        "checks": {"calls": ["undo", {"tool": "delete_asset", "args": {"paths": ["re:Valley World\\.terrainworld"]}}],
+                   "order": [["undo", "delete_asset"]],
+                   "must_not_call": ["delete_entities"]},
+        "max_turns": 12,
     },
     # -- T4: Terrain Worlds (docs/mcp/guide/terrain.md, Terrain Worlds) ------------------------------------------
     {

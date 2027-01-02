@@ -526,6 +526,7 @@ namespace jasperengine {
         static double orientationPendingSince;
         static void refreshOrientation(double (*clockNow)());
         static std::atomic<bool> asyncLoading;
+        static std::atomic<bool> asyncLoadingOutsideGame;
         static bool frameRunning;
         static bool developmentBuild;
         static bool playAsRelease;
@@ -1066,8 +1067,14 @@ namespace jasperengine {
         static void setSimulationHeld(bool held);
         static bool isSimulationHeld();
 
+        // Off: a model, texture, sound or clip loads in the call that needs it, and the frame waits.
+        // On: it loads on worker threads and shows some frames later
         static void setAsyncLoading(bool enable);
         static bool isAsyncLoading();
+        // The editor's Play: the game's own work (StrippedAssets::GameScope) loads as setAsyncLoading
+        // says, what the editor loads beside it always in the background. Default false.
+        static void setAsyncLoadingOutsideGame(bool enable);
+        static bool isAsyncLoadingOutsideGame();
 
         // At a frame's start: the shaders and pipelines created off the render thread that are
         // ready, and a step of the shader warm-up list

@@ -28,6 +28,7 @@
 #include "input/InputActions.h"
 #include "jobs/JobSystem.h"
 #include "device/DeviceSettings.h"
+#include "device/PlatformDefaults.h"
 #include "texture/TextureImportSettings.h"
 #include "model/ModelImportSettings.h"
 #include "io/watch/FileWatcher.h"
@@ -198,6 +199,7 @@ namespace jasperengine::editor{
         terraincore::TerrainQuality terrainQualityTiers[terraincore::TerrainQualitySettings::PLATFORM_COUNT] = {
             terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::HIGH,
             terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::HIGH};
+        PlatformDefaultsMode platformDefaults = PlatformDefaultsMode::PER_PLATFORM;
         bool terrainQualityWritten = false;     // the project says: an old one has no key
         bool shipAllTerrainTiers = false;
         bool compressTerrainLayers = false;
@@ -757,6 +759,8 @@ namespace jasperengine::editor{
         void resetEngineConfigs(bool executeViewChanged);
         // Play: the project's texture and voxel settings of the platform whose quality is in effect
         void applyPlatformSettings();
+        void beginPlayLoading();
+        void endPlayLoading();
         void resetConfigs();
         // The Prefab Mode stages and the scenes, each with its Scene and SceneRender
         void deleteScenes();

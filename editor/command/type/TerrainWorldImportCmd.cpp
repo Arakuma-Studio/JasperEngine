@@ -8,6 +8,7 @@
 #include "Scene.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "subsystem/TerrainWorldSystem.h"
+#include "terrainworld/TerrainWorldEditor.h"
 #include "terrainworld/TerrainWorldFiles.h"
 #include "util/FileUtils.h"
 
@@ -21,12 +22,6 @@ namespace {
 
     std::string importTileText(terraincore::TileCoord tile) {
         return "(" + std::to_string(tile.x) + ", " + std::to_string(tile.z) + ")";
-    }
-
-    constexpr const char* NOTHING_CHANGED = "Nothing was changed.";
-
-    std::string sentence(const std::string& text) {
-        return text.empty() || text.back() == '.' ? text : text + ".";
     }
 
 }
@@ -135,7 +130,7 @@ bool editor::TerrainWorldImportCmd::execute() {
 bool editor::TerrainWorldImportCmd::apply() {
     lastError.clear();
     const auto unchanged = [this](const std::string& why) {
-        lastError = sentence(why) + " " + NOTHING_CHANGED;
+        lastError = terrainWorldFailure(why, false);
         return false;
     };
     TerrainWorldRuntime* world = runtime(lastError);
@@ -148,7 +143,7 @@ bool editor::TerrainWorldImportCmd::apply() {
         if (put(*world, true, lastError, left)) return true;
         if (left.empty()) return unchanged(lastError);
         for (const size_t i : left) keepOld = keepOld || existed[i];
-        lastError = sentence(lastError) + leftText(left);
+        lastError = terrainWorldFailure(lastError, true) + leftText(left);
         Out::error("Import Heightmap: %s", lastError.c_str());
         return false;
     };
@@ -197,7 +192,7 @@ void editor::TerrainWorldImportCmd::undo() {
     std::vector<size_t> left;
     TerrainWorldRuntime* world = runtime(error);
     if (world && put(*world, false, error, left)) return;
-    undoProblem = "The heightmap import could not be undone: " + sentence(error);
+    undoProblem = "The heightmap import could not be undone: " + terrainWorldFailure(error, true);
     if (!left.empty()) undoProblem += " Only these tiles were: " + tileNames(left) + ".";
     undoProblem += " Redo, then Undo, tries again.";
     // the history counts the step undone: the next step made drops it, and with it its files but these

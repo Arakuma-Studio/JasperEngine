@@ -19,6 +19,7 @@
 #include "render/shadow/ShadowTiers.h"
 #include "texture/MaterialPbr.h"
 #include "device/DeviceSettings.h"
+#include "device/PlatformDefaults.h"
 #include "pixelart/ScreenTransition.h"
 #include "debug/DebugOverlay.h"
 #include "render/GpuCreation.h"
@@ -161,6 +162,8 @@ namespace jasperengine::player {
         bool sdfPrimitives = true;
         bool transformAwareText = true;
         PbrTier mobilePbrTier = PbrTier::REDUCED;
+        // Project Settings > Quality > Platform Defaults: what the settings left automatic are worth
+        PlatformDefaultsMode platformDefaults = PlatformDefaultsMode::PER_PLATFORM;
         // Project Settings > Graphics > Light Mode
         LightMode lightMode = LightMode::AUTOMATIC;
         // Project Settings > Graphics > Screen Transitions (S48): "transitions", written when not the defaults

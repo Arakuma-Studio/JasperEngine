@@ -446,7 +446,7 @@ Native or exactly rewritten, as in Chrome:
   `rect()`, `calc()` lengths; they clip the hit area too);
   `object-fit`; `image-rendering: pixelated`; `accent-color` and `appearance: none` on form
   controls; `cursor` keywords. Everything is anti-aliased: boxes, borders, shadows and clips at
-  any MSAA count, other edges by MSAA (Auto: 4x on desktop, 1 sample on phones and the web). Filters apply
+  any MSAA count, other edges by MSAA (Auto: 1 sample; 4x on desktop with `quality.platform_defaults` per_platform). Filters apply
   left to right to the element and everything it contains (overflowing children too);
   `drop-shadow` without a colour uses the text colour; `backdrop-filter` filters what is behind
   the border box; mask layers take images and gradients with size, position and repeat (not
@@ -2519,7 +2519,7 @@ its listeners in a method called from `init` and registered on `doc.onLoad`.
   only when its frame changes (a 30 fps animation 30 times a second; paused, never). Texture
   documents redraw only when they change.
 - Anti-aliasing: Project Settings > Graphics > HTML UI MSAA (`graphics.html_ui_msaa_samples`:
-  0 = Auto, new projects: 1 sample on Android, iOS and the web, 4 on desktop; else 1, 2, 4 or 8;
+  0 = Auto, new projects: 1 sample, 4 on desktop with `quality.platform_defaults` per_platform; else 1, 2, 4 or 8;
   a project saved without it keeps 4). A scene's Anti-aliasing (MSAA) (`html_ui_msaa_samples`,
   Lua `scene.htmlUiMsaaSamples`: 0 = the project's) replaces it for its screen documents, a
   texture-mode document's `msaaSamples` for its texture. Devices that cannot multisample use 1.

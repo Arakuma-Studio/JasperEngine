@@ -14,6 +14,7 @@
 #include "texture/TextureExport.h"
 #include "util/PngWriter.h"
 
+#include <algorithm>
 #include <map>
 #include <set>
 
@@ -122,6 +123,42 @@ TEST_F(TerrainSliceCookTest, TerrainsThatShareALayerCookAtOneSize) {
     EXPECT_EQ(widthOf(slice(alone)), 8);
 }
 
+// the array's colours come in threes, and a layer may have a Tint alone: one white slice stands for what has no map
+TEST_F(TerrainSliceCookTest, AnyNumberOfLayersCooks) {
+    const std::string a = map("a", 16), b = map("b", 8), c = map("c", 8), d = map("d", 8);
+    for (const std::string& path : {a, b, c, d}) addSource(path);
+    const Entity second = addTerrain();
+    setLayers(terrainEntity, {a, b, "", c});
+    setLayers(second, {d});
+    gather({terrainEntity, second});
+
+    EXPECT_TRUE(cook.uncooked.empty());
+    std::set<std::string> cooked;
+    for (const auto& [path, in] : inputs) {
+        if (path.find("__terrain_slices/") == 0) cooked.insert(path);
+    }
+    EXPECT_EQ(cooked.size(), 6u) << "four maps, and a white slice for each array";
+    EXPECT_EQ(replacedTerrainSources(cook, cooked), (std::set<std::string>{a, b, c, d}));
+    for (const auto& [entity, size] : {std::pair<Entity, int>{terrainEntity, 16}, {second, 8}}) {
+        const terraincore::DetailPlan plan = terraincore::planDetailArray(scene->scene->getComponent<TerrainComponent>(entity));
+        std::set<std::string> white;
+        for (const std::string& key : terraincore::cookedSliceKeys(plan)) {
+            ASSERT_EQ(cooked.count(slice(key)), 1u) << key << ": the player finds no slice";
+            EXPECT_EQ(widthOf(slice(key)), size) << key;
+            if (std::find(plan.sliceKeys.begin(), plan.sliceKeys.end(), key) == plan.sliceKeys.end()) white.insert(key);
+        }
+        ASSERT_EQ(white.size(), 1u);
+        TextureData data;
+        ASSERT_TRUE(data.loadTextureFromFile(inputs.at(slice(*white.begin())).absolute.string().c_str()));
+        data.setDataOwned(true);
+        const auto* bytes = static_cast<const uint8_t*>(data.getData());
+        EXPECT_TRUE(std::all_of(bytes, bytes + data.getSize(), [](uint8_t value) { return value == 255; }));
+        // without it the player reads every source
+        cooked.erase(slice(*white.begin()));
+    }
+    EXPECT_TRUE(replacedTerrainSources(cook, cooked).empty());
+}
+
 TEST_F(TerrainSliceCookTest, ASourceSomethingElseReadsStays) {
     const std::string a = map("a", 8), b = map("b", 8), c = map("c", 8), d = map("d", 8);
     addSource(a);
@@ -129,17 +166,17 @@ TEST_F(TerrainSliceCookTest, ASourceSomethingElseReadsStays) {
     addSource(c, "MeshComponent.submeshes[0].material.baseColorTexture of Main.scene");
     addSource(d);
     setLayers(terrainEntity, {a, b, c});
-    // four layers are not cooked: their maps ship, whatever terrain also reads them
+    // with a map that cannot be read a terrain is not cooked: its maps ship, whatever terrain also reads them
     const Entity raw = addTerrain();
     scene->scene->setEntityName(raw, "Raw");
-    setLayers(raw, {d, d, d, a});
+    setLayers(raw, {d, "layers/lost.png", a});
     gather({terrainEntity, raw}, {b});
 
     std::set<std::string> cooked;
     for (const auto& [path, in] : inputs) cooked.insert(path);
     EXPECT_TRUE(replacedTerrainSources(cook, cooked).empty());
     ASSERT_EQ(cook.uncooked.size(), 1u);
-    EXPECT_EQ(cook.uncooked[0], "Raw in scene Main Scene: it has 4 layers, not a multiple of 3");
+    EXPECT_EQ(cook.uncooked[0], "Raw in scene Main Scene: layers/lost.png cannot be read");
 }
 
 // content-bundles: base cooks beside a bundle whose terrain reads the same map from its file

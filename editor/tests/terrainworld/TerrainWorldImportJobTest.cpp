@@ -147,7 +147,6 @@ namespace {
             const MapId height{MapKind::Height, 0};
             TerrainWorldRuntime* live = runtime();
             ASSERT_NE(live, nullptr);
-            live->store().options().autoAddTiles = true;
             const int m = live->lattice().heightOrigin();
             EditorTerrainStore store(project.get(), scene->id, scene->scene, world, scene->scene->getComponent<TerrainComponent>(world));
             const TexelRect rect{m + 64 * column + 10, m + 10, 4, 4};
@@ -310,13 +309,6 @@ protected:
         brush.secondsPerPoint = 1.0f;
         brush.textureLayer = layer;
         return window->scriptedStroke(scene->id, world, brush, points, error);
-    }
-
-    // The store with Auto Add Tiles on, as the editor's frames set it from the component: no frame runs here
-    TiledMapStore& growingStore() {
-        TiledMapStore& store = runtime()->store();
-        store.options().autoAddTiles = true;
-        return store;
     }
 
     // The ops by the direct route of edit_terrain
@@ -558,7 +550,7 @@ TEST_F(TerrainWorldBrushTest, AWorldIsNotMissingAHeightMap) {
 
 TEST_F(TerrainWorldBrushTest, AStrokeTheWorldRefusesSaysSo) {
     const MapId height{MapKind::Height, 0};
-    TiledMapStore& store = growingStore();
+    TiledMapStore& store = runtime()->store();
     const std::vector<uint8_t> before = texel(height);
     const auto files = importFolderFiles(folder);
     const size_t steps = history()->position();
@@ -597,11 +589,59 @@ TEST_F(TerrainWorldBrushTest, AStrokeTheWorldRefusesSaysSo) {
     EXPECT_NE(texel(height), before);
 }
 
+// No frame runs here: an edit takes Auto Add Tiles from the component, not from the last frame
+TEST_F(TerrainWorldBrushTest, AnEditTakesAutoAddTilesFromTheComponent) {
+    scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+    std::string error;
+    ASSERT_TRUE(stroke(TerrainBrushMode::Raise, 0, error, {Vector3(100.0f, 0.0f, 20.0f)})) << error;
+    EXPECT_TRUE(runtime()->present(TileCoord(1, 0))) << "the edit that started the World made no tile";
+
+    scene->scene->getComponent<TerrainWorldComponent>(world).autoAddTiles = false;
+    stroke(TerrainBrushMode::Raise, 0, error, {Vector3(-100.0f, 0.0f, 20.0f)});
+    EXPECT_FALSE(runtime()->present(TileCoord(-2, 0))) << "it was turned off before the edit";
+}
+
+// With Auto Add Tiles off a World's absent tiles stay absent, and the edit says so
+TEST_F(TerrainWorldBrushTest, AnEditSaysWhichTilesItLeftOut) {
+    scene->scene->getComponent<TerrainWorldComponent>(world).autoAddTiles = false;
+    const MapId height{MapKind::Height, 0};
+    const std::vector<uint8_t> before = texel(height);
+    TerrainScriptedBrush brush;
+    brush.mode = TerrainBrushMode::Raise;
+    brush.size = 6.0f;
+    brush.strength = 1.0f;
+    size_t leftOut = 0;
+    std::string error;
+    ASSERT_TRUE(window->scriptedStroke(scene->id, world, brush, {Vector3(20.0f, 0.0f, 20.0f), Vector3(61.0f, 0.0f, 20.0f), Vector3(100.0f, 0.0f, 20.0f)},
+                                       error, nullptr, &leftOut)) << error;
+    EXPECT_EQ(leftOut, 1u);
+    EXPECT_NE(texel(height), before);
+
+    const size_t steps = history()->position();
+    EXPECT_FALSE(stroke(TerrainBrushMode::Raise, 0, error, {Vector3(100.0f, 0.0f, 20.0f)}));
+    EXPECT_NE(error.find("Auto Add Tiles is off"), std::string::npos) << error;
+    Op raise;
+    raise.type = OpType::Raise;
+    raise.delta = 2.0f;
+    raise.shape.type = ShapeType::Circle;
+    raise.shape.center = Vector2(100.0f, 20.0f);
+    raise.shape.radius = 6.0f;
+    EXPECT_FALSE(applyOpsToWorld({raise}, error));
+    EXPECT_NE(error.find("Auto Add Tiles is off"), std::string::npos) << error;
+    EXPECT_EQ(history()->position(), steps);
+    EXPECT_FALSE(runtime()->present(TileCoord(1, 0)));
+
+    raise.shape.center = Vector2(61.0f, 20.0f);
+    const TerrainOpResult partly = previewTerrainOps(project.get(), scene, world, {raise}, OpOptions());
+    EXPECT_TRUE(partly.ok) << partly.error;
+    EXPECT_TRUE(partly.hasWarning("tiles_left_out"));
+}
+
 // The same with the button still down: stamps that waited for a later event reach a tile on each side of the
 // World, each fits and both do not, so the write refuses the stroke and the rest of the drag finds none
 TEST_F(TerrainWorldBrushTest, ADragTheWriteRefusesIsTakenBackOnce) {
     const MapId height{MapKind::Height, 0};
-    TiledMapStore& store = growingStore();
+    TiledMapStore& store = runtime()->store();
     store.options().maxBoxTiles = 3;
     window->openForEntity(world, scene->id);
     window->armBrush(TerrainBrushMode::Raise);
@@ -642,7 +682,7 @@ TEST_F(TerrainWorldBrushTest, ADragTheWriteRefusesIsTakenBackOnce) {
 
 // Two ops the World takes one by one, and not together: the list is refused whole
 TEST_F(TerrainWorldBrushTest, OpsThatOnlyFitOneByOneAreRefusedWhole) {
-    TiledMapStore& store = growingStore();
+    TiledMapStore& store = runtime()->store();
     store.options().maxBoxTiles = 3;
     const auto files = importFolderFiles(folder);
     std::vector<Op> ops;
@@ -868,6 +908,7 @@ TEST_F(TerrainWorldImportFailsTest, AFullDiskPutsTheTilesBack) {
     EXPECT_FALSE(result.ok);
     EXPECT_EQ(importFolderFiles(folder), before) << result.error;
     EXPECT_NE(result.error.find("Nothing was changed."), std::string::npos) << result.error;
+    EXPECT_EQ(result.error.find("Nothing was changed."), result.error.rfind("Nothing was changed.")) << "said twice: " << result.error;
     EXPECT_TRUE(nothingStaged());
 }
 
@@ -1667,7 +1708,6 @@ TEST_F(TerrainWorldImportJobTest, StepsUndoAfterTheWorldRestarts) {
     const MapId height{MapKind::Height, 0};
     TerrainWorldRuntime* live = runtime();
     ASSERT_NE(live, nullptr);
-    live->store().options().autoAddTiles = true;
     live->store().options().largeEditTexels = 16;
     const auto before = importFolderFiles(folder);
     const int m = live->lattice().heightOrigin();
