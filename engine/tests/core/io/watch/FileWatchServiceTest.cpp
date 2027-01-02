@@ -532,6 +532,17 @@ TEST_P(FileWatchServiceTests, JournalAfterARestartReadsItsOwnChanges) {
     EXPECT_GE(service.externalChangesSince(start), 1u);
 }
 
+// Opening a project: its files are the index, not changes, so nothing of them waits to settle
+TEST_P(FileWatchServiceTests, TheFirstIndexHasNothingToSettle) {
+    for (int i = 0; i < 3000; i++) writeText(dir.path / ("d" + std::to_string(i / 100)) / ("f" + std::to_string(i) + ".txt"), "x");
+    startWatching();   // until the index is ready
+    const FileWatchService::Stats stats = service.stats();
+    EXPECT_EQ(stats.indexed, 3030u);
+    // (FSEvents can still report what was written just before the watch)
+    EXPECT_LE(stats.pending, stats.events);
+    EXPECT_EQ(stats.delivered, 0u);
+}
+
 TEST_P(FileWatchServiceTests, IdleCostsNothing) {
     startWatching();
     ASSERT_TRUE(service.flushJournal(timeLimit(fileWatchServiceMs(1000))));

@@ -205,6 +205,9 @@ namespace jasperengine {
         // the state lock.
         void processLocked(std::vector<FileChange>& changes);
         void emitLocked(FileChange change);
+        // What the index finds different under `dir`: folders, renames and removals at once, a file that
+        // is new or changed once it settled (the coalescer's rule: it can still be being written)
+        void reportDiffLocked(const std::filesystem::path& dir);
         void deliverWorkers();
         bool deliverMain(double budgetMs);
         bool deliverOne(const std::shared_ptr<Subscriber>& subscriber, size_t maxBatch);

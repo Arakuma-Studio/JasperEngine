@@ -55,6 +55,10 @@ namespace jasperengine {
         FileChangeCoalescer(Environment& environment, const Settings& settings);
 
         void add(const watch::RawEvent& event, Clock::time_point now);
+        // A file that a look at the disk found new or changed (a new folder's, a rescan's), with what its
+        // stat said: it can still be being written, so it settles too. One whose change is pending is left
+        // to its own events; the others were not seen changing, and come out once a second stat agrees.
+        void found(const std::filesystem::path& path, const watch::PathStat& stat, Clock::time_point now);
         // The changes settled by `now`, in the order their paths first changed. `force`
         // (flush): everything pending, with one stat and no windows.
         std::vector<FileChange> take(Clock::time_point now, bool force = false);

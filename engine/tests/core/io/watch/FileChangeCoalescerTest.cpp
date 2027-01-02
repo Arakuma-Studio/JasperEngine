@@ -302,6 +302,73 @@ TEST_F(FileChangeCoalescerTests, GrowingFileIsDeliveredAfterTheCap) {
     EXPECT_EQ(kinds(out), "modified:/p/big.fbx");
 }
 
+// What a new folder holds (found in it once it settled) settles as a file seen changing does
+TEST_F(FileChangeCoalescerTests, FilesFoundInAFolderComeOutTogetherAfterTheSecondStat) {
+    constexpr int COUNT = 1000;
+    for (int i = 0; i < COUNT; i++) {
+        const std::string path = "/p/new/f" + std::to_string(i);
+        env.disk[path] = FakeEnvironment::file(100, 1, 10 + i);
+        coalescer.found(path, env.disk[path], now);
+    }
+    const auto due = now + coalescer.getSettings().settleGap;
+    EXPECT_EQ(coalescer.nextDeadline(), due) << "one wake for all of them";
+    EXPECT_TRUE(coalescer.take(due - fileChangeCoalescerMs(1)).empty());
+    EXPECT_EQ(env.stats, 0);
+    const std::vector<FileChange> out = coalescer.take(due);
+    EXPECT_EQ(out.size(), static_cast<size_t>(COUNT));
+    EXPECT_TRUE(std::all_of(out.begin(), out.end(), [](const FileChange& c) { return c.kind == FileChangeKind::Added && c.size == 100; }));
+    EXPECT_EQ(env.stats, COUNT) << "one stat for each";
+    EXPECT_EQ(coalescer.pendingCount(), 0u);
+}
+
+TEST_F(FileChangeCoalescerTests, AFileFoundStillGrowingWaitsAsASingleOneDoes) {
+    env.disk["/p/new/big"] = FakeEnvironment::file(0, 1, 10);
+    coalescer.found("/p/new/big", env.disk["/p/new/big"], now);
+    // it grows without an event, every 40 ms
+    for (int i = 1; i <= 20; i++) {
+        advance(40);
+        env.disk["/p/new/big"] = FakeEnvironment::file(i * 10, 1 + i, 10);
+        EXPECT_TRUE(coalescer.take(now).empty()) << i;
+    }
+    std::vector<FileChange> out = run();
+    ASSERT_EQ(out.size(), 1u) << kinds(out);
+    EXPECT_EQ(out[0].size, 200u);
+
+    // one that never stops comes out at the cap
+    coalescer.found("/p/new/log", FakeEnvironment::file(0, 1, 11), now);
+    const auto start = now;
+    for (int i = 1; out.size() < 2 && i < 200; i++) {
+        advance(40);
+        env.disk["/p/new/log"] = FakeEnvironment::file(i, 1 + i, 11);
+        for (FileChange& c : coalescer.take(now)) out.push_back(c);
+    }
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_GE(now - start, coalescer.getSettings().growCap);
+}
+
+TEST_F(FileChangeCoalescerTests, AFileFoundAndGoneAgainIsNothing) {
+    coalescer.found("/p/new/a", FakeEnvironment::file(5, 1, 10), now);
+    EXPECT_EQ(kinds(run()), "");
+    EXPECT_EQ(coalescer.pendingCount(), 0u);
+}
+
+TEST_F(FileChangeCoalescerTests, AFileFoundWhileItsOwnEventsArePendingIsLeftToThem) {
+    env.disk["/p/new/a"] = FakeEnvironment::file(5, 1, 10);
+    raw(Type::Created, "/p/new/a");
+    const auto due = now + coalescer.getSettings().quiet;
+    advance(20);
+    coalescer.found("/p/new/a", env.disk["/p/new/a"], now);
+    EXPECT_EQ(coalescer.nextDeadline(), due) << "its quiet window is not cut short";
+    EXPECT_EQ(kinds(run()), "added:/p/new/a");
+
+    // but not to a removal: the file is there again
+    env.existing("/p/b", 5, 1, 11);
+    raw(Type::Removed, "/p/b");
+    env.disk["/p/b"] = FakeEnvironment::file(6, 2, 12);
+    coalescer.found("/p/b", env.disk["/p/b"], now);
+    EXPECT_EQ(kinds(run()), "modified:/p/b");
+}
+
 TEST_F(FileChangeCoalescerTests, RemovalAndAdditionOfOneIdentityAreOneMove) {
     // the polling backend and FSEvents see a rename as two changes
     env.existing("/p/a.prefab", 10, 100, 7);

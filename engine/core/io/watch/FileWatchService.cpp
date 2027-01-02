@@ -758,14 +758,7 @@ void FileWatchService::syncLinkedWatches() {
         std::lock_guard<std::mutex> lock(s.stateMutex);
         if (native) {
             // armed after that walk: what changed in the folder meanwhile
-            for (FileChange& change : s.index.diff(logical)) {
-                if (writeLedger.isEchoOfOurWrite(change.path)) {
-                    s.echoes++;
-                    continue;
-                }
-                change.origin = ChangeOrigin::External;
-                emitLocked(std::move(change));
-            }
+            reportDiffLocked(logical);
         }
         s.linked.push_back(std::move(entry));
     }
@@ -820,15 +813,8 @@ void FileWatchService::processLocked(std::vector<FileChange>& changes) {
                 std::string rel;
                 watch::relativeTo(s.root, change.path, rel);
                 s.warnOnceLocked("overflow", "File watcher overflow: rescanned " + (rel.empty() ? std::string("the project") : rel));
-                std::vector<FileChange> found = s.index.diff(change.path);
                 emitLocked(change);
-                for (FileChange& item : found) {
-                    if (writeLedger.isEchoOfOurWrite(item.path)) {
-                        s.echoes++;
-                        continue;
-                    }
-                    emitLocked(std::move(item));
-                }
+                reportDiffLocked(change.path);
                 break;
             }
             case FileChangeKind::Added:
@@ -852,14 +838,7 @@ void FileWatchService::processLocked(std::vector<FileChange>& changes) {
                         emitLocked(change);
                     }
                     // what it holds (moved in from outside, or written before its watch existed)
-                    for (FileChange& item : s.index.diff(change.path)) {
-                        if (item.path == change.path) continue;
-                        if (writeLedger.isEchoOfOurWrite(item.path)) {
-                            s.echoes++;
-                            continue;
-                        }
-                        emitLocked(std::move(item));
-                    }
+                    reportDiffLocked(change.path);
                     break;
                 }
                 // the same bytes as delivered: nothing happened (a touch of attributes, or
@@ -940,6 +919,26 @@ void FileWatchService::processLocked(std::vector<FileChange>& changes) {
                 break;
             }
         }
+    }
+}
+
+void FileWatchService::reportDiffLocked(const fs::path& dir) {
+    Shared& s = *shared;
+    const auto now = Clock::now();
+    for (FileChange& item : s.index.diff(dir, nullptr, true)) {
+        if (!item.directory && (item.kind == FileChangeKind::Added || item.kind == FileChangeKind::Modified)) {
+            watch::PathStat stat;
+            stat.size = item.size;
+            stat.mtimeNs = item.mtimeNs;
+            stat.identity = item.identity;
+            s.coalescer.found(item.path, stat, now);
+            continue;
+        }
+        if (writeLedger.isEchoOfOurWrite(item.path)) {
+            s.echoes++;
+            continue;
+        }
+        emitLocked(std::move(item));
     }
 }
 
@@ -1167,7 +1166,7 @@ bool FileWatchService::barrier(std::chrono::milliseconds timeout, bool deliverTo
         const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
         ok = watcher->flush(std::max(remaining, std::chrono::milliseconds(1))) && ok;
     }
-    {
+    auto takeAll = [&]() {
         std::lock_guard<std::mutex> stateLock(s.stateMutex);
         std::vector<watch::RawEvent> batch;
         {
@@ -1176,11 +1175,15 @@ bool FileWatchService::barrier(std::chrono::milliseconds timeout, bool deliverTo
         }
         const auto now = Clock::now();
         for (const watch::RawEvent& event : batch) s.coalescer.add(event, now);
-        std::vector<FileChange> settled = s.coalescer.take(now, true);
+        // (again for the files that a folder or a rescan of the take before holds)
+        for (std::vector<FileChange> settled = s.coalescer.take(now, true); !settled.empty(); settled = s.coalescer.take(now, true)) {
+            processLocked(settled);
+        }
         s.scanWanted = s.coalescer.awaitingScan();
-        processLocked(settled);
-    }
+    };
+    takeAll();
     syncLinkedWatches();
+    takeAll();   // what changed in a linked folder before its watch
     s.rawCv.notify_all();   // the dispatcher's next deadline changed
     deliverWorkers();
     if (deliverToMainHere && onMainThread()) deliverMain(std::numeric_limits<double>::infinity());

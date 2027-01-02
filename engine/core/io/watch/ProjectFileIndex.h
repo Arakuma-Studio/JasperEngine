@@ -50,8 +50,9 @@ namespace jasperengine {
 
         // Stat-diff of `dir` (and what is under it) against the index: Added, Modified,
         // Removed, and a Removed + Added of one identity as one Moved (a folder's Moved comes
-        // with one Moved per entry under it). The index takes what is on disk.
-        std::vector<FileChange> diff(const std::filesystem::path& dir, const std::atomic<bool>* cancel = nullptr);
+        // with one Moved per entry under it). The index takes what is on disk; with `holdFiles` not the
+        // files that come out as Added or Modified: the caller reports those once they settled.
+        std::vector<FileChange> diff(const std::filesystem::path& dir, const std::atomic<bool>* cancel = nullptr, bool holdFiles = false);
 
         // What a polling backend of `dir` (the root, or a linked folder) starts from: the entries under
         // it as an index rooted at `as` (the folder's real path), without what walks entered through

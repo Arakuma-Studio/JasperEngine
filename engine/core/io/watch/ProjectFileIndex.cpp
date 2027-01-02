@@ -192,7 +192,7 @@ size_t ProjectFileIndex::directoryCount() const {
     return static_cast<size_t>(std::count_if(entries.begin(), entries.end(), [](const auto& item) { return item.second.directory; }));
 }
 
-std::vector<FileChange> ProjectFileIndex::diff(const fs::path& dir, const std::atomic<bool>* cancel) {
+std::vector<FileChange> ProjectFileIndex::diff(const fs::path& dir, const std::atomic<bool>* cancel, bool holdFiles) {
     std::vector<FileChange> out;
     std::string key;
     if (!keyOf(dir, key)) return out;
@@ -308,6 +308,19 @@ std::vector<FileChange> ProjectFileIndex::diff(const fs::path& dir, const std::a
     for (const std::string& path : gone) out.push_back(change(FileChangeKind::Removed, path, known[path]));
 
     // The index takes the disk's state
+    if (holdFiles) {
+        for (const std::string& path : plainAdded) {
+            if (!disk[path].directory) disk.erase(path);
+        }
+        for (auto& [path, entry] : disk) {
+            auto before = known.find(path);
+            if (!entry.directory && before != known.end() && !before->second.directory) entry = before->second;
+        }
+        // (a file moved there with other bytes: what it had before the move)
+        for (const auto& [from, to] : moves) {
+            if (!disk[to].directory) disk[to] = known[from];
+        }
+    }
     if (!key.empty()) {
         entries.erase(key);
         auto old = subtree(entries, key);
