@@ -701,4 +701,6 @@ Recorded by the implementer; each is the closest correct alternative to the text
     GUIDs and sub-assets the session or the index cache knows, also when the asset file changed
     since, unless another file holds that GUID. The Console says it once: an empty file lost its
     import settings and labels. Only an asset nothing is known of gets a new GUID. An importer's
-    settings written before a new asset's GUID are one of those, and are not worth a line.
+    settings written before a new asset's GUID are one of those, and are not worth a line. A file
+    with sub-assets or former GUIDs had a GUID once: when nothing knows it, the file is left as it
+    is, as one that can't be read.

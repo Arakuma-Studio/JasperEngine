@@ -74,11 +74,22 @@ std::string editor::AssetMeta::contentOf(const std::string& text) {
 std::string editor::AssetMeta::damageOf(const std::string& text) {
     AssetMeta meta;
     std::string error;
-    const bool lacksGuid = text.find("guid:") == std::string::npos;
-    if (parse(lacksGuid ? "guid: 00000000000000000000000000000001\n" + contentOf(text) : text, meta, &error)) {
+    if (parseWithoutGuid(text, Guid::parse("00000000000000000000000000000001"), meta) || parse(text, meta, &error)) {
         return std::string();
     }
     return error.empty() ? "not a meta file" : error;
+}
+
+bool editor::AssetMeta::parseWithoutGuid(const std::string& text, const Guid& guid, AssetMeta& meta) {
+    const std::string content = contentOf(text);
+    std::istringstream lines(content);
+    std::string line, key;
+    while (std::getline(lines, line)) {
+        if (!topLevelKey(line, key)) continue;
+        key.erase(std::remove_if(key.begin(), key.end(), [](char c) { return c == ' ' || c == '\t' || c == '"' || c == '\''; }), key.end());
+        if (key == "guid") return false;
+    }
+    return parse("guid: " + guid.str() + "\n" + content, meta);
 }
 
 std::string editor::AssetMeta::damageOfFile(const std::filesystem::path& metaFile, std::string* text) {

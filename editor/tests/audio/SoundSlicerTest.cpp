@@ -145,7 +145,6 @@ TEST(SoundSlicer, PlanWritesPickedSlicesWithTheirProvenance) {
     fs::remove_all(directory);
 }
 
-// #597: a take cut out of a looped kind is no loop, so its slices do not inherit that type's loudness target
 // The text a clip's .meta gets: a new GUID only for a clip without one, never for a .meta that is there and can't be read
 TEST(SoundSlicer, TheMetaOfAClipThatCannotBeReadIsRefused) {
     jasperengine::test::TestTempDir dir("clip-meta");
@@ -169,6 +168,7 @@ TEST(SoundSlicer, TheMetaOfAClipThatCannotBeReadIsRefused) {
     EXPECT_NE(error.find("hit.wav.meta"), std::string::npos) << error;
 }
 
+// #597: a take cut out of a looped kind is no loop, so its slices do not inherit that type's loudness target
 TEST(SoundSlicer, DefaultTypeDropsALoopedKindAndKeepsTheOthers) {
     EXPECT_EQ(SoundSlicer::defaultType("ambience"), "");
     EXPECT_EQ(SoundSlicer::defaultType("music"), "");

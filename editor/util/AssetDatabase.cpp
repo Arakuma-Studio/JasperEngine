@@ -1498,12 +1498,6 @@ std::vector<editor::AssetDatabase::UnreadableMeta> editor::AssetDatabase::getUnr
     return list;
 }
 
-std::string editor::AssetDatabase::metaDamageAt(const fs::path& path) const {
-    std::lock_guard<std::recursive_mutex> lock(mutex);
-    const auto it = unreadable.find(key(path));
-    return it == unreadable.end() ? std::string() : it->second.damage.why;
-}
-
 // ==================================================================== reading and writing identity
 
 bool editor::AssetDatabase::readIdentity(const std::string& relative, AssetType type, Entry& entry, const Entry* cached, const Entry* known) const {
@@ -1550,7 +1544,7 @@ bool editor::AssetDatabase::readIdentity(const std::string& relative, AssetType 
     AssetMeta meta;
     const bool opens = assetio::readFile(metaFull, text);
     if (!opens || !AssetMeta::parse(text, meta)) {
-        const std::string damage = opens ? AssetMeta::damageOf(text) : "it can't be opened";
+        std::string damage = opens ? AssetMeta::damageOf(text) : "it can't be opened";
         const std::vector<Guid> named = AssetMeta::guidsNamedIn(text);
         const auto takeKnown = [&]() {
             if (!known || known->guid.isNull() || known->guidInMemory ||
@@ -1567,7 +1561,11 @@ bool editor::AssetDatabase::readIdentity(const std::string& relative, AssetType 
             // empty (a crash or a full disk leaves a file so), or settings without a GUID: the known one goes
             // back into it, and only a file nothing is known of gets a new one
             entry.metaLacksGuid = takeKnown();
-            return entry.metaLacksGuid;
+            if (entry.metaLacksGuid) return true;
+            // one with sub-assets or former GUIDs had a GUID: a new one would break the references for good
+            AssetMeta rest;
+            if (!AssetMeta::parseWithoutGuid(text, Guid::parse("00000000000000000000000000000001"), rest) || (rest.subAssets.empty() && rest.formerGuids.empty())) return false;
+            damage = "it lost its guid line, and nothing tells the GUID it had";
         }
         // (another program is writing it)
         if (metaBeingWritten(relative, assetio::stampOf(metaFull))) return false;
@@ -1696,9 +1694,7 @@ bool editor::AssetDatabase::writeIdentity(const Entry& entry, bool yieldToFile, 
         if (read.exists && !parsed) {
             // a sidecar written before its GUID (an importer's settings set while the asset was being
             // imported) keeps its sections: the GUID goes in front of them
-            const bool beforeItsGuid = hadText && text.find("guid:") == std::string::npos &&
-                                       AssetMeta::parse("guid: " + entry.guid.str() + "\n" + AssetMeta::contentOf(text), meta);
-            if (!beforeItsGuid) {
+            if (!hadText || !AssetMeta::parseWithoutGuid(text, entry.guid, meta)) {
                 // being written by another program (a non-atomic writer truncates, then writes): the
                 // next walk reads it whole. One that stays so is left as it is (UnreadableMeta), so it
                 // is looked at again when it kept still

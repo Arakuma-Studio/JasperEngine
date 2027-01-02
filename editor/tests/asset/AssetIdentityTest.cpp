@@ -747,6 +747,9 @@ TEST(AssetMeta, DamageTellsWhatIsLeftAlone) {
     EXPECT_EQ(AssetMeta::damageOf("\xEF\xBB\xBF \n\t\nlabels: [hero]\n"), "") << "blank lines before the first key";
     EXPECT_EQ(AssetMeta::damageOf(conflictedImport()), "an unresolved merge conflict");
     EXPECT_NE(AssetMeta::damageOf("metaVersion: 1\nguid: nope\n"), "");
+    const std::string parts = std::string("subAssets:\n  - {key: \"mesh:Hull\", guid: ") + kOutsideGuid + ", name: Hull}\n";
+    EXPECT_EQ(AssetMeta::damageOf(parts), "") << "its sub-assets' GUIDs are not its own";
+    EXPECT_NE(AssetMeta::damageOf("guid: nope\n" + parts), "");
     EXPECT_NE(AssetMeta::damageOf("import: [1, 2\n"), "");
     EXPECT_EQ(AssetMeta::guidsNamedIn(conflictedImport()), std::vector<Guid>{Guid::parse(kHeroGuid)});
     EXPECT_EQ(AssetMeta::guidsNamedIn(conflict("", std::string("guid: ") + kHeroGuid + "\n", std::string("guid: ") + kOutsideGuid + "\n")).size(), 2u);
@@ -882,8 +885,9 @@ TEST_F(UnreadableMeta, OneWithoutAGuidGetsTheKnownOneBack) {
     const std::string ship = "assets/ship.gltf", shipMeta = ship + ".meta", hull = "fedcba9876543210fedcba9876543210";
     const std::string identity = std::string("guid: ") + kHeroGuid + "\nformerGuids: [" + kOutsideGuid + "]\n";
     const std::string rest = "subAssets:\n  - {key: \"mesh:Hull\", guid: " + hull + ", name: Hull}\n";
-    struct Case { const char* text; const char* said; };
-    for (const Case& lost : {Case{"", "was empty"}, Case{" \n\t\r\n", "was empty"}, Case{"metaVersion: 1\nlabels: [hero]\n", "had lost its guid line"}}) {
+    struct Case { std::string text; const char* said; };
+    for (const Case& lost : {Case{"", "was empty"}, Case{" \n\t\r\n", "was empty"}, Case{"metaVersion: 1\nlabels: [hero]\n", "had lost its guid line"},
+                             Case{"metaVersion: 1\n" + rest + "labels: [hero]\n", "had lost its guid line"}}) {
         for (const bool nextSession : {false, true}) {
             SCOPED_TRACE(std::string(lost.said) + (nextSession ? ", next session" : ", this session"));
             assetIdentityWrite(dir.path / ship, assetIdentityGltf({"Hull"}));
@@ -907,11 +911,26 @@ TEST_F(UnreadableMeta, OneWithoutAGuidGetsTheKnownOneBack) {
             EXPECT_EQ(written.guid.str(), kHeroGuid);
             EXPECT_EQ(written.formerGuids, std::vector<Guid>{Guid::parse(kOutsideGuid)});
             EXPECT_EQ(written.subAssets.size(), subAssets.size());
-            EXPECT_EQ(assetIdentityRead(dir.path / shipMeta).find("labels: [hero]") != std::string::npos, std::string(lost.text).find("labels") != std::string::npos);
+            EXPECT_EQ(assetIdentityRead(dir.path / shipMeta).find("labels: [hero]") != std::string::npos, lost.text.find("labels") != std::string::npos);
             EXPECT_EQ(logsWith(before, shipMeta + " " + lost.said), 1u);
             database.close();
         }
     }
+}
+
+// With nothing known, sub-assets tell that it had a GUID: a new one would break every reference to them for good
+TEST_F(UnreadableMeta, OneWithSubAssetsThatLostItsGuidGetsNoNewOne) {
+    const std::string ship = "assets/ship.gltf", shipMeta = ship + ".meta";
+    const std::string text = std::string("metaVersion: 1\nsubAssets:\n  - {key: \"mesh:Hull\", guid: ") + kOutsideGuid + ", name: Hull}\n";
+    assetIdentityWrite(dir.path / ship, assetIdentityGltf({"Hull"}));
+    writeOldMeta(dir.path / shipMeta, text);
+    open();
+    database.refresh();
+    EXPECT_TRUE(guid(ship).isNull());
+    EXPECT_EQ(assetIdentityRead(dir.path / shipMeta), text);
+    const std::vector<std::string> lines = metaErrors(since);
+    ASSERT_EQ(lines.size(), 1u);
+    EXPECT_NE(lines[0].find("lost its guid line"), std::string::npos) << lines[0];
 }
 
 // With nothing known it gets a new one, and that is said too; a file that says the GUID goes before one only the cache

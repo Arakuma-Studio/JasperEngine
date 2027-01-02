@@ -285,8 +285,6 @@ namespace jasperengine::editor {
         std::vector<OrphanMeta> getOrphanMetas() const;
         std::vector<RedirectConflict> getRedirectConflicts() const;
         std::vector<UnreadableMeta> getUnreadableMetas() const;
-        // Why the .meta of the asset at `path` can't be read; empty when it can
-        std::string metaDamageAt(const std::filesystem::path& path) const;
         // Assets in a folder linked in from out of the project whose identity cannot be written there
         // (a read-only target): their GUIDs live in the database, derived from their paths so they
         // are stable, and the Missing Assets panel lists them
