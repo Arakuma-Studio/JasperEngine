@@ -12,6 +12,7 @@
 #include "command/type/PropertyCmd.h"
 #include "command/type/TerrainWorldTilesCmd.h"
 #include "component/TerrainWorldComponent.h"
+#include "device/DeviceTypes.h"
 #include "external/IconsFontAwesome6.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "subsystem/TerrainWorldSystem.h"
@@ -519,12 +520,29 @@ void TerrainWorldPanel::show() {
                                                                                     property, std::max(edited, 0.0f)));
         }
     };
-    // 0 takes the platform's budget (TerrainWorldRuntime::applySettings)
-    setInt("Pool Size", "How many tiles keep their own full-detail page on the GPU. 0: what suits the platform.", "poolSize", component->poolSize, 0, 512);
-    setFloat("LOD Distance", "Scales how far full detail reaches. 0: what suits the platform.", "lodDistance", component->lodDistance, "%.2f x");
+    // 0 takes the platform's budget (TerrainWorldRuntime::applySettings): "0: 64; Android 20, web 16"
+    auto automatic = [](const char* tooltip, const char* format, auto value) {
+        using Target = jasperengine::Platform;
+        auto text = [&](Target platform) {
+            char buffer[32];
+            std::snprintf(buffer, sizeof(buffer), format, (double)value(terrainWorldPlatformBudget(platform)));
+            return std::string(buffer);
+        };
+        const std::string desktop = text(Target::Windows);
+        std::string others;
+        for (Target platform : {Target::iOS, Target::Android, Target::Web}) {
+            if (const std::string there = text(platform); there != desktop)
+                others += (others.empty() ? "; " : ", ") + std::string(DeviceNames::platformLabel(platform)) + " " + there;
+        }
+        return std::string(tooltip) + " 0: " + desktop + (others.empty() ? " on every platform" : " on computers" + others) + ".";
+    };
+    using WorldBudget = terraincore::WorldPlatformBudget;
+    setInt("Pool Size", automatic("How many tiles keep their own full-detail page on the GPU.", "%.0f", [](const WorldBudget& b) { return b.poolSize; }).c_str(), "poolSize", component->poolSize, 0, 512);
+    setFloat("LOD Distance", automatic("Scales how far full detail reaches.", "%.2g x", [](const WorldBudget& b) { return b.lodDistance; }).c_str(), "lodDistance", component->lodDistance, "%.2f x");
     setFloat("Upload Budget", "MiB sent to the GPU each frame at most: less is smoother, more loads faster. 0: what suits the platform.", "uploadBudget",
              component->uploadBudget, "%.1f MiB");
-    setFloat("Collision Radius", "How far from the camera and the other focuses the ground has exact collision. 0: what suits the platform.", "collisionRadius",
+    setFloat("Collision Radius", automatic("How far from the camera and the other focuses the ground has exact collision: past it bullets, sight checks and "
+                                           "ground probes of physics hit nothing.", "%.0f m", [](const WorldBudget& b) { return b.collisionRadius; }).c_str(), "collisionRadius",
              component->collisionRadius, "%.0f m");
     bool autoAdd = component->autoAddTiles;
     form.row("Auto Add Tiles", "A brush or an edit past the edge makes the tiles it needs. Not in Play.");

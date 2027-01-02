@@ -1328,7 +1328,8 @@ void editor::ProjectWindow::cancelPrefabThumbnails() {
 }
 
 void editor::ProjectWindow::processPrefabThumbnails() {
-    if (thumbnailWorkPaused.load())
+    // (a thumbnail is kept: one drawn with the graphics Play simulates would stay)
+    if (thumbnailWorkPaused.load() || SystemRender::isSimulatingBasicFeatures())
         return;
     if (!hasActivePrefabThumbnail) {
         if (!Engine::isViewLoaded()) {

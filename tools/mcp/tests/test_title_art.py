@@ -500,6 +500,26 @@ async def test_bake_stale(ed: Editor):
     ed.check_in("document", out.get("changed", []), "saying the document changed")
 
 
+async def test_bake_ignores_the_simulated_graphics(ed: Editor):
+    """Web / Old Phone in the Game view changes what Play draws, never a file: a bake in Play writes the same bytes."""
+    await setup(ed)
+    path, output = "assets/titles/simulated.titleart", ed.project / "assets/titles/simulated.titleart.png"
+    await create(ed, path)
+    await need_renderer(ed, path)
+    await ed.call("export_title", path=path)
+    before = output.read_bytes()
+    output.unlink()
+    await ed.call("set_device_simulation", graphics="basic")
+    try:
+        await ed.call("play", action="start")
+        baked = await ed.call("export_title", path=path)
+        ed.check_eq(baked["files"][0]["status"], "written", f"written during Play: {baked}")
+    finally:
+        await ed.call("play", action="stop")
+        await ed.call("set_device_simulation", graphics="device")
+    ed.check(output.read_bytes() == before, "the same file as without the simulation")
+
+
 async def test_bake_pixel_grid(ed: Editor):
     """#552: a Pixelate title baked below scale 1 averages a coarser render than scale 1 draws (the
     bake suggests pixel_grid); with outputs[0].pixel_grid each cell is one pixel, the frame whole

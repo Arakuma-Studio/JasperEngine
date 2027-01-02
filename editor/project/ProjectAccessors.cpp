@@ -20,6 +20,8 @@ namespace jasperengine::editor{
     const std::filesystem::path& ProjectSettings::getDefaultPalette() const { return impl->defaultPalette; }
     void ProjectSettings::setSimulateTouchFromMouse(bool simulate) { impl->simulateTouchFromMouse = simulate; }
     bool ProjectSettings::isSimulateTouchFromMouse() const { return impl->simulateTouchFromMouse; }
+    const std::optional<bool>& ProjectSettings::getTouchBeforeDevice() const { return impl->touchBeforeDevice; }
+    void ProjectSettings::setTouchBeforeDevice(std::optional<bool> touch) { impl->touchBeforeDevice = touch; }
     void ProjectSettings::setDragThreshold(std::optional<float> millimetres) {
         impl->dragThreshold = millimetres;
         if (millimetres) impl->dragThreshold = *millimetres > 0.0f ? std::min(*millimetres, Input::maxDragThreshold) : 0.0f;

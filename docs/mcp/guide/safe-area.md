@@ -224,4 +224,4 @@ Check a HUD on a notch, by agent:
 
 Android rounded-corner insets (API 31), system-gesture insets, foldable hinges and iOS
 per-device cutout rectangles are not reported (Unity does not either). The simulator draws no
-device frame around the image and does not change `Engine.platform`.
+device frame around the image; scripts read its platform as `Engine.platform`.

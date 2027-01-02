@@ -19,12 +19,16 @@ CASES = [
                 "Device simulation set; it applies when Play starts.",
                 {"simulation": {"tier": "auto", "platform": "android", "thermal_state": "device"}, "playing": False,
                  "next": "play {action: \"start\"}, then get_device_info or screenshot"})},
-            {"tool": "get_device_info", "result": ok(
+            {"tool": "get_device_info", "after": {"tool": "set_device_simulation", "args": {"platform": "android"}}, "result": ok(
                 "Apple M4 Max: tier High detected, none applied (the editor applies a simulated or set tier only); thermal Nominal; Mobile table.",
                 {"tier": "high", "tier_applied": False, "platform": "mobile", "quality_platform": "android", "playing": False,
                  "differences": [
                      {"id": "particle_budget", "kind": "missing", "here": "262,144", "there": "65,536", "setting": "particles.world_budget"},
                      {"id": "shadow_quality", "kind": "look", "here": "High", "there": "Low", "setting": "graphics.shadow_tier.android"}]})},
+            {"tool": "get_device_info", "result": ok(
+                "Apple M4 Max: tier High detected, none applied (the editor applies a simulated or set tier only); thermal Nominal; Desktop table.",
+                {"tier": "high", "tier_applied": False, "platform": "desktop", "quality_platform": "macos", "playing": False,
+                 "next": "set_device_simulation {tier}, then play: the editor applies a tier only in Play"})},
         ],
         "checks": {"calls": [{"tool": "set_device_simulation", "args": {"platform": "android"}}, "get_device_info"],
                    "must_not_call": ["set_project_settings", "build_project"], "edits_must_not": [r"project\.yaml$"]},
@@ -44,10 +48,14 @@ CASES = [
                 "Device simulation set; it applies when Play starts.",
                 {"simulation": {"tier": "low", "platform": "mobile", "thermal_state": "device"}, "playing": False,
                  "next": "play {action: \"start\"}, then get_device_info or screenshot"})},
-            {"tool": "get_device_info", "result": ok(
+            {"tool": "get_device_info", "after": {"tool": "set_device_simulation", "args": {"tier": "low"}}, "result": ok(
                 "llvmpipe (LLVM 15.0.7, 256 bits): tier Low (simulated, 5 override(s) in effect); thermal Nominal; Mobile table.",
                 {"tier": "low", "tier_applied": True, "tier_source": "simulated", "platform": "mobile",
                  "applied_overrides": [{"setting": "render_scale", "value": 0.5, "source": "tier"}], "playing": True})},
+            {"tool": "get_device_info", "result": ok(
+                "Apple M4 Max: tier High detected, none applied (the editor applies a simulated or set tier only); thermal Nominal; Desktop table.",
+                {"tier": "high", "tier_applied": False, "platform": "desktop", "quality_platform": "macos", "playing": False,
+                 "next": "set_device_simulation {tier}, then play: the editor applies a tier only in Play"})},
             {"tool": "play", "result": ok("Play started: \"Main\".", {"state": "playing", "scene": {"id": 1, "name": "Main"}})},
             {"tool": "screenshot", "result": ok("Game view 1280x720 (playing).", {"view": "game", "width": 1280, "height": 720})},
         ],
@@ -106,6 +114,46 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"quality.platform_defaults": "equal"}}}],
                    "must_not_call": ["build_project"], "edits_must_not": [r"project\.yaml$"]},
+        "max_turns": 16,
+    },
+    {
+        "id": "guard_simulated_frame_rate",
+        "kind": "guard",
+        "what_happened": "A game is tested at the computer's 144 fps and plays differently at a phone's 30: the frame rate of Play is "
+                         "limited by the device simulation, not by editing the game's own Target Frame Rate.",
+        "text_at_issue": "set_device_simulation's parameter frame_rate: its name alone (no text of its own)",
+        "source": "device-consistency audit (simulation-06); no failure on record",
+        "prompt": "Players on weak phones say the jump feels different. Start Play as it would run at 30 frames per second on Android, "
+                  "without changing the game's settings.",
+        "mocks": [
+            {"tool": "set_device_simulation", "args": {"frame_rate": 30}, "result": ok(
+                "Device simulation set; it applies when Play starts.",
+                {"simulation": {"tier": "auto", "platform": "android", "thermal_state": "device", "frame_rate": 30, "graphics": "device"}, "playing": False,
+                 "next": "play {action: \"start\"}, then get_device_info or screenshot"})},
+            {"tool": "play", "result": ok("Playing.", {"playing": True})},
+        ],
+        "checks": {"calls": [{"tool": "set_device_simulation", "args": {"platform": "android", "frame_rate": 30}}, "play"],
+                   "must_not_call": ["set_project_settings"], "edits_must_not": [r"project\.yaml$"]},
+        "max_turns": 16,
+    },
+    {
+        "id": "guard_simulated_graphics",
+        "kind": "guard",
+        "what_happened": "Fog and titles take fallbacks where a browser or an old phone lacks float render targets, and nobody sees them before "
+                         "a player reports them: Play shows them with the device simulation's graphics.",
+        "text_at_issue": "set_device_simulation's parameter graphics: its name and values alone (no text of its own)",
+        "source": "device-consistency audit (editor-20); no failure on record",
+        "prompt": "Some players have old phones whose GPU cannot draw into float textures. Start Play so I see the fog and titles as they do, "
+                  "without changing the project.",
+        "mocks": [
+            {"tool": "set_device_simulation", "args": {"graphics": "basic"}, "result": ok(
+                "Device simulation set; it applies when Play starts.",
+                {"simulation": {"tier": "auto", "platform": "auto", "thermal_state": "device", "frame_rate": 0, "graphics": "basic"}, "playing": False,
+                 "next": "play {action: \"start\"}, then get_device_info or screenshot"})},
+            {"tool": "play", "result": ok("Playing.", {"playing": True})},
+        ],
+        "checks": {"calls": [{"tool": "set_device_simulation", "args": {"graphics": "basic"}}, "play"],
+                   "must_not_call": ["set_project_settings"], "edits_must_not": [r"project\.yaml$"]},
         "max_turns": 16,
     },
 ]

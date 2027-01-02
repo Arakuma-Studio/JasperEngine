@@ -4375,6 +4375,18 @@ void Engine::applyFramePacing(){
     constexpr double BACKGROUND_PAUSED_FPS = 15.0;
     if (backgroundPaused && !system.isEditor())
         framePacing.limiterFps = framePacing.limiterFps > 0.0 ? std::min(framePacing.limiterFps, BACKGROUND_PAUSED_FPS) : BACKGROUND_PAUSED_FPS;
+    // the Game view simulates a platform or a rate: Play runs no faster than the game does there. The
+    // presenter stays this computer's, and a display slower than that is the limit already
+    const DeviceSimulation& simulation = Device::getSimulation();
+    if (simulation.platform || simulation.frameRate > 0){
+        const FramePacing there = PlatformRules::computeFramePacing(Device::getQualityPlatform(), QualityResolver::targetFrameRate(targetFrameRate),
+                                                                    vSyncCount, 1000.0, 1, true);
+        const bool mobile = QualityResolver::getPlatformGroup() == DevicePlatformGroup::Mobile;
+        const double limit = simulation.frameRate > 0 ? (double)simulation.frameRate : mobile ? (double)there.mobileFps : there.limiterFps;
+        const double shown = framePacing.swapInterval > 0 ? system.getRefreshRate() / framePacing.swapInterval : 0.0;
+        if (limit > 0.0 && (framePacing.limiterFps <= 0.0 || limit < framePacing.limiterFps) && (shown <= 0.0 || limit < shown))
+            framePacing.limiterFps = limit;
+    }
     system.applyFramePacing(framePacing);
 }
 

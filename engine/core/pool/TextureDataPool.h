@@ -179,6 +179,8 @@ namespace jasperengine{
         static void noteResident(const std::string& id, const std::array<TextureData,6>& data, bool cooked);
         static void forgetResident(const std::string& id);
         static void rebalanceBudget();
+        // rebalanceBudget's plan; `reduced`: what to log, "" nothing new
+        static void planBudget(std::string& reduced);
         // waits for every pending load (cancelling those not started first when `cancel`)
         // and drops them; cacheMutex held
         static void quiescePending(bool cancel);

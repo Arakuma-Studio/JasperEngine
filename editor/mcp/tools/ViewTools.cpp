@@ -2666,13 +2666,9 @@ void configureGameViewTool(const CallPtr& call) {
     }
     if (args.contains("simulate_touch")) {
         const bool touch = args.value("simulate_touch", false);
-        if (touch != project->settings().isSimulateTouch()) {
-            if (project->isAnyScenePlaying()) {
-                call->fail("simulate_touch can't change while playing; stop play first.");
-                return;
-            }
-            project->settings().setSimulateTouch(touch);
-            project->saveWorkspaceFile();
+        if (touch != project->settings().isSimulateTouch() && project->isAnyScenePlaying()) {
+            call->fail("simulate_touch can't change while playing; stop play first.");
+            return;
         }
         changed.push_back("simulate_touch");
     }
@@ -2829,6 +2825,11 @@ void configureGameViewTool(const CallPtr& call) {
     }
 
     if (!changed.empty()) gw->applySettings(settings);
+    // a device brings its own; what the call asks for wins
+    if (const bool touch = args.value("simulate_touch", false); args.contains("simulate_touch") && touch != project->settings().isSimulateTouch()) {
+        project->settings().setSimulateTouch(touch);
+        project->saveWorkspaceFile();
+    }
 
     // a fixed resolution: a preset or custom name, "WxH[@dpi]", {width, height, dpi[, name]} (a
     // name saves it as a custom one), "free" back to the aspect

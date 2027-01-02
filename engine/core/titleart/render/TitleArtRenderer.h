@@ -133,6 +133,7 @@ namespace jasperengine::titleart {
         size_t poolBytes = 512u << 20;
         size_t nodeCacheBytes = 128u << 20;
         int maxSide = 8192;                         // larger outputs reduce their scale (problem output_downscaled)
+        bool deviceFeatures = false;                // this device's GPU features whatever Play simulates: an editor's renders, which it saves
     };
 
     struct RendererStats {

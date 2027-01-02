@@ -3,6 +3,7 @@
 
 #include "TitleRenderJob.h"
 #include "TitlePlanner.h"
+#include "render/SystemRender.h"
 
 #include <algorithm>
 #include <chrono>
@@ -68,6 +69,7 @@ uint32_t TitleRenderJob::nextStepCostUs() const {
 }
 
 bool TitleRenderJob::step(const StepBudget& budget, StepReport* report) {
+    const DeviceFeaturesScope features(deviceFeatures);
     StepReport local;
     blocked = false;
     // Readiness can request a shader on the new device. Fail the old job before

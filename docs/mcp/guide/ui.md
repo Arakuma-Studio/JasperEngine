@@ -322,8 +322,8 @@ arguments change it. They are editor preferences, not undoable, and not saved wi
   screenshots render at it and its dpi is `Screen.dpi`.
 - `device` (an id of the devices list, `custom` or `none`), `orientation`, `language` (`es-MX`...,
   or `system`), `device_overlay`, `safe_area_outline`, `custom_device` `{width, height, insets
-  {top, right, bottom, left}, corner_radius}` in pixels with `dpi`: a simulated phone and system
-  language, editor only; `safe_area` in the reply is `Screen.safeArea` (jasper://docs/safe-area).
+  {top, right, bottom, left}, corner_radius}` in pixels with `dpi`: a simulated phone (its
+  model, system, memory, `Engine.platform`, and Simulate Touch on) and system language, editor only; `safe_area` in the reply is `Screen.safeArea` (jasper://docs/safe-area).
   `language: "en-XA"` (accented, longer) or `"ar-XB"` (right to left) is a pseudo-locale of the
   String Tables; translating a UI is jasper://docs/localization.
 - `simulate_touch`: the mouse is one finger (not while playing); `simulate_textures`: every view

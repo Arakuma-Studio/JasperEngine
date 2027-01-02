@@ -5220,6 +5220,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
     project->settings().getSpriteNormalsSettings() = workspace.getSpriteNormalsSettings();
 
     project->settings().setSimulateTouch(workspace.isSimulateTouch());
+    project->settings().setTouchBeforeDevice(workspace.getTouchBeforeDevice());
     // an unknown name (a newer editor's) leaves it on Auto
     if (!project->settings().setInputSchemeOverride(workspace.getInputScheme()))
         project->settings().setInputSchemeOverride("auto");

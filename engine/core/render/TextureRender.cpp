@@ -56,7 +56,7 @@ bool TextureRender::createTextureLevels(const std::string& label, TextureType ty
         return false;
     // a texture larger than the device takes (a phone's 4096) starts at its first mip that fits: as
     // it is, the graphics API refuses it and what draws with it is black
-    const RenderFeatures& features = SystemRender::getFeatures();
+    const RenderFeatures& features = SystemRender::getDeviceFeatures();
     const int limit = type == TextureType::TEXTURE_CUBE ? features.maxTextureSizeCube : features.maxTextureSize2D;
     if (const size_t dropped = levelsOverLimit(width, height, limit); dropped > 0){
         const bool refused = dropped >= levels.size();

@@ -188,16 +188,30 @@ TEST(AppSettings, SimulatedPlatformReadsTheOldFamilies) {
     }
     GameViewSettings settings = AppSettings::getGameViewSettings();
     settings.devicePlatform = (int)jasperengine::Platform::iOS;
+    settings.deviceFrameRate = 30;
+    settings.deviceBasicGraphics = true;
     AppSettings::setGameViewSettings(settings);
     ASSERT_TRUE(AppSettings::saveSettings());
-    EXPECT_EQ(YAML::LoadFile(file.string())["editor"]["game_view"]["simulated_platform"].as<std::string>(), "ios");
+    const YAML::Node saved = YAML::LoadFile(file.string())["editor"]["game_view"];
+    EXPECT_EQ(saved["simulated_platform"].as<std::string>(), "ios");
+    EXPECT_EQ(saved["simulated_frame_rate"].as<int>(), 30);
+    EXPECT_EQ(saved["simulated_graphics"].as<std::string>(), "basic");
     ASSERT_TRUE(AppSettings::initializeWithFile(file));
     EXPECT_EQ(AppSettings::getGameViewSettings().devicePlatform, (int)jasperengine::Platform::iOS);
     settings.devicePlatform = -1;
+    settings.deviceBasicGraphics = false;
     AppSettings::setGameViewSettings(settings);
     ASSERT_TRUE(AppSettings::saveSettings());
     ASSERT_TRUE(AppSettings::initializeWithFile(file));
     EXPECT_EQ(AppSettings::getGameViewSettings().devicePlatform, -1);
+    EXPECT_FALSE(AppSettings::getGameViewSettings().deviceBasicGraphics);
+    // from the file alone: loading leaves what a file does not say as it was in memory
+    AppSettings::setGameViewSettings(GameViewSettings());
+    TestTempDir::write(file, "editor:\n  game_view:\n    simulated_frame_rate: 20\n    simulated_graphics: basic\n");
+    ASSERT_TRUE(AppSettings::initializeWithFile(file));
+    EXPECT_EQ(AppSettings::getGameViewSettings().deviceFrameRate, 20);
+    EXPECT_TRUE(AppSettings::getGameViewSettings().deviceBasicGraphics);
+    AppSettings::setGameViewSettings(GameViewSettings());
 }
 
 TEST(AppSettings, AutosaveIntervalClamped) {

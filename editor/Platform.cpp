@@ -391,11 +391,18 @@ std::string editor::Platform::getAppName(){
 }
 
 std::string editor::Platform::getOperatingSystem(){
+    if (simulation.device && simulation.device->osVersion[0])
+        return (profilePlatform(*simulation.device) == jasperengine::Platform::iOS ? "iOS " : "Android OS ") + std::string(simulation.device->osVersion);
     static const std::string value = HostServices::operatingSystem();
     return value;
 }
 
 std::string editor::Platform::getOperatingSystemVersion(){
+    if (simulation.device && simulation.device->osVersion[0]) return simulation.device->osVersion;
+    return getHostOperatingSystemVersion();
+}
+
+std::string editor::Platform::getHostOperatingSystemVersion(){
     static const std::string value = HostServices::operatingSystemVersion();
     return value;
 }
@@ -411,6 +418,11 @@ DeviceType editor::Platform::getDeviceType(){
 }
 
 int editor::Platform::getSystemMemorySize(){
+    if (simulation.device && simulation.device->memoryMiB > 0) return simulation.device->memoryMiB;
+    return getHostMemorySize();
+}
+
+int editor::Platform::getHostMemorySize(){
     static const int value = HostServices::systemMemoryMiB();
     return value;
 }

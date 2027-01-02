@@ -140,7 +140,7 @@ std::string ProceduralGpuEvaluator::deviceName() const {
 }
 
 bool ProceduralGpuEvaluator::prepare(const PassPlan& newPlan, std::string& error) {
-    if (!SystemRender::getFeatures().renderRGBA16F) {
+    if (!SystemRender::getDeviceFeatures().renderRGBA16F) {
         error = "this device cannot render into RGBA16F buffers";
         return false;
     }

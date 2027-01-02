@@ -427,6 +427,7 @@ TitleArtRenderer::~TitleArtRenderer() = default;
 std::unique_ptr<TitleRenderJob> TitleArtRenderer::begin(const RenderRequest& request) {
     if (!request.doc) return nullptr;
     TitleRenderServices& svc = impl->services;
+    const DeviceFeaturesScope features(svc.limits.deviceFeatures);
     // a new device (R19): every target, cache entry and program of the old one is gone
     svc.checkDevice();
     svc.caps = TitleArtCaps::select(SystemRender::getFeatures(), request.testFlags);
@@ -454,6 +455,7 @@ std::unique_ptr<TitleRenderJob> TitleArtRenderer::begin(const RenderRequest& req
 #endif
     planner.state()->job = job.get();
     job->renderState = planner.state();
+    job->deviceFeatures = svc.limits.deviceFeatures;
     job->keepAlive(svc.jobsAlive);
     job->resultSplits().liveInputsUsed = planner.liveInputsUsed;
     // a request that draws nothing (an empty region) still reports what planning found

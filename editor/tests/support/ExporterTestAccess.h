@@ -108,6 +108,25 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // the page of a prebuilt web build, made in `stagingDir` from the engine's own player.html and no player; the
+        // export's error on failure
+        static bool finalizeWeb(Project* project, Project* settings, const std::filesystem::path& stagingDir, std::string& error) {
+            Exporter exporter;
+            exporter.project = project;
+            exporter.settings = settings;
+            exporter.config.mode = ExportMode::Player;
+            exporter.config.platform = BuildPlatform::Web;
+            exporter.stagingDir = stagingDir;
+            exporter.contentDir = stagingDir / "content";
+            std::filesystem::create_directories(stagingDir);
+            for (const char* file : {"jasperengine-player-st.js", "jasperengine-player-st.wasm", "jasperengine-player-mt.js", "player-loader.js"})
+                std::ofstream(stagingDir / file) << "player";
+            std::filesystem::copy_file(std::filesystem::path(JASPER_TEST_REPO_DIR) / "engine/platform/emscripten/web/player.html", stagingDir / "index.html");
+            const bool ok = exporter.finalizeWeb();
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
         // a player build's cycle limits (Quality > Shader Cost > When Over Budget): "<code> <message>" of each warning, and
         // the error of a build it stops. `settings`: a Build Profile's, none: the project's
         static bool checkShaderBudgets(Exporter& exporter, Project* project, BuildPlatform platform, std::vector<std::string>& warnings,

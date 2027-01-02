@@ -473,7 +473,7 @@ GpuQuirkDevice GpuQuirks::runningDevice(){
         System& system = System::instance();
         // the web's unmasked WebGL renderer (GL_RENDERER is the browser's generic one), as tier detection
         device.renderer = system.getGpuRendererName();
-        device.osVersion = platform == Platform::Android ? std::to_string(system.getAndroidApiLevel()) : system.getOperatingSystemVersion();
+        device.osVersion = platform == Platform::Android ? std::to_string(system.getAndroidApiLevel()) : system.getHostOperatingSystemVersion();
     }
     if (device.renderer.empty())
         device.renderer = SystemRender::getDeviceName();

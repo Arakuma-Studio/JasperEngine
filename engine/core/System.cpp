@@ -330,6 +330,14 @@ int System::getSystemMemorySize(){
     return 0;
 }
 
+std::string System::getHostOperatingSystemVersion(){
+    return getOperatingSystemVersion();
+}
+
+int System::getHostMemorySize(){
+    return getSystemMemorySize();
+}
+
 std::string System::getGpuRendererName(){
     return "";
 }

@@ -11,6 +11,7 @@
 #include "titleart/render/TitleArtRenderer.h"
 #include "titleart/render/TitleGpu.h"
 #include "asset/AssetFileWrite.h"
+#include "render/SystemRender.h"
 #include "titleanim/TitleAnimTypes.h"
 
 using namespace jasperengine;
@@ -108,7 +109,9 @@ bool editor::addTitleArtRenderKeys(const fs::path& projectRoot, const std::strin
         return false;
     }
     auto doc = std::make_shared<const titleart::TitleArtDoc>(std::move(parsed.doc));
-    // the job's plan names every program it binds; nothing runs (no step is stepped)
+    // the job's plan names every program it binds; nothing runs (no step is stepped). The flags below ask
+    // for the float and the 8-bit programs: what Play simulates must not turn the first into the second
+    const DeviceFeaturesScope features;
     titleart::TitleArtRenderer renderer;
     EditorTitleAssetResolver resolver(nullptr, projectRoot, projectRoot / "assets");
     // S86 §6.4: a 3D title's variants per Realtime tier (the tier resolves on the device)

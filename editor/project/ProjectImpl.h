@@ -347,6 +347,7 @@ namespace jasperengine::editor{
         VoxelProjectSettings voxelSettings;
         SpriteNormalsWindowSettings spriteNormalsSettings;
         bool simulateTouch;
+        std::optional<bool> touchBeforeDevice;
         std::string inputSchemeOverride = "auto";
         std::vector<GameResolution> customResolutions;
 

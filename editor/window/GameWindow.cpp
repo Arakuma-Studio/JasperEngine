@@ -668,8 +668,24 @@ const editor::GameViewSettings& editor::GameWindow::getSettings() {
     return settings;
 }
 
+void editor::GameWindow::takeDeviceTouch(Project* project, bool phone) {
+    ProjectSettings& s = project->settings();
+    const std::optional<bool> before = s.getTouchBeforeDevice();
+    if (!phone && !before) return;
+    if (phone && !before) s.setTouchBeforeDevice(s.isSimulateTouch());
+    if (!phone) s.setTouchBeforeDevice(std::nullopt);
+    s.setSimulateTouch(phone || *before);
+    project->saveWorkspaceFile();
+}
+
+void editor::GameWindow::chooseDevice(const std::string& id) {
+    if (settings.device.empty() != id.empty() && project->getPlaySessionSceneId() == NULL_PROJECT_SCENE) takeDeviceTouch(project, !id.empty());
+    settings.device = id;
+}
+
 void editor::GameWindow::applySettings(const GameViewSettings& newSettings) {
     loadSettings();
+    chooseDevice(newSettings.device);
     settings = newSettings;
     settings.aspect = std::clamp(settings.aspect, 0, ASPECT_COUNT - 1);
     settings.scale = std::clamp(settings.scale, MIN_SCALE, MAX_SCALE);
@@ -926,14 +942,14 @@ void editor::GameWindow::drawDeviceItems() {
     const DeviceProfile* device = Platform::getSimulation().device;
     ImGui::TextDisabled("Device");
     if (ImGui::Selectable("No Device", device == nullptr)) {
-        settings.device.clear();
+        chooseDevice("");
         applySimulation();
         saveSettings();
     }
     for (const DeviceProfile& profile : deviceProfiles()) {
         const std::string itemLabel = std::string(profile.name) + "##device_" + profile.id;
         if (ImGui::Selectable(itemLabel.c_str(), device == &profile)) {
-            settings.device = profile.id;
+            chooseDevice(profile.id);
             applySimulation();
             saveSettings();
         }
@@ -992,6 +1008,12 @@ void editor::GameWindow::drawDevicePlatformItems() {
         simulationItem((std::string(DeviceNames::platformLabel(platform)) + "##platform").c_str(), settings.devicePlatform, (int)platform);
 }
 
+static constexpr const char* BASIC_GRAPHICS_TOOLTIP =
+    "Play without the graphics features that a browser or an old phone may not have: drawing into float textures, MSAA on "
+    "float targets, and targets over 4096 pixels. Fog, clouds, titles, fluids, effects and Order Independent "
+    "transparency then draw as they do there.\nIt doesn't imitate a driver: speed, precision and driver faults are this computer's. "
+    "Textures keep their size and smoothing here: there, those over 4096 pixels are drawn smaller, and 32-bit float ones may not be smooth.";
+
 void editor::GameWindow::drawDeviceTierItems() {
     ImGui::TextDisabled("Device Tier");
     drawDeviceTierChoices();
@@ -1003,6 +1025,21 @@ void editor::GameWindow::drawDeviceTierItems() {
     simulationItem("This Machine##thermal", settings.deviceThermal, -1);
     for (int t = 0; t < THERMAL_STATE_COUNT; t++)
         simulationItem((std::string(DeviceNames::thermalLabel((ThermalState)t)) + "##thermal").c_str(), settings.deviceThermal, t);
+    ImGui::Separator();
+    ImGui::TextDisabled("Frame Rate");
+    simulationItem("Auto (the Platform's)##rate", settings.deviceFrameRate, 0);
+    for (int rate : {15, 20, 30, 60, 90, 120})
+        simulationItem(("At most " + std::to_string(rate) + " fps##rate").c_str(), settings.deviceFrameRate, rate);
+    ImGui::Separator();
+    ImGui::TextDisabled("Graphics Features");
+    int basic = settings.deviceBasicGraphics ? 1 : 0;
+    for (int choice : {0, 1}) {
+        if (ImGui::Selectable(choice ? "Web / Old Phone##graphics" : "This Computer's##graphics", basic == choice)) {
+            settings.deviceBasicGraphics = choice == 1;
+            saveSettings();
+        }
+        if (choice) ImGui::SetItemTooltip("%s", BASIC_GRAPHICS_TOOLTIP);
+    }
     ImGui::Separator();
     // Unity's Device Simulator: an event, not a state
     if (ImGui::MenuItem("Send Low Memory Warning", nullptr, false, project->isAnyScenePlaying()))
@@ -1285,12 +1322,17 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
     // Build Profiles R9: the active profile, whose identity, defines and Scene List Play uses
     if (const auto& profiles = buildprofiles::view(project->getProjectPath()); profiles.active) {
         const std::string profile = profiles.active->name;
-        const std::string shown = textfit::line("Profile: " + profile, Theme::dpi(160.0f));
-        add(ImGui::CalcTextSize(shown.c_str()).x, 40, [profile, shown] {
+        // what it changes in a build and not here: the settings it overrides
+        const std::map<std::string, mcp::Json>& overrides = profiles.active->overrides;
+        const std::string shown = textfit::line("Profile: " + profile, Theme::dpi(160.0f)) + (overrides.empty() ? "" : " " ICON_FA_TRIANGLE_EXCLAMATION);
+        std::string ignored;
+        for (const auto& [key, value] : overrides) ignored += "\n- " + key;
+        if (!ignored.empty()) ignored = "\nNot in Play:" + ignored;
+        add(ImGui::CalcTextSize(shown.c_str()).x, 40, [profile, shown, ignored] {
             ImGui::AlignTextToFramePadding();
             ImGui::TextDisabled("%s", shown.c_str());
             ImGui::SetItemTooltip("Play uses Build Profile '%s''s Product Name, Identifier, Version Suffix, Scripting Define Symbols and Scene "
-                                  "List; its other overrides apply to builds only (File > Build Settings)", profile.c_str());
+                                  "List; the settings it overrides apply to builds only (File > Build Settings)%s", profile.c_str(), ignored.c_str());
         }, [profile] { ImGui::MenuItem(("Build Profile: " + profile).c_str(), nullptr, false, false); });
     }
 
@@ -1303,8 +1345,8 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
     const std::string& resolved = Localization::getLanguage();
     if (!settings.language.empty() && !resolved.empty() && resolved != settings.language) deviceLabel += " \xE2\x86\x92 " + resolved;
     addCombo("##GameDeviceCombo", "Device", ICON_FA_MOBILE_SCREEN_BUTTON " ", deviceLabel, Theme::dpi(named ? 240.0f : 150.0f), device ? 72 : 60, true,
-             "Device simulation: the phone or tablet the game sees (System.getDeviceModel, Screen.dpi, "
-             "Screen.orientation) and the language (System.getSystemLanguage). Editor only.", [this] { drawDeviceItems(); });
+             "Device simulation: the phone or tablet the game sees (System.getDeviceModel, Engine.platform, Screen.dpi, "
+             "Screen.orientation, touch) and the language (System.getSystemLanguage). Editor only.", [this] { drawDeviceItems(); });
 
     const bool canRotate = device && nextProfileOrientation(*device, simulation.orientation, getRotatableOrientations()) != simulation.orientation;
     const char* orientation = PlatformRules::orientationName(simulation.orientation);
@@ -1426,12 +1468,14 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
                           : tierSimulation.tier ? std::string("Auto (") + DeviceNames::tierLabel(*tierSimulation.tier) + ")" : std::string("Auto");
     if (settings.devicePlatform >= 0) tierLabel += std::string(" | ") + DeviceNames::platformLabel(*tierSimulation.platform);
     if (tierSimulation.thermal) tierLabel += std::string(" | ") + DeviceNames::thermalLabel(*tierSimulation.thermal);
+    if (tierSimulation.frameRate > 0) tierLabel += " | " + std::to_string(tierSimulation.frameRate) + " fps";
+    if (tierSimulation.basicGraphics) tierLabel += " | Old Graphics";
     const DeviceDetection& detection = Device::getDetection();
     const std::string tierNote = getDeviceTierNote();
     addCombo("##GameDeviceTierCombo", "Device Tier", "Tier: ", tierLabel, Theme::dpi(named ? 260.0f : 130.0f), tierSimulation.tier || tierSimulation.thermal ? 59 : 31, true,
              "Device simulation in Play: the Device Tier whose overrides apply (Project Settings > Quality > Device "
              "Tiers), the platform whose quality the game takes (shadows, lights, fog, foliage, terrain, materials, HTML UI "
-             "edges and its tier table) and the thermal state the game sees. Auto applies the project's Forced Tier of the "
+             "edges and its tier table) and the thermal state the game sees. Play also runs no faster than the game does on that platform. Auto applies the project's Forced Tier of the "
              "platform, else the simulated phone's, else none; this machine detects " + (detection.detected ? detection.reason : std::string("nothing yet")) + "." +
              (tierNote.empty() ? "" : "\n" + tierNote),
              [this] { drawDeviceTierItems(); });
@@ -1785,7 +1829,7 @@ void editor::GameWindow::drawDevicePopups() {
         }
         if (ImGui::Button("Apply##CustomDevice")) {
             settings.custom = edit;
-            settings.device = "custom";
+            chooseDevice("custom");
             applySimulation();
             saveSettings();
             ImGui::CloseCurrentPopup();

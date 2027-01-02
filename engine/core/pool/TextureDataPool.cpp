@@ -115,6 +115,8 @@ namespace {
     bool poolLowMemoryFallback = false;
 #endif
     bool poolBudgetDirty = false;
+    // how many textures the budget had made less sharp when the log last said it
+    size_t poolReducedSaid = 0;
     // ids the budget planned a different drop for, reloaded by update()
     std::set<std::string> poolPlannedReloads;
     TextureDataPool::ProcessingProvider poolProcessingProvider;
@@ -1585,6 +1587,15 @@ void TextureDataPool::forgetResident(const std::string& id){
 }
 
 void TextureDataPool::rebalanceBudget(){
+    // said again when twice as many are, so a scene that loads does not say it for each texture;
+    // after the lock
+    std::string reduced;
+    planBudget(reduced);
+    if (!reduced.empty())
+        Log::warn("%s", reduced.c_str());
+}
+
+void TextureDataPool::planBudget(std::string& reduced){
     std::lock_guard<std::mutex> lock(residentsMutex());
     poolBudgetDirty = false;
     auto& residents = getResidents();
@@ -1654,6 +1665,21 @@ void TextureDataPool::rebalanceBudget(){
             poolPlannedReloads.insert(id);
         else
             poolPlannedReloads.erase(id);
+    }
+
+    size_t count = 0;
+    for (const auto& [id, drop] : planned) count += drop > 0 ? 1 : 0;
+    if (count == 0)
+        poolReducedSaid = 0;
+    if (count > 0 && (poolReducedSaid == 0 || count >= poolReducedSaid * 2)){
+        poolReducedSaid = count;
+        std::vector<std::string> names;
+        for (const auto& [id, drop] : planned) if (drop > 0) names.push_back(id);
+        std::sort(names.begin(), names.end());
+        reduced = "The textures need more than the Texture Memory Budget (" + std::to_string(poolMemoryBudget >> 20) + " MB), so " +
+                  std::to_string(count) + (count == 1 ? " is" : " are") + " less sharp: ";
+        for (size_t i = 0; i < names.size() && i < 5; i++) reduced += (i ? ", " : "") + names[i];
+        if (names.size() > 5) reduced += ", ...";
     }
 }
 

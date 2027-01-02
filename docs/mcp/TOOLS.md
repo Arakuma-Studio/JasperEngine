@@ -4907,10 +4907,12 @@ GPU, quirks, thermal, memory, Device Tier and why; with a platform or tier simul
 
 Group: `device` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play (auto: the Forced Tier, else the simulated phone's), the platform whose quality defaults and tier table apply (auto: the phone's) and the thermal state (device: the machine's).
+The device Play imitates (not undoable): the platform whose quality defaults and tier table apply, the tier (auto: the Forced Tier, else the phone's).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `frame_rate` | integer |  |  |
+| `graphics` | `"device"` \| `"basic"` |  |  |
 | `platform` | `"auto"` \| `"windows"` \| `"macos"` \| `"linux"` \| `"android"` \| `"ios"` \| `"web"` \| `"desktop"` \| `"mobile"` |  |  |
 | `thermal_state` | `"device"` \| `"nominal"` \| `"fair"` \| `"serious"` \| `"critical"` |  |  |
 | `tier` | `"auto"` \| `"low"` \| `"medium"` \| `"high"` \| `"ultra"` |  |  |

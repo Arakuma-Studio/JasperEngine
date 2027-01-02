@@ -14,6 +14,7 @@ const std::vector<editor::GameResolution>& editor::builtInGameResolutions() {
         {"1280x720", 1280, 720, 0.0f, "HD"},
         {"1920x1080", 1920, 1080, 0.0f, "Full HD"},
         {"2560x1440", 2560, 1440, 0.0f, "QHD"},
+        {"1280x800", 1280, 800, 215.0f, "16:10 handheld"},
         {"2400x1080", 2400, 1080, 400.0f, "20:9 phone"},
         {"2732x2048", 2732, 2048, 264.0f, "4:3 tablet"},
         {"720x1280", 720, 1280, 0.0f, "HD portrait"},

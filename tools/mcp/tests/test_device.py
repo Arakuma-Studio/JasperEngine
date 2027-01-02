@@ -246,7 +246,7 @@ async def test_device_simulation_in_play(ed: Editor):
 
     out = await ed.call("set_device_simulation", tier="low", platform="mobile")
     ed.check_eq(out["playing"], False)
-    ed.check_eq(out["simulation"], {"tier": "low", "platform": "android", "thermal_state": "device"}, "mobile: Android without a simulated phone")
+    ed.check_eq(out["simulation"], {"tier": "low", "platform": "android", "thermal_state": "device", "frame_rate": 0, "graphics": "device"}, "mobile: Android without a simulated phone")
     info = await ed.call("get_device_info")
     ed.check_eq(info["tier_applied"], False, "a simulation applies in Play only")
 
@@ -326,6 +326,10 @@ async def test_device_simulation_in_play(ed: Editor):
     ed.check_eq(info["simulation"]["tier"], "medium", "the toolbar keeps its choice for the next Play")
     await ed.call("set_device_simulation", tier="auto", platform="auto", thermal_state="device")
     await ed.check_error("set_device_simulation", tier="extreme")
+    out = await ed.call("set_device_simulation", graphics="basic")
+    ed.check_eq(out["simulation"]["graphics"], "basic")
+    await ed.check_error("set_device_simulation", graphics="webgl1")
+    await ed.call("set_device_simulation", graphics="device")
 
     # the project's Fixed Resolution in the running game, a script's for the rest of the run, and a scene's own; the Game
     # view is maximized, so the Scene view does not draw and cannot set anything for it
@@ -396,6 +400,8 @@ async def test_simulated_platform_quality(ed: Editor):
         ed.check_eq((await ed.call("get_device_info"))["tier_applied"], False, "a platform alone applies no tier")
         out = await ed.call("set_device_simulation", platform="android")
         ed.check_eq((out["quality_platform"], out["platform"]), ("android", "mobile"))
+        lua = await ed.call("eval_lua", code="return Engine.platform == Platform.Android")
+        ed.check_eq(lua["values"], [True], "a script takes its phone branch")
         ed.check_eq(await shadow_tier(), "low", "Android's own shadow tier")
         await ed.call("configure_game_view", device="iphone_13")
         out = await ed.call("set_device_simulation", platform="auto")
@@ -414,6 +420,25 @@ async def test_simulated_platform_quality(ed: Editor):
         await ed.call("set_project_settings", values=before)
         await ed.call("set_device_simulation", platform="auto")
     await ed.check_error("set_device_simulation", platform="playstation")
+
+
+async def test_simulate_touch_follows_the_phone(ed: Editor):
+    """A simulated phone turns Simulate Touch on unless the call says otherwise, and gives it back as it was."""
+    def saved() -> str:
+        return (ed.project / ".jasperengine" / "user" / "workspace.yaml").read_text()
+
+    try:
+        ed.check_eq((await ed.call("configure_game_view", device="iphone_13"))["simulate_touch"], True)
+        ed.check_eq((await ed.call("configure_game_view", device="none"))["simulate_touch"], False, "off before the phone")
+        await ed.call("configure_game_view", simulate_touch=True)
+        out = await ed.call("configure_game_view", device="iphone_13", simulate_touch=False)
+        ed.check_eq(out["simulate_touch"], False, "what the call asks for wins")
+        ed.check("simulateTouch: false" in saved(), f"and is saved: {saved()}")
+        ed.check_eq((await ed.call("configure_game_view", device="none"))["simulate_touch"], True, "on before the phone")
+        ed.check("simulateTouch: true" in saved(), saved())
+    finally:
+        await ed.call("configure_game_view", device="none")
+        await ed.call("configure_game_view", simulate_touch=False)
 
 
 async def test_simulated_web_pixel_ratio(ed: Editor):

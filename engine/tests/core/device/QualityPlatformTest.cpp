@@ -24,6 +24,9 @@
 #include "particles/ParticleWorld.h"
 #include "pool/ShaderPool.h"
 #include "render/LightingTiers.h"
+#include "render/OrderIndependentTransparency.h"
+#include "render/SystemRender.h"
+#include "render/TextureRender.h"
 #include "render/shadow/ShadowTiers.h"
 #include "subsystem/RenderSystem.h"
 #include "subsystem/TerrainWorldRuntime.h"
@@ -31,11 +34,14 @@
 #include "subsystem/WaterInteractionSystem.h"
 #include "terrain/TerrainQuality.h"
 #include "texture/MaterialPbr.h"
+#include "titleart/render/TitleArtCaps.h"
 
 #include "GpuEnvironment.h"
+#include "sokol_gfx.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <memory>
@@ -324,6 +330,59 @@ TEST_F(QualityPlatformGpu, ATiersVariantsAreKnownBeforeItDraws){
     EXPECT_NE(perTier[0], perTier[2]);
     Engine::removeScene(&scene);
     QualityResolver::reset();
+}
+
+// "Web / Old Phone" in the Game view: what asks for a GPU feature falls back as without its extension,
+// and Play's end gives the device's back
+TEST_F(QualityPlatformGpu, BasicGraphicsLeaveOutTheOptionalFeatures){
+    JASPER_REQUIRE_GPU();
+    const RenderFeatures device = SystemRender::getFeatures();
+    ASSERT_TRUE(device.renderRGBA16F && OrderIndependentTransparency::isSupported(1)) << "this device has what is left out";
+    ASSERT_TRUE(titleart::TitleArtCaps::select(device, 0).floatPath);
+
+    DeviceSimulation simulation;
+    simulation.basicGraphics = true;
+    Device::setSimulation(simulation);
+    const RenderFeatures& basic = SystemRender::getFeatures();
+    EXPECT_FALSE(basic.renderRGBA16F || basic.blendRGBA16F || basic.renderRGBA32F || basic.renderR16F || basic.renderRG16F || basic.renderR32F);
+    EXPECT_FALSE(basic.filterRGBA32F || basic.msaaRGBA16F || basic.msaaR16F);
+    EXPECT_FALSE(OrderIndependentTransparency::isSupported(1));
+    EXPECT_FALSE(titleart::TitleArtCaps::select(basic, 0).floatPath);
+    EXPECT_EQ(basic.maxTextureSize2D, std::min(device.maxTextureSize2D, 4096));
+    // in OpenGL ES 3.0 and WebGL 2 themselves
+    EXPECT_EQ(basic.filterRGBA16F, device.filterRGBA16F);
+    EXPECT_EQ(basic.msaaRGBA8, device.msaaRGBA8);
+    EXPECT_EQ(basic.originTopLeft, device.originTopLeft);
+    EXPECT_TRUE(SystemRender::getDeviceFeatures().renderRGBA16F) << "the editor's own tools";
+    {
+        const DeviceFeaturesScope saved;
+        EXPECT_TRUE(SystemRender::getFeatures().renderRGBA16F) << "a render the editor saves";
+    }
+    EXPECT_FALSE(SystemRender::getFeatures().renderRGBA16F);
+    // the pool gives a texture to what is drawn and baked after Play too: never smaller than the device's
+    if (device.maxTextureSize2D >= 8192){
+        const std::vector<uint8_t> big(8192 * 4, 200), half(4096 * 4, 200);
+        const TextureLevel levels[] = {{8192, 1, big.data(), big.size()}, {4096, 1, half.data(), half.size()}};
+        TextureRender texture;
+        ASSERT_TRUE(texture.createTextureLevels("basic-graphics-8192", TextureType::TEXTURE_2D, GpuTextureFormat::RGBA8, 8192, 1, 1, levels,
+                                                TextureFilter::NEAREST, TextureFilter::NEAREST, TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE));
+        EXPECT_EQ(texture.getLevelCount(), 2) << "its first level is not left out";
+        texture.destroyTexture();
+    }
+    if (device.filterRGBA32F){
+        std::vector<float> texels(4 * 4 * 4, 0.5f);
+        void* data[] = {texels.data()};
+        size_t size[] = {texels.size() * sizeof(float)};
+        TextureRender texture;
+        ASSERT_TRUE(texture.createTexture("basic-graphics-rgba32f", 4, 4, ColorFormat::RGBA32F, TextureType::TEXTURE_2D, 1, data, size,
+                                          TextureFilter::LINEAR, TextureFilter::LINEAR, TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE));
+        EXPECT_EQ(sg_query_sampler_desc(texture.backend.getSampler()).min_filter, SG_FILTER_LINEAR);
+        texture.destroyTexture();
+    }
+
+    Device::resetSession();
+    EXPECT_TRUE(SystemRender::getFeatures().renderRGBA16F);
+    EXPECT_EQ(SystemRender::getFeatures().maxTextureSize2D, device.maxTextureSize2D);
 }
 
 }

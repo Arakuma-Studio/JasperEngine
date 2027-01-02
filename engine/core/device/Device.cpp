@@ -170,7 +170,7 @@ void Device::detect(){
         System& system = System::instance();
         // the web's unmasked WebGL renderer (GL_RENDERER is the browser's generic one)
         profile.gpuName = system.getGpuRendererName();
-        profile.memoryMB = system.getSystemMemorySize();
+        profile.memoryMB = system.getHostMemorySize();
         profile.cores = system.getProcessorCount();
     }
     if (profile.gpuName.empty())
@@ -370,10 +370,15 @@ void Device::update(double seconds){
 // ---------------------------------------------------------------- the editor
 
 void Device::setSimulation(const DeviceSimulation& simulation){
-    if (simulation == deviceRunState().simulation)
+    const DeviceSimulation previous = deviceRunState().simulation;
+    if (simulation == previous)
         return;
     deviceRunState().simulation = simulation;
+    SystemRender::simulateBasicFeatures(simulation.basicGraphics);
     applyTier();
+    // the frame pacing follows both, also between two platforms of one tier table
+    if (simulation.platform != previous.platform || simulation.frameRate != previous.frameRate)
+        QualityResolver::changed();
 }
 
 const DeviceSimulation& Device::getSimulation(){
@@ -406,6 +411,7 @@ void Device::resetSession(){
     DeviceRunState& s = deviceRunState();
     s.setTier.reset();
     s.simulation = DeviceSimulation();
+    SystemRender::simulateBasicFeatures(false);
     s.thermal = (ThermalState)devicePlatformThermal.load(std::memory_order_relaxed);
     s.response = ThermalState::Nominal;
     s.lowMemoryCount = 0;

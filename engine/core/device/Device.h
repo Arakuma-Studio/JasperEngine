@@ -49,7 +49,14 @@ namespace jasperengine {
         // whose quality defaults and device tier table apply (Device::getQualityPlatform)
         std::optional<Platform> platform;
         std::optional<ThermalState> thermal;
-        bool operator==(const DeviceSimulation& other) const{ return tier == other.tier && platform == other.platform && thermal == other.thermal; }
+        // frames per second at most (0: what the platform gives, Engine::applyFramePacing)
+        int frameRate = 0;
+        // without the GPU features a browser or an old phone may not have (SystemRender::simulateBasicFeatures)
+        bool basicGraphics = false;
+        bool operator==(const DeviceSimulation& other) const{
+            return tier == other.tier && platform == other.platform && thermal == other.thermal && frameRate == other.frameRate &&
+                   basicGraphics == other.basicGraphics;
+        }
         bool operator!=(const DeviceSimulation& other) const{ return !(*this == other); }
     };
 

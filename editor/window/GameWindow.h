@@ -124,6 +124,8 @@ namespace jasperengine::editor {
         void saveSettings();
         // the device simulation of the settings into editor::Platform (System and Screen in Play)
         void applySimulation();
+        // the simulated device's id ("" none), and with it Simulate Touch (a change while stopped)
+        void chooseDevice(const std::string& id);
         // the simulated device's insets to Screen (scaled to the render size) when they change,
         // and in edit mode the project canvas the editor scenes lay UI out for (Scene view too)
         void syncSafeArea();
@@ -254,6 +256,9 @@ namespace jasperengine::editor {
         // the toolbar's Input Scheme menu: "auto", "keyboard_mouse", "gamepad" or "touch" kept in
         // the workspace and forced at Play start (at once during Play); false for another name
         static bool chooseInputScheme(Project* project, const std::string& scheme);
+        // Simulate Touch for a simulated phone: on with it, and what it was before once it is gone. The
+        // toolbar's button changes it in between
+        static void takeDeviceTouch(Project* project, bool phone);
         static int getAspectCount();
         // The Stats box's frame rate: the editor's while the game runs or nothing plays; paused, the
         // rate the game last ran at (`played` keeps it), not the editor redrawing the frozen frame
