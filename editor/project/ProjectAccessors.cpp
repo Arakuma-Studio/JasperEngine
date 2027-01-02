@@ -31,6 +31,9 @@ namespace jasperengine::editor{
     void ProjectSettings::setRawMouseDelta(bool raw, bool declared) { impl->rawMouseDelta = raw; impl->mouseDeltaDeclared = declared; }
     bool ProjectSettings::isRawMouseDelta() const { return impl->rawMouseDelta; }
     bool ProjectSettings::isMouseDeltaDeclared() const { return impl->mouseDeltaDeclared; }
+    void ProjectSettings::setAndroidMouseEvents(std::optional<bool> enabled) { impl->androidMouseEvents = enabled; }
+    bool ProjectSettings::isAndroidMouseEvents() const { return impl->androidMouseEvents.value_or(false); }
+    bool ProjectSettings::isAndroidMouseEventsSet() const { return impl->androidMouseEvents.has_value(); }
     void ProjectSettings::setFixedTimestep(double seconds) { impl->fixedTimestep = seconds; }
     double ProjectSettings::getFixedTimestep() const { return impl->fixedTimestep; }
     void ProjectSettings::setMaximumDeltaTime(double seconds) { impl->maximumDeltaTime = seconds; }

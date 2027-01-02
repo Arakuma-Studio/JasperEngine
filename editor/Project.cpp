@@ -7957,6 +7957,7 @@ void editor::Project::Impl::resetEngineConfigs(bool executeViewChanged) {
     Engine::setSmoothStartFrames(0);
     Engine::setCallTouchInMouseEvent(false);
     Input::setRawMouseDelta(false);
+    Engine::setAndroidMouseEvents(false);
     // a game's VisualEffect.reduceFlashing lasts as long as its Play
     VisualEffect::setReduceFlashing(ProjectSettings::defaultVfxReduceFlashing);
     Engine::setSimulationHeld(false);
@@ -8095,6 +8096,7 @@ void editor::Project::Impl::resetConfigs() {
     linuxTouch = LinuxTouch::NotChosen;
     rawMouseDelta = false;
     mouseDeltaDeclared = false;
+    androidMouseEvents.reset();
     fixedTimestep = ProjectSettings::defaultFixedTimestep;
     maximumDeltaTime = ProjectSettings::defaultMaximumDeltaTime;
     smoothStartFrames = 0;
@@ -9075,6 +9077,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
             // and its scenes sweep fast bodies against chains and against each other (owner decision
             // 2026-12-05): every scene it makes, the first one below included
             facade().settings().setPhysics2DNewSceneSettings({true, true});
+            // ... and an Android mouse with all its buttons, and MouseMode.CAPTURED locks it
+            facade().settings().setAndroidMouseEvents(true);
             // ... and moves the image so the on-screen keyboard does not cover the field being typed in
             facade().settings().setUIKeyboardAvoidance(true);
             // ... and places a model of many clips without an Animation entity per clip (S77 R38)
@@ -14213,6 +14217,7 @@ void editor::Project::Impl::runPlayStartup(const std::shared_ptr<PlaySession>& s
                 Engine::setMaxDeltatime(static_cast<float>(maximumDeltaTime));
                 Engine::setSmoothStartFrames(smoothStartFrames);
                 Engine::setCallTouchInMouseEvent(simulateTouchFromMouse);
+                Engine::setAndroidMouseEvents(androidMouseEvents.value_or(false));
                 Screen::setKeyboardAvoidance(uiKeyboardAvoidance.value_or(false));
                 Input::dragThreshold = dragThreshold.value_or(0.0f);
                 Input::setRawMouseDelta(rawMouseDelta);

@@ -698,6 +698,20 @@ void NativeEngine::updateDeviceSignals(){
         const int focus = env->GetStaticIntField(mJniData.platformClsRef, mJniData.platformAudioFocus);
         jasperengine::AudioSystem::setFocus((jasperengine::AudioFocus)std::clamp(focus, 0, (int)jasperengine::AudioFocus::Refused));
     }
+    updatePointerCapture(env);
+}
+
+void NativeEngine::updatePointerCapture(JNIEnv* env){
+    if (!mJniData.platformPointerCaptured) return;
+    const bool captured = env->GetStaticBooleanField(mJniData.platformClsRef, mJniData.platformPointerCaptured) == JNI_TRUE;
+    if (captured == mPointerCaptured) return;
+    mPointerCaptured = captured;
+    // the cursor comes back where it was: that is no motion of the mouse
+    if (!captured && mCapturedMotion) {
+        mCapturedMotion = false;
+        jasperengine::Input::warpMouse(mMouseBeforeCapture.x, mMouseBeforeCapture.y);
+    }
+    jasperengine::Engine::systemPointerLockChanged(captured);
 }
 
 bool NativeEngine::refreshDisplayRotation(){
@@ -1061,6 +1075,12 @@ void NativeEngine::setupPlatformJNI(JNIEnv* env){
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         mJniData.platformSafeAreaInfo = NULL;
+    }
+    mJniData.platformSetMouseMode = withActivity("setMouseMode", "I)V");
+    mJniData.platformPointerCaptured = env->GetStaticFieldID(mJniData.platformClsRef, "pointerCaptured", "Z");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        mJniData.platformPointerCaptured = NULL;
     }
     mJniData.platformKeyboardHeight = env->GetStaticFieldID(mJniData.platformClsRef, "keyboardHeight", "I");
     if (env->ExceptionCheck()) {
@@ -1667,6 +1687,8 @@ void NativeEngine::handleGameActivityInput(){
                 jasperengine::Input::setPenPressure(stylusPressureOf(motionEvent->pointers[penIndex]));
             }
 
+            if (handleMouseMotion(motionEvent)) continue;
+
             // a mouse moving with no button down. Pressed buttons arrive as DOWN/MOVE/UP and
             // stay on the touch path below.
             if (pointerAction == AMOTION_EVENT_ACTION_HOVER_MOVE ||
@@ -1721,7 +1743,68 @@ void NativeEngine::handleGameActivityInput(){
 
         }
         android_app_clear_motion_events(inputBuffer);
+        if (mMouseLeaving) {
+            mMouseLeaving = mMouseInside = false;
+            jasperengine::Engine::systemMouseLeave();
+        }
     }
+}
+
+bool NativeEngine::handleMouseMotion(const GameActivityMotionEvent* event) {
+    if (event->pointerCount == 0) return false;
+    const GameActivityPointerAxes& pointer = event->pointers[0];
+    // (JasperPlatform sends a captured pointer's motion as MOVE events of this source, x and y the movement)
+    const bool captured = (event->source & AINPUT_SOURCE_MOUSE_RELATIVE) == AINPUT_SOURCE_MOUSE_RELATIVE;
+    if (!captured) {
+        const int32_t tool = GameActivityPointerAxes_getToolType(&pointer);
+        if ((event->source & AINPUT_SOURCE_MOUSE) != AINPUT_SOURCE_MOUSE || event->pointerCount > 1 ||
+                tool == AMOTION_EVENT_TOOL_TYPE_STYLUS || tool == AMOTION_EVENT_TOOL_TYPE_ERASER)
+            return false;
+    }
+
+    const int action = event->action & AMOTION_EVENT_ACTION_MASK;
+    if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_HOVER_ENTER || action == AMOTION_EVENT_ACTION_HOVER_MOVE)
+        mMouseEvents = jasperengine::Engine::isAndroidMouseEvents();
+    if (!captured && !mMouseEvents) return false;
+    const int modifiers = getJasperEngineModifiers(event->metaState);
+    const float x = GameActivityPointerAxes_getX(&pointer);
+    const float y = GameActivityPointerAxes_getY(&pointer);
+
+    if (!captured && event->classification == jasperengine::android::MOUSE_CLASSIFICATION_SWIPE) {
+        // the content follows the fingers; a wheel's step is 64 dp (ViewConfiguration)
+        const int density = AConfiguration_getDensity(mApp->config);
+        const float step = 64.0f * (density > 0 && density < ACONFIGURATION_DENSITY_ANY ? density : ACONFIGURATION_DENSITY_MEDIUM) / ACONFIGURATION_DENSITY_MEDIUM;
+        if (action == AMOTION_EVENT_ACTION_MOVE && (x != mMouseX || y != mMouseY))
+            jasperengine::Engine::systemMouseScroll((x - mMouseX) / step, (y - mMouseY) / step, modifiers);
+        mMouseX = x;
+        mMouseY = y;
+        return true;
+    }
+
+    if (captured) {
+        if (!mCapturedMotion) {
+            mCapturedMotion = true;
+            mMouseBeforeCapture = jasperengine::Input::getMousePosition();
+        }
+        // (from Android 13 on the system sends the mouse's own movement; before, with its pointer speed)
+        const jasperengine::Vector2 step = jasperengine::Engine::capturedMouseStep({x, y}, {x, y});
+        mMouseX += step.x;
+        mMouseY += step.y;
+    } else {
+        mMouseX = x;
+        mMouseY = y;
+        mMouseLeaving = action == AMOTION_EVENT_ACTION_HOVER_EXIT;
+        if (!mMouseLeaving && !mMouseInside) {
+            mMouseInside = true;
+            jasperengine::Engine::systemMouseEnter();
+        }
+    }
+    if (captured ? x != 0.0f || y != 0.0f : !mMouseLeaving)
+        jasperengine::Engine::systemMouseMove(mMouseX, mMouseY, modifiers);
+    mMouseButtons.update(mMouseButtons.heldAfter(action, event->buttonState),
+        [&](int button) { jasperengine::Engine::systemMouseDown(button, mMouseX, mMouseY, modifiers); },
+        [&](int button) { jasperengine::Engine::systemMouseUp(button, mMouseX, mMouseY, modifiers); });
+    return true;
 }
 
 void NativeEngine::handleCommand(int32_t cmd) {
@@ -1782,6 +1865,7 @@ void NativeEngine::handleEngineCommand(int32_t cmd) {
         case APP_CMD_LOST_FOCUS:
             // the fingers and pressed buttons are let go (a notification shade, a call)
             jasperengine::Engine::systemFocusChanged(false);
+            mMouseButtons.forget();
             jasperengine::Engine::systemFocus(false);
             break;
         case APP_CMD_PAUSE:

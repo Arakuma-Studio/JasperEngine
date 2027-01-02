@@ -223,7 +223,7 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "isViewLoaded", "setMaxResourceLoadingThreads", "getQueuedResourceCount",
             "clearAllSubscriptions", "clearComponentSubscriptions", "scene", "canvasWidth", "canvasHeight",
             "preferredCanvasWidth", "preferredCanvasHeight", "viewRect", "scalingMode",
-            "callMouseInTouchEvent", "callTouchInMouseEvent", "useDegrees", "allowEventsOutCanvas",
+            "callMouseInTouchEvent", "callTouchInMouseEvent", "androidMouseEvents", "useDegrees", "allowEventsOutCanvas",
             "ignoreEventsHandledByUI", "updateTime", "interpolationAlpha", "mouseCursor", "mouseMode",
             "platform", "graphicBackend", "openGL", "framerate", "deltatime", "systemTime", "timeScale",
             "fixedDeltatime", "gameTime", "frameCount", "asyncLoading", "onViewLoaded", "onCanvasChanged",

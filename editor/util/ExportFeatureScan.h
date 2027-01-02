@@ -34,6 +34,8 @@ namespace jasperengine::editor {
         static Feature http();
         static Feature sockets();
         static Feature udp();
+        // MouseMode.CAPTURED, or a mouse button other than the left one
+        static Feature mouse();
 
         // Scans every file under `root` (hidden folders and build folders skipped). One Use per
         // feature found, in the order of `features`.

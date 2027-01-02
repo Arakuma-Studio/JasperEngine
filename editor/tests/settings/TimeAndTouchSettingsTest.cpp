@@ -211,6 +211,34 @@ TEST(TimeAndTouchSettings, MouseDeltaRowFileAndGames){
     EXPECT_FALSE(row->set(ctx, mcp::Json("pixels"), true, error));
 }
 
+// Input > Android Mouse Events: a project from before it keeps the finger's touches (off, and nothing is written
+// for it); a choice, either one, is saved and reaches the game
+TEST(TimeAndTouchSettings, AndroidMouseEventsAreAChoiceOfEachProject){
+    Project old;
+    Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
+    EXPECT_FALSE(old.settings().isAndroidMouseEvents());
+    EXPECT_FALSE(old.settings().isAndroidMouseEventsSet());
+    EXPECT_FALSE(Stream::encodeProject(&old)["androidMouseEvents"].IsDefined());
+
+    const SettingRow* row = SettingsRegistry::get().find("input.android_mouse_events");
+    ASSERT_NE(row, nullptr);
+    SettingsContext ctx;
+    ctx.projectPtr = &old;
+    std::string error;
+    editor::cook::GameConfigTarget target;
+    target.fallbackName = "game";
+    for (const bool chosen : {true, false}){
+        ASSERT_TRUE(row->set(ctx, mcp::Json(chosen), true, error)) << error;
+        Project loaded;
+        Stream::decodeProject(&loaded, Stream::encodeProject(&old), Workspace());
+        EXPECT_TRUE(loaded.settings().isAndroidMouseEventsSet());
+        EXPECT_EQ(loaded.settings().isAndroidMouseEvents(), chosen);
+        player::PlayerConfig read;
+        ASSERT_TRUE(player::PlayerConfig::fromJson(editor::cook::makeGameConfig(loaded, target).toJson(), read, error)) << error;
+        EXPECT_EQ(read.androidMouseEvents, chosen);
+    }
+}
+
 TEST(TimeAndTouchSettings, SharedScriptModulesRowFileAndGames){
     Project project;
     SettingsContext ctx;

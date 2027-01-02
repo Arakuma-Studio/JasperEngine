@@ -165,6 +165,7 @@ namespace jasperengine::editor {
         std::optional<float> m_dragThreshold;   // nothing: not chosen (no key in project.yaml)
         LinuxTouch m_linuxTouch = LinuxTouch::NotChosen;
         bool m_rawMouseDelta = false;
+        std::optional<bool> m_androidMouseEvents;   // empty: the project never chose
         GamepadCursorSettings m_gamepadCursor;
         char m_gamepadCursorGraphic[512] = {};
         std::vector<fs::path> m_inputActionsFiles;

@@ -232,6 +232,11 @@ namespace jasperengine::editor{
         void setRawMouseDelta(bool raw, bool declared = true);
         bool isRawMouseDelta() const;
         bool isMouseDeltaDeclared() const;
+        // Android Mouse Events: Engine::setAndroidMouseEvents in builds; on in new projects
+        void setAndroidMouseEvents(std::optional<bool> enabled);
+        bool isAndroidMouseEvents() const;
+        // false: the project never chose (one from before the setting)
+        bool isAndroidMouseEventsSet() const;
 
         // Project Settings > Time (Unity's Fixed Timestep, Maximum Allowed Timestep), seconds; the
         // defaults are the engine's (Engine::updateTime, maxDeltatime). Play stop gives the editor

@@ -54,6 +54,7 @@
     "htmlUi.transformAwareText",
     "input",
     "input.actions",
+    "input.androidMouseEvents",
     "input.deadzone",
     "input.dragThreshold",
     "input.mouseDelta",

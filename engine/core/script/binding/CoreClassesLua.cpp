@@ -3911,6 +3911,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticProperty("callMouseInTouchEvent", &Engine::isCallMouseInTouchEvent, &Engine::setCallMouseInTouchEvent)
         .addStaticProperty("callTouchInMouseEvent", &Engine::isCallTouchInMouseEvent, &Engine::setCallTouchInMouseEvent)
         .addStaticFunction("setCallTouchInMouseEvent", &Engine::setCallTouchInMouseEvent)
+        .addStaticProperty("androidMouseEvents", &Engine::isAndroidMouseEvents, &Engine::setAndroidMouseEvents)
         .addStaticProperty("useDegrees", &Engine::isUseDegrees, &Engine::setUseDegrees)
         .addStaticProperty("allowEventsOutCanvas", &Engine::isAllowEventsOutCanvas, &Engine::setAllowEventsOutCanvas)
         .addStaticProperty("ignoreEventsHandledByUI", &Engine::isIgnoreEventsHandledByUI, &Engine::setIgnoreEventsHandledByUI)

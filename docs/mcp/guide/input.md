@@ -129,7 +129,7 @@ at once (`POINTER_LOCKED`). A browser locks only after a click or key press: the
 `POINTER_PENDING` until then (and again after Esc, until the next click). In the editor the
 pointer is locked while the Game view has the focus. Esc in the focused Game view during Play is
 the game's key (`Input.getKeyDown(Input.KEY_ESCAPE)`, a pause menu) and the view keeps the focus, as
-in Unity. Losing the window focus (or an app pause)
+in Unity. Android 8 and later lock it with Android Mouse Events on (Project Settings > Input). Losing the window focus (or an app pause)
 releases every held key, button and gamepad button (their `getKeyUp` fires), cancels the fingers
 and makes a lock `POINTER_PENDING`.
 
@@ -153,7 +153,9 @@ system gives it:
 - Linux: the mouse's own counts (XInput 2, also under XWayland). Without XInput 2: with the
   desktop's acceleration.
 - macOS: points, with the system's acceleration.
-- Android, iOS: nothing locks the pointer, so the setting changes nothing.
+- Android (with Android Mouse Events): from Android 13 on the mouse's own counts; before, with
+  Android's pointer speed. A touchpad: its finger's movement, the pad as wide as the screen.
+- iOS: nothing locks the pointer, so the setting changes nothing.
 - Web: Chrome and Edge without acceleration where the system allows it, else with it. The unit
   differs by browser (CSS or physical pixels): offer a sensitivity setting.
 
@@ -295,7 +297,7 @@ local glyph = InputActions.getActionGlyph("Gameplay/Jump", "Gamepad")   -- "game
   mouse button, the wheel, mouse motion of 12 canvas px within 0.25 s. Gamepad: a button, a stick
   past 0.5, a trigger past half way. Touch: a finger down, except while a non-modifier key is held
   in Keyboard&Mouse (looking with a finger while walking with W), a mouse the platform delivers
-  as a finger (Android's mouse tool type, iOS trackpads; an Android emulator's PC mouse), and a
+  as a finger (Android's with Android Mouse Events off, iOS trackpads; an Android emulator's PC mouse), and a
   mouse event within 300 ms and 24 px of a touch end. An event a document consumed still counts.
 - **Once a frame.** The frame's latch applies the window's last scheme before the actions are
   evaluated and fires `onSchemeChanged(scheme, previous)` once (A, B, A in one frame: nothing).

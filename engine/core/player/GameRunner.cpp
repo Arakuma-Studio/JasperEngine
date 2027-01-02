@@ -412,6 +412,7 @@ void applySettings(const PlayerConfig& game) {
     // before the window, which asks the X server for them
     platformConfig().linuxTouch = game.linuxTouch;
     Input::setRawMouseDelta(game.rawMouseDelta);
+    if (game.androidMouseEvents) Engine::setAndroidMouseEvents(true);
     // before the first scene's scripts
     LuaBinding::setSharedScriptModules(game.sharedScriptModules);
     GamepadCursor::setDefaults(game.gamepadCursor);

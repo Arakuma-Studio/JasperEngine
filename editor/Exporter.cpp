@@ -7992,6 +7992,7 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     // what the build packs and compiles, as it is in the export folder (a file an earlier export
     // left there ships too); not the generated sources, which call Http themselves
     const fs::path exportRoot = getExportProjectRoot();
+    warnAndroidMouse(exportRoot, {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"});
     std::string undeclaredInternet;
     const std::vector<std::string> permissions =
         androidManifestPermissions(*project, android, config.developmentBuild || config.buildType == "Debug", exportRoot,
@@ -10460,6 +10461,18 @@ void editor::Exporter::warnUndeclaredRecordAudio() {
     warn("W-MICROPHONE-UNDECLARED", "Project Settings > Android lists RECORD_AUDIO but Player > Microphone Usage Description is "
                                     "empty: the package asks for the permission, and Microphone answers not_declared. Set the "
                                     "description to use the microphone, or remove record_audio");
+}
+
+void editor::Exporter::warnAndroidMouse(const fs::path& codeRoot, const std::vector<fs::path>& codeDirs) {
+    if (settings->settings().isAndroidMouseEventsSet()) return;
+    std::vector<fs::path> shipped;
+    for (const fs::path& dir : codeDirs) ExportFeatureScan::collect(codeRoot, dir, shipped);
+    const std::vector<ExportFeatureScan::Use> uses = ExportFeatureScan::scanFiles(codeRoot, shipped, {ExportFeatureScan::mouse()});
+    if (uses.empty()) return;
+    warn("W-ANDROID-MOUSE", uses[0].file + " locks the mouse or reads its right or middle button, which on Android does nothing in this "
+                            "project: Project Settings > Input > Android Mouse Events turns it on. It is new, on in new projects and off in "
+                            "this one, which plays as before (a pressed button is a finger's touch); turn it on, or off to keep it so "
+                            "without this message");
 }
 
 void editor::Exporter::warnIosAudioSession() {

@@ -55,6 +55,14 @@ namespace jasperengine {
         CONFINED  // visible, but cannot leave the window bounds
     };
 
+    // What MouseMode::CAPTURED does here: locks the pointer while the window has the focus (desktops),
+    // asks for it and is told (Engine::systemPointerLockChanged: browsers, Android), or cannot
+    enum class PointerLockSupport{
+        IMMEDIATE,
+        REPORTED,
+        UNAVAILABLE
+    };
+
     class System;
     struct TextEntryTraits;
     enum class AudioOtherApps : int;
@@ -474,6 +482,7 @@ namespace jasperengine {
 
         virtual void setMouseCursor(CursorType type);
         virtual void setMouseMode(MouseMode mode);
+        virtual PointerLockSupport getPointerLockSupport();
         virtual void setMousePosition(float x, float y);
 
         virtual FILE* platformFopen(const char* fname, const char* mode);

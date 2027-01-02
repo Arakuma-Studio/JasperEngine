@@ -13,6 +13,7 @@
 #include "util/FrameLimiter.h"
 #include "input/TextEntry.h"
 #include "AndroidTextInput.h"
+#include "MouseButtons.h"
 #include "ProjectStart.h"
 
 struct NativeEngineSavedState {
@@ -83,6 +84,9 @@ struct JniData{
     jfieldID platformTrimMemoryCount;
     jfieldID platformRefreshRate;
     jmethodID platformGetThermalState;
+    // MouseMode.CAPTURED: Android's pointer capture
+    jmethodID platformSetMouseMode;
+    jfieldID platformPointerCaptured;
     // Audio With Other Apps: what is left of the audio focus
     jmethodID platformRequestAudioFocus;
     jfieldID platformAudioFocus;
@@ -156,6 +160,22 @@ private:
     void killGLObjects();
 
     void handleGamepadMotion(GameActivityMotionEvent* motionEvent);
+    // a mouse's or touchpad's event with Engine::isAndroidMouseEvents; false: it stays a finger
+    bool handleMouseMotion(const GameActivityMotionEvent* motionEvent);
+    // what Java says of the pointer capture (Engine::systemPointerLockChanged)
+    void updatePointerCapture(JNIEnv* env);
+    jasperengine::android::MouseButtons mMouseButtons;
+    // the last position of the pointer in the view; while it is captured the motion adds up here
+    float mMouseX = 0.0f, mMouseY = 0.0f;
+    // Engine::isAndroidMouseEvents as the current press began: one that began as a finger ends as one
+    bool mMouseEvents = false;
+    bool mMouseInside = false;
+    // the pointer stopped hovering: it left, unless a press comes with it
+    bool mMouseLeaving = false;
+    bool mPointerCaptured = false;
+    // Input's mouse position when the capture's first motion came, given back at its end
+    bool mCapturedMotion = false;
+    jasperengine::Vector2 mMouseBeforeCapture;
     void handleEglError(EGLint error);
 
     bool prepareToRender();

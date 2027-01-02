@@ -4301,6 +4301,10 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(std::move(s));
         }
+        add(boolSetting("input.android_mouse_events",
+                        "On Android a mouse sends mouse events and can be locked, and no touches; false: it sends touches.",
+                        [](Project& p) { return p.settings().isAndroidMouseEvents(); },
+                        [](Project& p, bool v) { p.settings().setAndroidMouseEvents(v); }));
 
         // ---- UI (#984)
         {
@@ -6055,6 +6059,7 @@ const Placement placements[] = {
     {"input.drag_threshold", "Input", "", "Drag Threshold", "input touch finger tap drag scroll distance slop millimetres pixeldragthreshold"},
     {"input.linux_touch", "Input", "", "Touch Screens on Linux", "input touch finger mouse click linux touchscreen multitouch steam deck"},
     {"input.mouse_delta", "Input", "", "Mouse Delta", "input mouse look sensitivity raw captured locked acceleration canvas units camera"},
+    {"input.android_mouse_events", "Input", "", "Android Mouse Events", "input mouse touchpad right middle click button pointer lock capture chromebook tablet dex"},
     {"ui.default_font", "UI", "", "Default Font", "font text default typeface ttf otf tmp"},
     {"ui.keyboard_avoidance", "UI", "", "Keyboard Avoidance", "on-screen soft virtual keyboard covers text field input scroll pan mobile"},
     {"time.fixed_timestep", "Time", "", "Fixed Timestep", "time fixed step fixeddeltatime physics hz rate onfixedupdate"},

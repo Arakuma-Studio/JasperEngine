@@ -1369,6 +1369,8 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     if (project->settings().isDragThresholdChosen()) m_dragThreshold = project->settings().getDragThreshold();
     m_linuxTouch = project->settings().getLinuxTouch();
     m_rawMouseDelta = project->settings().isRawMouseDelta();
+    m_androidMouseEvents = project->settings().isAndroidMouseEventsSet() ? std::optional<bool>(project->settings().isAndroidMouseEvents())
+                                                                         : std::nullopt;
     m_fixedTimestep = project->settings().getFixedTimestep();
     m_maximumDeltaTime = project->settings().getMaximumDeltaTime();
     m_smoothStartFrames = project->settings().getSmoothStartFrames();
@@ -4746,6 +4748,16 @@ void ProjectSettingsWindow::drawInputSettings() {
                 endSettingsRow("What Input.getMouseDelta() gives while the mouse is captured. Raw: its own movement, without the "
                     "window's size or the system's acceleration. Canvas Units: a larger window turns slower; projects "
                     "made before this setting keep it. A free pointer always moves in canvas units.");
+            }
+
+            if (settingsui::beginRow("input.android_mouse_events")) {
+                // (the default is a new project's)
+                if (projectBeginSettingsRow("Android Mouse Events", !m_androidMouseEvents.value_or(false))) m_androidMouseEvents = true;
+                bool events = m_androidMouseEvents.value_or(false);
+                if (ImGui::Checkbox("##AndroidMouseEvents", &events)) m_androidMouseEvents = events;
+                endSettingsRow("On Android (phones, tablets, Chromebooks, desktop mode) a mouse or touchpad sends mouse events with "
+                    "every button, and no touches: a game that only listens to touches does not hear it. MouseMode.CAPTURED locks its pointer "
+                    "(Android 8 and later). Off, a pressed button arrives as a finger's touch and the pointer is never locked. On in new projects; a project from before this setting keeps it off.");
             }
 
             if (settingsui::beginRow("input.rebinding_overrides")) {
@@ -8310,6 +8322,7 @@ bool ProjectSettingsWindow::applySettings() {
     // (an older project's file gets the field only when the row changed)
     if (m_project->settings().isRawMouseDelta() != m_rawMouseDelta)
         m_project->getProjectCommandHistory()->addCommand(new MouseDeltaCmd(m_project, m_rawMouseDelta));
+    m_project->settings().setAndroidMouseEvents(m_androidMouseEvents);
     m_project->settings().setFixedTimestep(m_fixedTimestep);
     m_project->settings().setMaximumDeltaTime(m_maximumDeltaTime);
     m_project->settings().setSmoothStartFrames(m_smoothStartFrames);

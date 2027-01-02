@@ -409,6 +409,7 @@ namespace jasperengine {
         
         static bool callMouseInTouchEvent;
         static bool callTouchInMouseEvent;
+        static bool androidMouseEvents;
         static bool useDegrees;
 
         static bool allowEventsOutCanvas;
@@ -819,6 +820,12 @@ namespace jasperengine {
 
         static void setCallTouchInMouseEvent(bool callTouchInMouseEvent);
         static bool isCallTouchInMouseEvent();
+
+        // Android: a mouse or touchpad sends mouse events (all its buttons, onMouseDown/Up/Move) and
+        // MouseMode::CAPTURED locks its pointer. Off, a pressed button is a finger's touch, as in games
+        // from before this setting; other platforms ignore it
+        static void setAndroidMouseEvents(bool androidMouseEvents);
+        static bool isAndroidMouseEvents();
         
         static void setUseDegrees(bool useDegrees);
         static bool isUseDegrees();
@@ -866,7 +873,8 @@ namespace jasperengine {
         static CursorType getMouseCursor();
 
         // CAPTURED locks the pointer: Input::getPointerLockState is LOCKED once the platform
-        // did it (a browser waits for a click or key press: PENDING until then)
+        // did it (a browser waits for a click or key press: PENDING until then), UNLOCKED where it
+        // cannot (System::getPointerLockSupport)
         static void setMouseMode(MouseMode mode);
         static MouseMode getMouseMode();
         // Warps the pointer (canvas pixels); the next move's Input::getMouseDelta starts there

@@ -1637,6 +1637,7 @@ bool editor::Exporter::finalizeAndroid() {
     // what a Gradle project of the game declares (#1133): the code the build ships is in the export
     // folder (cookContent copied it there)
     const fs::path exportRoot = getExportProjectRoot();
+    warnAndroidMouse(exportRoot, {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"});
     std::string undeclaredInternet;
     package.permissions = androidManifestPermissions(*project, android, package.debug, exportRoot,
                                                      {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"}, true, &undeclaredInternet);

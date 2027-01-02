@@ -362,6 +362,32 @@ TEST_F(InputScriptPlayerTest, RecordingAppliesEachEventOnItsFrame){
     EXPECT_EQ(player.report().actionsDone, 4u);
 }
 
+// The lock's state is the platform's: one that asks for it (Android, a browser) says when it came and went, and
+// where the pointer cannot be locked a game is not told that it is
+TEST_F(InputScriptPlayerTest, APointerLockIsReportedAsThePlatformHasIt){
+    PointerLockSupport& support = test::TestSystem::get().pointerLock;
+    support = PointerLockSupport::REPORTED;
+    Engine::setMouseMode(MouseMode::CAPTURED);
+    EXPECT_EQ(Input::getPointerLockState(), PointerLockState::PENDING) << "asked for";
+    Engine::systemPointerLockChanged(true);
+    EXPECT_EQ(Input::getPointerLockState(), PointerLockState::LOCKED);
+    Engine::systemPointerLockChanged(false);
+    Engine::systemFocusChanged(false);
+    Engine::systemFocusChanged(true);
+    EXPECT_EQ(Input::getPointerLockState(), PointerLockState::PENDING) << "the focus alone does not bring it back";
+    Engine::setMouseMode(MouseMode::NORMAL);
+
+    support = PointerLockSupport::UNAVAILABLE;
+    Engine::setMouseMode(MouseMode::CAPTURED);
+    EXPECT_EQ(Input::getPointerLockState(), PointerLockState::UNLOCKED);
+    Engine::systemFocusChanged(false);
+    EXPECT_EQ(Input::getPointerLockState(), PointerLockState::UNLOCKED);
+    Engine::systemFocusChanged(true);
+    EXPECT_EQ(Input::getPointerLockState(), PointerLockState::UNLOCKED);
+    Engine::setMouseMode(MouseMode::NORMAL);
+    support = PointerLockSupport::IMMEDIATE;
+}
+
 // A scripted focus loss and gain are what a platform does on a real one: the window's focus goes and
 // comes back with the application's, and a pointer lock held before re-locks (focus_gained gave back
 // only the application's focus: the lock stayed pending and the window unfocused). Recordings replay
