@@ -1435,6 +1435,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_webOneStepPerWheelNotch = web.oneStepPerWheelNotch.value_or(false);
     m_webMaxPixelRatio = web.maxPixelRatio.value_or(1.0f);
     m_webCanvasAntialiasing = web.canvasAntialiasing.value_or(true);
+    m_webMemoryBudgetMB = static_cast<int>(web.memoryBudgetMB);
 
     const LinuxProjectSettings& linuxSettings = project->settings().getLinuxProjectSettings();
     snprintf(m_linuxApplicationNameBuffer, sizeof(m_linuxApplicationNameBuffer), "%s", linuxSettings.applicationName.c_str());
@@ -6382,6 +6383,17 @@ void ProjectSettingsWindow::drawWebSettings() {
                        "Off: the scene's MSAA setting decides everywhere. On, what web builds of older projects did, costs memory and "
                        "GPU time, also in scenes that do not show it.");
     }
+
+    if (settingsui::beginRow("web.memory_budget_mb")) {
+        if (projectBeginSettingsRow("Memory Budget (MB)", m_webMemoryBudgetMB != 0)) {
+            m_webMemoryBudgetMB = 0;
+        }
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        ImGui::DragInt("##WebMemoryBudget", &m_webMemoryBudgetMB, 4.0f, 0, static_cast<int>(WebProjectSettings::maxMemoryBudgetMB),
+                       m_webMemoryBudgetMB == 0 ? "Automatic" : "%d", ImGuiSliderFlags_AlwaysClamp);
+        endSettingsRow("At 90 % of it the engine clears its caches and calls Device.onLowMemory. A phone's browser reloads a page "
+                       "that uses too much, without a warning of its own. Automatic: 768 on phones and tablets, elsewhere all a page may have.");
+    }
 }
 
 void ProjectSettingsWindow::drawLinuxSettings() {
@@ -8340,6 +8352,7 @@ bool ProjectSettingsWindow::applySettings() {
     if (m_webOneStepPerWheelNotch != web.oneStepPerWheelNotch.value_or(false)) web.oneStepPerWheelNotch = m_webOneStepPerWheelNotch;
     if (m_webMaxPixelRatio != web.maxPixelRatio.value_or(1.0f)) web.maxPixelRatio = m_webMaxPixelRatio;
     if (m_webCanvasAntialiasing != web.canvasAntialiasing.value_or(true)) web.canvasAntialiasing = m_webCanvasAntialiasing;
+    web.memoryBudgetMB = static_cast<unsigned int>(m_webMemoryBudgetMB);
 
     LinuxProjectSettings& linuxSettings = m_project->settings().getLinuxProjectSettings();
     applyOverride(linuxSettings.applicationName, m_linuxApplicationNameBuffer, inheritedName);
