@@ -1633,6 +1633,7 @@ set(JASPERENGINE_SRCS
     core/device/GpuQuirksData.cpp
     core/device/GpuTierDatabase.cpp
     core/device/GpuTiersData.cpp
+    core/device/PlatformDefaults.cpp
     core/device/QualityResolver.cpp
     core/diag/AnrReport.cpp
     core/diag/CrashHandler.cpp
@@ -2313,6 +2314,7 @@ set(JASPERENGINE_SRCS
     core/memory/ObjectPool.cpp
     core/memory/RangeAllocator.cpp
     core/memory/ScratchScope.cpp
+    core/thread/GameCallbacks.cpp
     core/thread/MainThreadQueue.cpp
     core/thread/ResourceProgress.cpp
     core/thread/ThreadUtil.cpp

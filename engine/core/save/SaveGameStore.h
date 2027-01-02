@@ -53,9 +53,15 @@ namespace jasperengine::savegame {
     JASPERENGINE_API void setGameDataVersion(uint32_t version);
     JASPERENGINE_API uint32_t gameDataVersion();
 
+    // What a flush does with the slots it has not begun when its limit has passed
+    enum class PastLimit {
+        WriteTheRest,   // writes them too (only a slot a worker is writing is not waited for any longer)
+        LeaveTheRest    // leaves them: something after the flush writes them or waits for them
+    };
+
     // The engine's pause, shutdown and Play-stop hooks: flushes every slot (2 s limit) when a
     // store exists, logging what was abandoned ("before the app paused"); one pointer test otherwise
-    JASPERENGINE_API void flushForLifecycle(const char* when);
+    JASPERENGINE_API void flushForLifecycle(const char* when, PastLimit pastLimit, std::chrono::milliseconds limit = std::chrono::seconds(2));
 
     struct SlotInfo {
         std::string slot;
@@ -197,7 +203,7 @@ namespace jasperengine::savegame {
         // Blocks until the queued writes (of `slot`, or all) landed or `limit` passed; what is left
         // then is logged ("was not written before <when>") and reported
         SaveError flush(std::string_view slot = {}, std::chrono::milliseconds limit = std::chrono::seconds(2),
-                        const char* when = nullptr);
+                        const char* when = nullptr, PastLimit pastLimit = PastLimit::WriteTheRest);
         // Drops images without pending writes (they reload on the next read)
         void unload(std::string_view slot = {});
         // Flushes, then forgets everything (project switch, tests); the folder is resolved again

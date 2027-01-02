@@ -1091,7 +1091,9 @@ for _, s in ipairs(SaveGame.list()) do Log.print(s.slot .. " " .. s.status) end
 ```
 
 - `write` encodes the value at once (later changes to the table are not saved) and a `read`
-  right after returns it, before it reaches the disk; `onComplete` runs in a later frame.
+  right after returns it, before it reaches the disk; `onComplete` runs in a later frame, and not at
+  all once the game has quit or Play has stopped (the save is written all the same). For a step that must
+  follow the last save, call `SaveGame.flush()` in `onApplicationQuit`: it returns when the save is written.
 - Many writes to one slot coalesce (one file write in flight, one waiting): saving every frame
   is safe, but save at checkpoints. App pause, quit and Play stop flush what is queued.
 - Big data: split it into namespaces (a write re-encodes only its namespace) or slots.

@@ -43,6 +43,9 @@ goes wrong, and the rules code that writes files or adds serialized data follows
   nothing tells its GUID it has none, so a reference to it stores only its path. An export treats such an asset
   as a missing one. Fix the file, and it is taken without a restart; delete it to start fresh.
   An empty one, or one that lost its `guid:` line, gets the GUID the project knew back, and the Console says so.
+- **A file that is there but cannot be read is not written over** (no permission, a disk error, a lock of another
+  program): it may still hold the work. A scene, a prefab and `project.yaml` ask as above, a material's save fails
+  and names the file. An auto-saved copy that cannot be read moves to `.jasperengine/backup/stale/`.
 - **The editor's GUID waits for the file.** A new `.material`, `.prefab`, `.scene` or clip of another
   program may still be being written, and replacing it then takes the rest of its bytes. Its GUID is in
   memory at once and goes into the file when that kept still for 2 s (S04, deviation 20). A build stops,

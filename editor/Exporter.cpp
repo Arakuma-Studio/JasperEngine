@@ -4720,8 +4720,7 @@ void editor::Exporter::noteUncompressedTerrains(const std::vector<std::string>& 
     std::string names;
     for (size_t i = 0; i < terrains.size() && i < kNamed; i++) names += (i ? "; " : "") + terrains[i];
     if (terrains.size() > kNamed) names += "; +" + std::to_string(terrains.size() - kNamed) + " more";
-    note("Compress Terrain Layers has no effect on " + std::to_string(terrains.size()) + " terrain(s), whose layer maps ship uncompressed: " + names +
-         ". It compresses a terrain with 3, 6, 9 or 12 layers that each have a color map");
+    note("Compress Terrain Layers has no effect on " + std::to_string(terrains.size()) + " terrain(s), whose layer maps ship uncompressed: " + names);
 }
 
 bool editor::Exporter::cookTextures() {

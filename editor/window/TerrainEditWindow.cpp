@@ -275,12 +275,14 @@ bool editor::TerrainEditWindow::cleanUnusedTerrainMaps(Project* project){
         return flushOk;
     }
 
-    // Candidate orphans: editable maps on disk that no loaded scene references.
+    // Candidate orphans: editable maps on disk that no loaded scene references, nor an undo step that
+    // could not write the file again.
     std::vector<fs::path> candidates;
     for (const auto& entry : fs::directory_iterator(absoluteBaseDir, ec)){
         if (entry.is_regular_file(ec)){
             const std::string filename = entry.path().filename().string();
-            if (filename.rfind("terrain_edit_", 0) == 0 && activeFiles.find(sidecarOwner(filename)) == activeFiles.end()){
+            if (filename.rfind("terrain_edit_", 0) == 0 && activeFiles.find(sidecarOwner(filename)) == activeFiles.end() &&
+                !TerrainMapFileHold::holds(sidecarOwner(filename))){
                 candidates.push_back(entry.path());
             }
         }
@@ -917,14 +919,18 @@ static bool isTerrainWorld(Scene* scene, Entity entity){
     return scene->findComponent<TerrainWorldComponent>(entity) != nullptr;
 }
 
-bool editor::TerrainEditWindow::ensureDensityMap(Project* project, SceneProject* sceneProject, Entity entity, int layer){
+bool editor::TerrainEditWindow::ensureDensityMap(Project* project, SceneProject* sceneProject, Entity entity, int layer, std::string& error){
     if (isTerrainWorld(sceneProject->scene, entity)){
         // its tiles hold it, and the edit that first writes it makes it
         return true;
     }
     const TerrainMapRef ref(TerrainMapTarget::DensityMap, layer);
-    TerrainMapUtils::ensureMapSlot(sceneProject->scene->getComponent<TerrainComponent>(entity), ref);
-    return TerrainMapUtils::ensureEditableMap(project, sceneProject, entity, ref, mapResolutionFor(TerrainMapTarget::DensityMap), false);
+    if (TerrainMapUtils::ensureEditableMap(project, sceneProject, entity, ref, mapResolutionFor(TerrainMapTarget::DensityMap), false)){
+        return true;
+    }
+    const Texture* texture = TerrainMapUtils::findTexture(sceneProject->scene->getComponent<TerrainComponent>(entity), ref);
+    error = texture ? unreadTerrainMapError(TerrainMapUtils::mapOfRef(ref), texture->getPath(0)) : "The Terrain has no detail layer " + std::to_string(layer) + ".";
+    return false;
 }
 
 int editor::TerrainEditWindow::mapResolutionFor(TerrainMapTarget target) const{
@@ -1379,10 +1385,11 @@ TerrainStrokeBrush editor::TerrainEditWindow::makeStrokeBrush(TerrainBrushMode m
 }
 
 // The plain terrain's map as a file of its own, which the stroke edits
-bool editor::TerrainEditWindow::openMapFile(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref){
+bool editor::TerrainEditWindow::openMapFile(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref, std::string& error){
     TerrainComponent& terrain = sceneProject->scene->getComponent<TerrainComponent>(entity);
     TerrainMapUtils::ensureMapSlot(terrain, ref);
     Texture* texture = TerrainMapUtils::findTexture(terrain, ref);
+    error = "The terrain map the brush paints could not be opened for editing.";
     if (!texture){
         return false;
     }
@@ -1394,8 +1401,12 @@ bool editor::TerrainEditWindow::openMapFile(SceneProject* sceneProject, Entity e
         stroke.rebindSnapshot = TerrainMapUtils::captureSnapshot(project, *texture, forcePixels);
     }
     if (!TerrainMapUtils::ensureEditableMap(project, sceneProject, entity, ref, mapResolutionFor(ref.target), heightMapStartAtMiddle)){
+        if (TerrainMapUtils::isUnread(*texture)){
+            error = unreadTerrainMapError(TerrainMapUtils::mapOfRef(ref), texture->getPath(0));
+        }
         return false;
     }
+    error.clear();
     if (stroke.rebound){
         TerrainMapUtils::refresh(sceneProject, entity, ref);
     }
@@ -1412,8 +1423,7 @@ bool editor::TerrainEditWindow::openMapStroke(SceneProject* sceneProject, Entity
         if (!terrainWorldRuntimeOf(scene, entity, error)){
             return false;
         }
-    }else if (!openMapFile(sceneProject, entity, ref)){
-        error = "The terrain map the brush paints could not be opened for editing.";
+    }else if (!openMapFile(sceneProject, entity, ref, error)){
         return false;
     }
 
@@ -1472,7 +1482,7 @@ bool editor::TerrainEditWindow::paintMapStroke(SceneProject* sceneProject, const
     return showMapStroke(sceneProject);
 }
 
-bool editor::TerrainEditWindow::createMapForTarget(const TerrainMapRef& ref, int width, int height){
+bool editor::TerrainEditWindow::createMapForTarget(const TerrainMapRef& ref, int width, int height, std::string& error){
     SceneProject* sceneProject = getTargetSceneProject();
     if (!hasValidTarget(sceneProject)){
         return false;
@@ -1481,7 +1491,7 @@ bool editor::TerrainEditWindow::createMapForTarget(const TerrainMapRef& ref, int
     TerrainComponent& terrain = sceneProject->scene->getComponent<TerrainComponent>(selectedEntity);
     TerrainMapUtils::ensureMapSlot(terrain, ref);
     Texture* texture = TerrainMapUtils::findTexture(terrain, ref);
-    if (!texture){
+    if (!texture || !canMakeTerrainMap(project, sceneProject, selectedEntity, TerrainMapUtils::mapOfRef(ref), error)){
         return false;
     }
 
@@ -1520,7 +1530,7 @@ bool editor::TerrainEditWindow::convertHeightMapTo16Bit(uint32_t sceneId, Entity
     Texture& texture = terrain->heightMap;
     TerrainMapSnapshot before = TerrainMapUtils::captureSnapshot(project, texture, true);
     if (before.empty || before.pixels.empty()){
-        error = "The terrain has no heightmap.";
+        error = before.path.empty() ? std::string("The terrain has no heightmap.") : unreadTerrainMapError(TerrainMapUtils::mapOfRef(ref), before.path);
         return false;
     }
     if (TextureData::getBytesPerChannel(before.colorFormat) >= 2){
@@ -1553,7 +1563,7 @@ bool editor::TerrainEditWindow::deleteMapForTarget(const TerrainMapRef& ref){
 
     TerrainComponent& terrain = sceneProject->scene->getComponent<TerrainComponent>(selectedEntity);
     Texture* texture = TerrainMapUtils::findTexture(terrain, ref);
-    if (!texture || texture->empty()){
+    if (!texture || !TerrainMapUtils::hasMap(*texture)){
         return false;
     }
 
@@ -1648,7 +1658,8 @@ void editor::TerrainEditWindow::drawMapSettings(const TerrainMapRef& ref, const 
     }
     TerrainComponent& terrain = scene->getComponent<TerrainComponent>(selectedEntity);
     Texture* texture = TerrainMapUtils::findTexture(terrain, ref);
-    const bool mapPresent = texture && !texture->empty();
+    const bool mapPresent = texture && TerrainMapUtils::hasMap(*texture);
+    const bool unread = mapPresent && TerrainMapUtils::isUnread(*texture);
     int mapWidth = 0;
     int mapHeight = 0;
     if (mapPresent){
@@ -1666,9 +1677,13 @@ void editor::TerrainEditWindow::drawMapSettings(const TerrainMapRef& ref, const 
     const ImVec2 buttonSize(ImGui::GetFrameHeight(), ImGui::GetFrameHeight());
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     const int actionCount = (mapPresent ? 2 : 1) + (heightMap ? 1 : 0);
+    auto createOrSay = [&](int width, int height){
+        std::string error;
+        if (!createMapForTarget(ref, width, height, error) && !error.empty()) Out::error("%s", error.c_str());
+    };
 
     ImGui::PushID(label);
-    terrainPropertyRow(label, mapPresent ? "Recreate or remove this map. Map changes can be undone." : "Choose a resolution, then create a map to enable painting.");
+    terrainPropertyRow(label, unread ? "The map's file could not be read. Put it back and read it again, or remove the map." : mapPresent ? "Recreate or remove this map. Map changes can be undone." : "Choose a resolution, then create a map to enable painting.");
     // the buttons beside the size, or under it where the size would be cut
     const float beside = ImGui::GetContentRegionAvail().x - (buttonSize.x + spacing) * actionCount;
     const bool oneLine = beside >= ImGui::CalcTextSize("8192 x 8192").x;
@@ -1681,7 +1696,7 @@ void editor::TerrainEditWindow::drawMapSettings(const TerrainMapRef& ref, const 
             std::snprintf(size, sizeof(size), "%d x %d", mapWidth, mapHeight);
             textfit::text(size, valueWidth);
         }else{
-            ImGui::TextDisabled("Unknown size");
+            ImGui::TextDisabled(unread ? "Could not be read" : "Unknown size");
         }
         showTooltip(texture->getPath(0).empty() ? "Editable map" : texture->getPath(0).c_str());
         if (oneLine){
@@ -1703,12 +1718,18 @@ void editor::TerrainEditWindow::drawMapSettings(const TerrainMapRef& ref, const 
         ImGui::SameLine();
     }
     if (mapPresent){
-        ImGui::BeginDisabled(!sizeKnown);
-        if (iconButton(ICON_FA_ARROWS_ROTATE, "recreate", "Recreate map at its current resolution", false, buttonSize)){
-            endStroke();
-            createMapForTarget(ref, mapWidth, mapHeight);
+        if (unread){
+            if (iconButton(ICON_FA_ARROWS_ROTATE, "read_again", "Read the file again", false, buttonSize)){
+                TerrainMapUtils::readAgain(getTargetSceneProject(), selectedEntity, ref);
+            }
+        }else{
+            ImGui::BeginDisabled(!sizeKnown);
+            if (iconButton(ICON_FA_ARROWS_ROTATE, "recreate", "Recreate map at its current resolution", false, buttonSize)){
+                endStroke();
+                createOrSay(mapWidth, mapHeight);
+            }
+            ImGui::EndDisabled();
         }
-        ImGui::EndDisabled();
         ImGui::SameLine();
         if (iconButton(ICON_FA_TRASH_CAN, "remove", "Remove map", false, buttonSize)){
             endStroke();
@@ -1716,7 +1737,7 @@ void editor::TerrainEditWindow::drawMapSettings(const TerrainMapRef& ref, const 
         }
     }else if (iconButton(ICON_FA_PLUS, "create", "Create map", false, buttonSize)){
         endStroke();
-        createMapForTarget(ref, resolution, resolution);
+        createOrSay(resolution, resolution);
     }
     ImGui::PopID();
 }
@@ -3951,14 +3972,26 @@ bool editor::TerrainEditWindow::scriptedStroke(uint32_t sceneId, Entity entity, 
         return false;
     }
 
-    // The map the brush writes is created first when missing, as the window's Create button does
+    // The map the brush writes is created first when missing, as the window's Create button does, in a
+    // step of its own, which goes again with a stroke that paints nothing
+    CommandHistory* history = CommandHandle::get(sceneId);
+    const size_t start = history->position();
+    auto refuse = [&](){
+        clearStroke();
+        if (history->position() > start){
+            while (history->position() > start && history->canUndo() && history->undo()){}
+            history->dropRedo();
+        }
+        restore();
+        return false;
+    };
     if (!canPaintMap(scene, entity, ref)){
         const int resolution = mapResolutionFor(ref.target);
-        createMapForTarget(ref, resolution, resolution);
+        createMapForTarget(ref, resolution, resolution, error);
     }
     if (!canPaintMap(scene, entity, ref)){
         restore();
-        error = "Could not create the terrain map the brush paints.";
+        if (error.empty()) error = "Could not create the terrain map the brush paints.";
         return false;
     }
 
@@ -3981,9 +4014,7 @@ bool editor::TerrainEditWindow::scriptedStroke(uint32_t sceneId, Entity entity, 
     }
     stroke.wasModified = sceneProject->isModified;
     if (!openMapStroke(sceneProject, entity, ref, brushMode, localPoints[0], pickedHeight, true, error)){
-        clearStroke();
-        restore();
-        return false;
+        return refuse();
     }
 
     // T1 R18: each point is held for secondsPerPoint, in slices no longer than a mouse event's, so
@@ -4004,9 +4035,7 @@ bool editor::TerrainEditWindow::scriptedStroke(uint32_t sceneId, Entity entity, 
               : "the stroke reaches only " + std::to_string(leftOut) + " tile(s) the Terrain World does not have, and its Auto Add Tiles is off: turn it on, or add the tiles first";
         error += ". Nothing was painted.";
         takeBackMapStroke(sceneProject);
-        clearStroke();
-        restore();
-        return false;
+        return refuse();
     }
     if (tilesLeftOut){
         *tilesLeftOut = leftOut;

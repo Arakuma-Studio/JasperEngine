@@ -272,8 +272,6 @@ namespace jasperengine::editor{
         void frameTerrain(SceneProject* sceneProject);
         // An undoable property of the selected terrain
         template<typename T> bool setTerrainProperty(const char* property, const T& value);
-        // Terrain Height, with the heights kept in place when keepWorldHeights (one undo step)
-        bool setTerrainHeight(SceneProject* sceneProject, float height, std::string& error);
         bool importRawFile(SceneProject* sceneProject, std::string& error);
 
         void showTooltip(const char* text, ImGuiHoveredFlags flags = 0);
@@ -314,7 +312,7 @@ namespace jasperengine::editor{
         // false with error
         bool openMapStroke(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref, TerrainBrushMode mode,
                            const Vector3& startPoint, float pickedHeight, bool scripted, std::string& error);
-        bool openMapFile(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref);
+        bool openMapFile(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref, std::string& error);
         bool strokeTerrainIsThere(SceneProject* sceneProject);
         bool paintMapStroke(SceneProject* sceneProject, const Vector3& localPoint);
         bool placeAlongStroke(SceneProject* sceneProject, Entity entity, const Vector3& localPoint);
@@ -342,14 +340,19 @@ namespace jasperengine::editor{
         void openStrokeEdit(SceneProject* sceneProject);
         bool strokeCancelled();
 
-        bool createMapForTarget(const TerrainMapRef& ref, int width, int height);
-        bool deleteMapForTarget(const TerrainMapRef& ref);
         bool setFoliageLayers(const std::vector<TerrainFoliageLayer>& layers);
         template<typename T> bool setFoliageLayerProperty(const char* field, const T& value);
 
     public:
-        // A layer with no density map gets an empty one, in memory until something paints it (T5: edit_terrain)
-        bool ensureDensityMap(Project* project, SceneProject* sceneProject, Entity entity, int layer);
+        // A layer with no density map gets an empty one, in memory until something paints it (T5: edit_terrain).
+        // False with error, the layer as it was, when it has a map that could not be read
+        bool ensureDensityMap(Project* project, SceneProject* sceneProject, Entity entity, int layer, std::string& error);
+        // The selected terrain's map made blank, one undo step; false with error for one that could not be read
+        bool createMapForTarget(const TerrainMapRef& ref, int width, int height, std::string& error);
+        // The selected terrain's map taken away, one undo step; a map that could not be read too
+        bool deleteMapForTarget(const TerrainMapRef& ref);
+        // Terrain Height, with the heights kept in place when keepWorldHeights (one undo step)
+        bool setTerrainHeight(SceneProject* sceneProject, float height, std::string& error);
         static constexpr const char* WINDOW_NAME = "Terrain";
 
         // T1 R60: the size a brush may have anywhere; each terrain narrows it (brushSizeLimits)

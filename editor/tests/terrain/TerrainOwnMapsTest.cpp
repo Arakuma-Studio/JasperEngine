@@ -7,6 +7,7 @@
 
 #include "TerrainProjectFixture.h"
 #include "Engine.h"
+#include "Stream.h"
 #include "component/SplineComponent.h"
 
 #include "foliage/FoliageOpRunner.h"
@@ -15,10 +16,13 @@
 #include "noise/TerrainPresets.h"
 #include "object/TerrainOpsJson.h"
 #include "command/type/SetAssetMetaCmd.h"
+#include "command/type/TerrainTextureEditCmd.h"
 #include "support/QueuedEditorHost.h"
 #include "terrain/FoliageOps.h"
+#include "terrain/TerrainIssues.h"
 #include "terrain/TerrainOpsUndo.h"
 #include "texture/TextureCookQueue.h"
+#include "mcp/McpValues.h"
 #include "texture/TextureImportSettings.h"
 #include "util/PngWriter.h"
 #include "util/TerrainMapFileWriter.h"
@@ -26,6 +30,7 @@
 #include "window/TerrainEditWindow.h"
 #include "asset/AssetIndex.h"
 
+#include "imgui.h"
 #include "json.hpp"
 
 #include <cstdlib>
@@ -417,6 +422,232 @@ TEST_F(TerrainOwnMapsTest, AMapThatCannotBeReadIsNotReplaced) {
         EXPECT_TRUE(texture(HOLE_MAP).empty()) << "a map made before the refusal stayed";
         EXPECT_TRUE(texture(DENSITY_MAP).empty()) << "a map made before the refusal stayed";
     }
+}
+
+// A map whose file could not be read is empty() and still the terrain's: in the Terrain window, for each kind of map
+class TerrainUnreadMapTest : public TerrainOwnMapsTest {
+protected:
+    ImGuiContext* context = nullptr;
+    ImGuiContext* previous = nullptr;
+    std::unique_ptr<TerrainEditWindow> window;
+    const std::vector<terraincore::MapId> all = {HEIGHT_MAP, HOLE_MAP, BLEND_MAP, DENSITY_MAP};
+
+    void SetUp() override {
+        TerrainOwnMapsTest::SetUp();
+        previous = ImGui::GetCurrentContext();
+        context = ImGui::CreateContext();
+        ImGui::SetCurrentContext(context);
+        ImGui::GetIO().IniFilename = nullptr;
+        terrain().surfaceLayers.resize(3);
+        window = std::make_unique<TerrainEditWindow>(project.get());
+        window->openForEntity(terrainEntity, scene->id);
+    }
+    void TearDown() override {
+        window.reset();
+        ImGui::DestroyContext(context);
+        ImGui::SetCurrentContext(previous);
+        TerrainOwnMapsTest::TearDown();
+    }
+
+    // The terrain's own map file is gone, or holds no image, and its load has failed
+    void loseMap(terraincore::MapId map, bool fileThere, std::string path = {}) {
+        const TerrainMapRef ref = TerrainMapUtils::refOfMap(map);
+        if (path.empty()) path = TerrainMapUtils::makeEditableTexturePath(project.get(), scene->id, terrainEntity, ref);
+        const fs::path file = project->resolveAssetPath(path);
+        fs::create_directories(file.parent_path());
+        if (fileThere) std::ofstream(file, std::ios::binary) << "not an image";
+        TerrainMapUtils::ensureMapSlot(terrain(), ref);
+        texture(map) = Texture(path);
+        ASSERT_FALSE(TerrainMapUtils::hasLoadedData(texture(map)));
+        ASSERT_TRUE(texture(map).empty());
+    }
+
+    bool stroke(terraincore::MapId map, std::string& error, const Vector3& at = Vector3(0.0f, 0.0f, 0.0f)) {
+        TerrainScriptedBrush brush;
+        brush.mode = map.kind == terraincore::MapKind::Height ? TerrainBrushMode::Raise : map.kind == terraincore::MapKind::Hole ? TerrainBrushMode::CutHole
+                     : map.kind == terraincore::MapKind::Blend ? TerrainBrushMode::PaintLayer : TerrainBrushMode::PaintDensity;
+        brush.mapResolution = 33;
+        brush.textureLayer = 1;
+        return window->scriptedStroke(scene->id, terrainEntity, brush, {at}, error);
+    }
+};
+
+TEST_F(TerrainUnreadMapTest, RemovingItIsOneStepUndoTakesBack) {
+    for (const terraincore::MapId& map : all) {
+        for (const bool fileThere : {false, true}) {
+            SCOPED_TRACE(terraincore::mapIdName(map) + (fileThere ? ", no image" : ", missing"));
+            ASSERT_NO_FATAL_FAILURE(loseMap(map, fileThere));
+            const std::string path = texture(map).getPath(0);
+            const size_t position = history()->position();
+            EXPECT_TRUE(window->deleteMapForTarget(TerrainMapUtils::refOfMap(map)));
+            EXPECT_EQ(history()->position(), position + 1);
+            EXPECT_EQ(texture(map).getPath(0), "");
+            ASSERT_TRUE(history()->undo());
+            EXPECT_EQ(texture(map).getPath(0), path) << "undo lost the terrain's map";
+            texture(map) = Texture();
+        }
+    }
+}
+
+TEST_F(TerrainUnreadMapTest, NoBlankMapTakesThePlaceOfAFileThatIsThere) {
+    for (const terraincore::MapId& map : all) {
+        SCOPED_TRACE(terraincore::mapIdName(map));
+        const TerrainMapRef ref = TerrainMapUtils::refOfMap(map);
+        ASSERT_NO_FATAL_FAILURE(loseMap(map, true));
+        const std::string path = texture(map).getPath(0);
+        const Bytes stored = fileBytes(fileOf(map));
+        const size_t position = history()->position();
+        const auto expectRefused = [&](const char* what, bool done, const std::string& error) {
+            EXPECT_FALSE(done) << what;
+            EXPECT_NE(error.find(path + " could not be read"), std::string::npos) << what << ": " << error;
+            EXPECT_EQ(texture(map).getPath(0), path) << what;
+            EXPECT_EQ(history()->position(), position) << what;
+        };
+        std::string error;
+        bool done = window->createMapForTarget(ref, 33, 33, error);
+        expectRefused("Create map", done, error);
+        error.clear();
+        done = stroke(map, error);
+        expectRefused("a brush", done, error);
+        if (map.kind == terraincore::MapKind::Density) {
+            error.clear();
+            done = window->ensureDensityMap(project.get(), scene, terrainEntity, map.index, error);
+            expectRefused("scatter_by_rules", done, error);
+        }
+        EXPECT_FALSE(TerrainMapUtils::ensureEditableMap(project.get(), scene, terrainEntity, ref, 33, false));
+        EXPECT_EQ(texture(map).getPath(0), path) << "the brush's map file";
+        error.clear();
+        done = TerrainEditWindow::resizeTerrainMap(project.get(), scene, terrainEntity, ref, 65, 65, error);
+        EXPECT_FALSE(done);
+        EXPECT_NE(error.find("could not be read"), std::string::npos) << error;
+        settleFiles();
+        EXPECT_TRUE(fileBytes(project->resolveAssetPath(path)) == stored);
+        texture(map) = Texture();
+    }
+}
+
+// A missing file is one the user may make a map for; it may come back (a synchronized folder), so the
+// new map has a name of its own and undo names the old one again
+TEST_F(TerrainUnreadMapTest, AMapMadeForAMissingFileIsAnotherFile) {
+    for (const terraincore::MapId& map : all) {
+        SCOPED_TRACE(terraincore::mapIdName(map));
+        const TerrainMapRef ref = TerrainMapUtils::refOfMap(map);
+        // the name the next new map would take: a session that starts counts from 1 again
+        const std::string last = TerrainMapUtils::makeEditableTexturePath(project.get(), scene->id, terrainEntity, ref);
+        const size_t digits = last.rfind('_') + 1;
+        const std::string path = last.substr(0, digits) + std::to_string(std::stoull(last.substr(digits)) + 1) + ".png";
+        ASSERT_NO_FATAL_FAILURE(loseMap(map, false, path));
+        std::string error;
+        ASSERT_TRUE(window->createMapForTarget(ref, 33, 33, error)) << error;
+        const std::string made = texture(map).getPath(0);
+        EXPECT_NE(made, path);
+        settleFiles();
+        EXPECT_FALSE(fs::exists(project->resolveAssetPath(path))) << "a blank map was written under the missing file's name";
+        ASSERT_TRUE(history()->undo());
+        EXPECT_EQ(texture(map).getPath(0), path) << "undo lost the terrain's map";
+        ASSERT_TRUE(history()->redo());
+        EXPECT_EQ(texture(map).getPath(0), made);
+        madeIds.push_back(texture(map).getId());
+        ASSERT_TRUE(history()->undo());
+        texture(map) = Texture();
+    }
+}
+
+// A stroke makes the map it paints when the terrain has none: one that paints nothing leaves none behind
+TEST_F(TerrainUnreadMapTest, ARefusedStrokeLeavesNoBlankMap) {
+    for (const terraincore::MapId& map : all) {
+        SCOPED_TRACE(terraincore::mapIdName(map));
+        TerrainMapUtils::ensureMapSlot(terrain(), TerrainMapUtils::refOfMap(map));
+        ASSERT_EQ(texture(map).getPath(0), "");
+        scene->isModified = false;
+        const size_t position = history()->position();
+        std::string error;
+        EXPECT_FALSE(stroke(map, error, Vector3(100000.0f, 0.0f, 100000.0f)));
+        EXPECT_NE(error.find("Nothing was painted"), std::string::npos) << error;
+        EXPECT_EQ(texture(map).getPath(0), "") << "a blank map stayed";
+        EXPECT_EQ(history()->position(), position) << "its undo step stayed";
+        EXPECT_FALSE(history()->canRedo());
+        EXPECT_FALSE(scene->isModified);
+        // and one that paints still makes it
+        error.clear();
+        EXPECT_TRUE(stroke(map, error)) << error;
+        EXPECT_FALSE(texture(map).empty());
+        madeIds.push_back(texture(map).getId());
+        while (history()->position() > position && history()->undo()) {}
+    }
+}
+
+// scatter_by_rules makes no undo step for the layer's map, so it keeps the missing one too
+TEST_F(TerrainUnreadMapTest, AScatterKeepsALayersMissingMap) {
+    ASSERT_NO_FATAL_FAILURE(loseMap(DENSITY_MAP, false));
+    const std::string path = texture(DENSITY_MAP).getPath(0);
+    std::string error;
+    EXPECT_FALSE(window->ensureDensityMap(project.get(), scene, terrainEntity, 0, error));
+    EXPECT_NE(error.find(path), std::string::npos) << error;
+    EXPECT_EQ(texture(DENSITY_MAP).getPath(0), path);
+}
+
+// The collector a scene save runs: the step that removed the map has its path alone to give back
+TEST_F(TerrainUnreadMapTest, ASaveKeepsTheFileAnUndoStepNames) {
+    ASSERT_NO_FATAL_FAILURE(loseMap(HEIGHT_MAP, true));
+    const fs::path file = fileOf(HEIGHT_MAP);
+    const TerrainMapRef ref(TerrainMapTarget::HeightMap);
+    ASSERT_TRUE(window->deleteMapForTarget(ref));
+    ASSERT_TRUE(TerrainEditWindow::cleanUnusedTerrainMaps(project.get()));
+    EXPECT_TRUE(fs::exists(file)) << "the save deleted the file undo names";
+
+    const std::string name = "terrain_edit_1_1_height_held.png";
+    {
+        TerrainMapSnapshot before;
+        before.empty = false;
+        before.path = "terrain_maps/" + name;
+        const TerrainTextureEditCmd step(project.get(), scene->id, terrainEntity, ref, before, TerrainMapSnapshot());
+        EXPECT_TRUE(TerrainMapFileHold::holds(name));
+    }
+    EXPECT_FALSE(TerrainMapFileHold::holds(name)) << "the step is gone and its file is still kept";
+}
+
+TEST_F(TerrainUnreadMapTest, ASavedTerrainStillNamesItsMaps) {
+    for (const terraincore::MapId& map : all) ASSERT_NO_FATAL_FAILURE(loseMap(map, false));
+    const YAML::Node saved = Stream::encodeTerrainComponent(terrain());
+    const TerrainComponent read = Stream::decodeTerrainComponent(saved);
+    EXPECT_EQ(read.heightMap.getPath(0), texture(HEIGHT_MAP).getPath(0));
+    EXPECT_EQ(read.holeMap.getPath(0), texture(HOLE_MAP).getPath(0)) << "the save dropped the hole map";
+    ASSERT_EQ(read.blendMaps.size(), 1u);
+    EXPECT_EQ(read.blendMaps[0].getPath(0), texture(BLEND_MAP).getPath(0));
+    ASSERT_EQ(read.foliageLayers.size(), 1u);
+    EXPECT_EQ(read.foliageLayers[0].densityMap.getPath(0), texture(DENSITY_MAP).getPath(0));
+    // and get_entity: null there reads as none assigned, and written back it clears the map
+    for (const terraincore::MapId& map : all) {
+        const std::string shown = mcp::McpValues::textureToJson(project.get(), scene, texture(map)).dump();
+        EXPECT_NE(shown.find(fs::path(texture(map).getPath(0)).filename().string()), std::string::npos) << terraincore::mapIdName(map) << ": " << shown;
+    }
+}
+
+// What the window says of the height map, its Retry, and Terrain Height with Keep World Heights
+TEST_F(TerrainUnreadMapTest, TheHeightMapIsReadAgainOnceItsFileIsBack) {
+    const auto codes = [&]() {
+        std::set<std::string> out;
+        for (const TerrainIssue& issue : TerrainIssues::check(terrain(), 0, false)) out.insert(issue.code);
+        return out;
+    };
+    ASSERT_NO_FATAL_FAILURE(loseMap(HEIGHT_MAP, true));
+    EXPECT_EQ(codes().count("map_load_failed"), 1u);
+    EXPECT_EQ(codes().count("no_height_map"), 0u) << "the window offers to make the terrain anew";
+
+    const float height = terrain().maxHeight;
+    std::string error;
+    EXPECT_FALSE(window->setTerrainHeight(scene, height * 2.0f, error));
+    EXPECT_NE(error.find("could not be read"), std::string::npos) << error;
+    EXPECT_EQ(terrain().maxHeight, height);
+
+    Bytes pixels(static_cast<size_t>(SIDE) * SIDE * 2);
+    for (size_t i = 0; i < pixels.size(); i++) pixels[i] = valueAt(HEIGHT_MAP, i);
+    ASSERT_TRUE(writeGray16Png(fileOf(HEIGHT_MAP), SIDE, SIDE, pixels.data(), pixels.size()));
+    TerrainMapUtils::readAgain(scene, terrainEntity, TerrainMapRef(TerrainMapTarget::HeightMap));
+    EXPECT_TRUE(bytesOf(HEIGHT_MAP) == pixels);
+    EXPECT_EQ(codes().count("map_load_failed"), 0u);
+    madeIds.push_back(texture(HEIGHT_MAP).getId());
 }
 
 // The button and the spline's fix
