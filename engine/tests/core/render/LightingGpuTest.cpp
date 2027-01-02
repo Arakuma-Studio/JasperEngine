@@ -8,11 +8,13 @@
 
 #include "Engine.h"
 #include "Scene.h"
+#include "component/RigidbodyComponent.h"
 #include "device/Device.h"
 #include "object/Camera.h"
 #include "object/CapsuleShadowCaster.h"
 #include "object/Light.h"
 #include "object/Primitive.h"
+#include "object/physics/Rigidbody.h"
 #include "pool/ShaderPool.h"
 #include "render/FramebufferRender.h"
 #include "render/LightingTiers.h"
@@ -329,6 +331,61 @@ TEST_F(LightingGpu, CapsuleShadowsOfACapsulesOnlyCharacter){
     EXPECT_GT(shadow.badFraction, 0.001);
     EXPECT_GT(shadow.maxDiff, 60);
     EXPECT_LE(lightingDifferenceOf(faded, off).maxDiff, 2) << "Intensity 0 still darkened the ground";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// Physics writes every body back after each step: one that did not move is not a moved caster
+TEST_F(LightingGpu, BodiesAtRestKeepTheShadowCache){
+    JASPER_REQUIRE_GPU();
+    Light sun(&scene);
+    sun.setType(LightType::DIRECTIONAL);
+    sun.setDirection(0.3f, -1.0f, -0.4f);
+    sun.setShadows(true);
+    Primitive ground(&scene), box(&scene);
+    ground.createBox(12.0f, 1.0f, 12.0f);
+    box.createBox(1.0f, 1.0f, 1.0f);
+    box.setPosition(0.0f, 1.0f, 0.0f);
+    for (Primitive* body : {&ground, &box}){
+        RigidbodyComponent component;
+        component.type = body == &ground ? BodyType::STATIC : BodyType::KINEMATIC;
+        scene.addComponent<RigidbodyComponent>(body->getEntity(), component);
+    }
+    Rigidbody(&scene, ground.getEntity()).createBoxCollider(12.0f, 1.0f, 12.0f);
+    Rigidbody(&scene, box.getEntity()).createBoxCollider(1.0f, 1.0f, 1.0f);
+    Engine::setFixedDeltatime(1.0 / 60.0);   // a fixed step in every frame
+    ASSERT_TRUE(render());
+    GpuEnvironment::drawFrames(3);
+
+    uint32_t passes = 0;
+    for (int frame = 0; frame < 10; frame++){
+        GpuEnvironment::drawFrames(1);
+        passes += renderSystem().getShadowStats().passes;
+    }
+    EXPECT_EQ(passes, 0u) << "bodies at rest redrew the shadow maps";
+
+    box.setPosition(1.0f, 1.0f, 0.0f);
+    GpuEnvironment::drawFrames(1);
+    EXPECT_GT(renderSystem().getShadowStats().passes, 0u) << "a moved body kept its old shadow";
+    Engine::setFixedDeltatime(0.0);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The normal matrices are kept only while the scene has lights: a light a script adds later
+// finds those of the objects that stood still too
+TEST_F(LightingGpu, AFirstLightLightsWhatStoodStill){
+    JASPER_REQUIRE_GPU();
+    Primitive box(&scene);
+    box.createBox(1.0f, 1.0f, 1.0f);
+    box.setRotation(Quaternion(40.0f, Vector3(0, 1, 0)));
+    ASSERT_TRUE(render());
+    Light sun(&scene);
+    sun.setType(LightType::DIRECTIONAL);
+    ASSERT_TRUE(render());
+    const Transform& transform = scene.getComponent<Transform>(box.getEntity());
+    const Matrix4 expected = transform.modelMatrix.inverse().transpose();
+    for (int column = 0; column < 3; column++)
+        for (int row = 0; row < 3; row++)
+            EXPECT_NEAR(transform.normalMatrix[column][row], expected[column][row], 1e-5f) << column << ", " << row;
     EXPECT_NO_ENGINE_ERRORS();
 }
 

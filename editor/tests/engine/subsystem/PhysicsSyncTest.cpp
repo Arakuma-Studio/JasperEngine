@@ -22,6 +22,7 @@
 #include "object/physics/Rigidbody2D.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
+#include "subsystem/TransformPropagation.h"
 #include "util/Angle.h"
 
 #include <cmath>
@@ -729,16 +730,146 @@ TEST(PhysicsSync, AnUnmovedKinematicBodyResolvesNoTransformBeforeItsSteps) {
     for (bool twoD : {false, true}) {
         SCOPED_TRACE(twoD ? "2D" : "3D");
         KinematicLeaf door(twoD, false);
-        // one update a step from the write-back, none from following a Transform nobody moved
+        // none from the write-back of a pose that did not change, none from following a Transform
+        // nobody moved
         const uint32_t before = door.transformUpdates();
         for (int i = 0; i < 4; i++) door.scene.getSystem<PhysicsSystem>()->fixedUpdate(step);
-        EXPECT_EQ(door.transformUpdates() - before, 4u);
+        EXPECT_EQ(door.transformUpdates() - before, 0u);
         // moved: its pose is composed once before the step that follows it
         door.turn(10.0f);
         const uint32_t moved = door.transformUpdates();
         door.scene.getSystem<PhysicsSystem>()->fixedUpdate(step);
         EXPECT_EQ(door.transformUpdates() - moved, 2u);
     }
+}
+
+namespace {
+
+    // static ground turned under a turned parent, a box asleep on it, a mesh on each, drawn
+    // between steps
+    struct RestingBox {
+        Scene scene;
+        Entity level = NULL_ENTITY, ground = NULL_ENTITY, box = NULL_ENTITY;
+
+        RestingBox() {
+            scene.setPhysicsInterpolation(true);
+            level = createEntity(scene, Vector3(3, 1, -2));
+            scene.getComponent<Transform>(level).rotation = Quaternion(Angle::degToDefault(30.0f), Vector3(0, 1, 0));
+            ground = createBody(Vector3(0, 0, 0), BodyType::STATIC, Vector3(10, 1, 10));
+            box = createBody(Vector3(0, 1.3f, 0), BodyType::DYNAMIC, Vector3(1, 1, 1));
+            transformPass();
+            scene.getSystem<PhysicsSystem>()->load();
+        }
+
+        Entity createBody(Vector3 position, BodyType type, Vector3 size) {
+            const Entity entity = createEntity(scene, position, level);
+            RigidbodyComponent body;
+            body.type = type;
+            scene.addComponent<RigidbodyComponent>(entity, body);
+            Rigidbody(&scene, entity).createBoxCollider(size.x, size.y, size.z);
+            scene.addComponent<MeshComponent>(entity, MeshComponent());
+            return entity;
+        }
+
+        // RenderSystem's: what is below a moved Transform moves too
+        void transformPass() {
+            propagateTransforms(scene, [this](Transform& transform, Entity entity) {
+                scene.getSystem<RenderSystem>()->updateTransform(transform, entity);
+            });
+            auto transforms = scene.getComponentArray<Transform>();
+            for (size_t i = 0; i < transforms->size(); i++) transforms->getComponentFromIndex(i).needUpdate = false;
+        }
+        void drawFrame(int steps, double alpha) {
+            for (int i = 0; i < steps; i++) scene.getSystem<PhysicsSystem>()->fixedUpdate(step);
+            scene.getSystem<PhysicsSystem>()->interpolate(alpha);
+            transformPass();
+        }
+
+        bool asleep() { return Rigidbody(&scene, box).isSleeping(); }
+        bool settle() {
+            for (int i = 0; i < 600 && !asleep(); i++) drawFrame(1, 0.5);
+            return asleep();
+        }
+        uint32_t updates(Entity entity) { return scene.getComponent<MeshComponent>(entity).shadowCasterRevision; }
+        void expectDrawnWhereItsBodyIs() {
+            expectNear(scene.getComponent<Transform>(box).worldPosition, Rigidbody(&scene, box).getPosition(), 1e-5f);
+        }
+    };
+
+}
+
+// An update counts as a move for the shadow cache: a body at rest redrew its shadows every step
+TEST(PhysicsSync, ABodyAtRestUpdatesNoTransform) {
+    RestingBox rest;
+    ASSERT_TRUE(rest.settle());
+    rest.drawFrame(1, 0.5);
+    const uint32_t ground = rest.updates(rest.ground), box = rest.updates(rest.box);
+    for (int i = 0; i < 4; i++) rest.drawFrame(2, 0.5);
+    EXPECT_EQ(rest.updates(rest.ground) - ground, 0u);
+    EXPECT_EQ(rest.updates(rest.box) - box, 0u);
+}
+
+TEST(PhysicsSync, ABodyPutToSleepIsDrawnWhereItStopped) {
+    RestingBox rest;
+    for (int i = 0; i < 5; i++) rest.drawFrame(1, 0.5);
+    const float drawn = rest.scene.getComponent<Transform>(rest.box).worldPosition.y;
+    const float real = Rigidbody(&rest.scene, rest.box).getPosition().y;
+    ASSERT_GT(drawn - real, 1e-3f) << "it is drawn behind its body while it falls";
+    Rigidbody(&rest.scene, rest.box).sleep();
+    rest.drawFrame(1, 0.5);
+    rest.drawFrame(1, 0.5);
+    ASSERT_TRUE(rest.asleep());
+    rest.expectDrawnWhereItsBodyIs();
+}
+
+TEST(PhysicsSync, ABodyAtRestIsWrittenAgainOnceItMoves) {
+    RestingBox rest;
+    ASSERT_TRUE(rest.settle());
+    const Vector3 rested = rest.scene.getComponent<Transform>(rest.box).worldPosition;
+
+    // woken and teleported through its body
+    Rigidbody(&rest.scene, rest.box).setPosition(rested + Vector3(0, 2, 0));
+    rest.scene.getSystem<PhysicsSystem>()->fixedUpdate(step);
+    rest.expectDrawnWhereItsBodyIs();
+    EXPECT_GT(rest.scene.getComponent<Transform>(rest.box).modelMatrix[3][1], rested.y + 1.9f);
+    rest.drawFrame(1, 1.0);
+    ASSERT_TRUE(rest.settle());
+
+    // moved by its Transform
+    Transform& transform = rest.scene.getComponent<Transform>(rest.box);
+    transform.position.y += 3.0f;
+    transform.needUpdate = true;
+    rest.transformPass();
+    rest.drawFrame(1, 1.0);
+    EXPECT_GT(transform.worldPosition.y, rested.y + 2.9f);
+    rest.expectDrawnWhereItsBodyIs();
+    ASSERT_TRUE(rest.settle());
+
+    // the GameObject above both moves, the static ground with it
+    Transform& level = rest.scene.getComponent<Transform>(rest.level);
+    level.position.x += 4.0f;
+    level.needUpdate = true;
+    rest.transformPass();
+    const Vector3 before = Rigidbody(&rest.scene, rest.ground).getPosition();
+    rest.drawFrame(1, 1.0);
+    expectNear(Rigidbody(&rest.scene, rest.ground).getPosition() - before, Vector3(4, 0, 0));
+    expectNear(rest.scene.getComponent<Transform>(rest.ground).worldPosition, before + Vector3(4, 0, 0));
+}
+
+// The write-back places a body from the matrices above it, a Transform without a body in between
+TEST(PhysicsSync, AHitboxFollowsABodyThatMovesAgainAfterResting) {
+    RestingBox rest;
+    const Entity bone = createEntity(rest.scene, Vector3(0, 0.5f, 0), rest.box);
+    const Entity hitbox = createSphere(rest.scene, Vector3(3, 0, 0), BodyType::KINEMATIC, bone);
+    rest.transformPass();
+    ASSERT_TRUE(rest.settle());
+    rest.drawFrame(1, 1.0);
+    Rigidbody(&rest.scene, rest.box).setLinearVelocity(Vector3(0, 5, 0));
+    const Vector3 offset = rest.scene.getComponent<Transform>(hitbox).worldPosition - rest.scene.getComponent<Transform>(rest.box).worldPosition;
+    const float height = rest.scene.getComponent<Transform>(rest.box).worldPosition.y;
+    for (int i = 0; i < 5; i++) rest.drawFrame(2, 0.5);
+    ASSERT_GT(rest.scene.getComponent<Transform>(rest.box).worldPosition.y, height + 0.2f);
+    expectNear(rest.scene.getComponent<Transform>(hitbox).worldPosition - rest.scene.getComponent<Transform>(rest.box).worldPosition, offset, 1e-2f);
 }
 
 TEST(PhysicsSync2D, AKinematicBodyTurnedFasterThanBox2DTurnsAStepIsTeleported) {
