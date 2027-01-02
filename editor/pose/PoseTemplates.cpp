@@ -315,8 +315,20 @@ bool editor::PoseTemplates::save(CommandHistory& history, const fs::path& projec
     return true;
 }
 
-bool editor::PoseTemplates::remove(CommandHistory& history, const fs::path& projectPath, const std::string& name, std::string* error){
+bool editor::PoseTemplates::remove(CommandHistory& history, const fs::path& projectPath, const std::string& name, std::string* error,
+                                   const fs::path& listed){
     Command* command = removeCommand(projectPath, name, error);
+    if (!command && !listed.empty()){
+        std::error_code ec;
+        if (fs::symlink_status(listed, ec).type() == fs::file_type::not_found){
+            return true;
+        }
+        // a link whose target is gone
+        if (fs::status(listed, ec).type() == fs::file_type::not_found){
+            command = new RemoveFilesCmd({listed}, filesChanged);
+            command->setNoMerge();
+        }
+    }
     if (!command){
         return false;
     }

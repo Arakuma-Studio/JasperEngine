@@ -18,6 +18,7 @@
 #include "Backend.h"
 #include "Scene.h"
 #include "Theme.h"
+#include "command/CommandHistory.h"
 #include "component/ModelComponent.h"
 #include "external/IconsFontAwesome6.h"
 #include "pose/PoseAnimationDocument.h"
@@ -230,11 +231,15 @@ bool editor::PoseAnimationWindow::saveAsTemplate(const std::string& name, const 
 }
 
 bool editor::PoseAnimationWindow::deleteTemplate(const std::string& name, std::string* error){
-    if (!PoseTemplates::remove(*project->getProjectCommandHistory(), project->getProjectPath(), name, error)){
+    const TemplateEntry* entry = findTemplate(name);
+    const fs::path listed = entry && entry->tmpl.info.user ? entry->tmpl.info.file : fs::path();
+    CommandHistory& history = *project->getProjectCommandHistory();
+    const size_t before = history.position();
+    if (!PoseTemplates::remove(history, project->getProjectPath(), name, error, listed)){
         return false;
     }
     refreshTemplates(true);
-    setStatus("Deleted the template '" + trimmed(name) + "' (Ctrl/Cmd+Z brings it back)", false);
+    setStatus("Deleted the template '" + trimmed(name) + (history.stepsSince(before) ? "' (Ctrl/Cmd+Z brings it back)" : "'"), false);
     return true;
 }
 

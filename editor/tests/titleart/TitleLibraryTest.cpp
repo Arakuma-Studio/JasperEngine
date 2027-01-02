@@ -8,6 +8,8 @@
 #include <gtest/gtest.h>
 
 #include "LookMaskControl.h"
+#include "Project.h"
+#include "command/CommandHistory.h"
 
 #include "io/watch/SharedFileReader.h"
 #include "titleart/TitleArtIO.h"
@@ -557,15 +559,42 @@ TEST_F(TitleLibraryFixture, DeletingKeepsAnItemThatDoesNotReachTheTrash) {
     EXPECT_TRUE(done.ok) << done.error();
     EXPECT_TRUE(files(folder).empty());
     EXPECT_TRUE(files(trash) == item);
+}
 
-    // one something else deleted since the list was read: no file is left to keep
-    std::ofstream(folder / "gone.titlelook", std::ios::binary) << GOLD_LOOK;
-    TitleLibrary::get().invalidate();
-    ASSERT_NE(TitleLibrary::get().info(LibraryKind::Look, "user/gone", nullptr), nullptr);
-    fs::remove(folder / "gone.titlelook");
-    const TitleOpsResult gone = runLibraryBatch(nullptr, TitleLibraryJson{{"op", "delete_library_item"}, {"ref", "user/gone"}});
-    EXPECT_TRUE(gone.ok) << gone.error();
-    EXPECT_EQ(TitleLibrary::get().info(LibraryKind::Look, "user/gone", nullptr), nullptr);
+// Something else deleted the item since the list was read, or the file its link points to: there is no content
+// to keep, and the delete works. Only a link that was there makes an undo step.
+TEST_F(TitleLibraryFixture, AnItemWhoseFileIsGoneCanBeDeleted) {
+    std::ofstream(scratch / "project" / "project.yaml") << "name: library\nassetsDir: assets\n";
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(scratch / "project", false));
+    CommandHistory& history = *project.getProjectCommandHistory();
+    for (const LibraryScope scope : {LibraryScope::User, LibraryScope::Project}) {
+        for (const bool link : {false, true}) {
+            SCOPED_TRACE(std::string(libraryScopeName(scope)) + (link ? ", a link without its target" : ", no file"));
+            const fs::path file = TitleLibrary::get().scopeDir(scope, LibraryKind::Look) / "gone.titlelook";
+            const std::string ref = std::string(libraryScopeName(scope)) + "/gone";
+            fs::create_directories(file.parent_path());
+            std::ofstream(file, std::ios::binary) << GOLD_LOOK;
+            TitleLibrary::get().invalidate();
+            ASSERT_NE(TitleLibrary::get().info(LibraryKind::Look, ref, nullptr), nullptr);
+            fs::remove(file);
+            std::error_code noLinks;   // (Windows makes them only for some accounts)
+            if (link) fs::create_symlink(scratch / "nowhere.titlelook", file, noLinks);
+            if (noLinks) continue;
+            const size_t before = history.position();
+            const TitleOpsResult gone = runLibraryBatch(&project, TitleLibraryJson{{"op", "delete_library_item"}, {"ref", ref}});
+            EXPECT_TRUE(gone.ok) << gone.error();
+            EXPECT_FALSE(fs::is_symlink(file));
+            EXPECT_EQ(TitleLibrary::get().info(LibraryKind::Look, ref, nullptr), nullptr);
+            const bool step = link && scope == LibraryScope::Project;
+            EXPECT_EQ(history.stepsSince(before), step ? 1u : 0u);
+            if (step) {
+                EXPECT_TRUE(history.undo());
+                EXPECT_TRUE(fs::is_symlink(file));
+            }
+        }
+    }
 }
 
 TEST_F(TitleLibraryFixture, SaveTemplateNeedsAPlaceholder) {

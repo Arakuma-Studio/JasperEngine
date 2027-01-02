@@ -557,6 +557,20 @@ TEST(PoseTemplates, StoreListsLoadsShadowsSavesAndDeletes){
     EXPECT_FALSE(fs::exists(file)) << "undoing the first save removes the file";
     EXPECT_FALSE(fs::exists(PoseTemplates::userDirectory(project.path))) << "and the folder it created";
 
+    // one something else deleted since the caller's list was read, or the file its link points to, is no error
+    for (const bool link : {false, true}){
+        ASSERT_TRUE(PoseTemplates::save(history, project.path, "Gone", "", "Mine", mine, &error, &file)) << error;
+        ASSERT_TRUE(fs::remove(file));
+        std::error_code noLinks;   // (Windows makes them only for some accounts)
+        if (link) fs::create_symlink(project.path / "nowhere.poseanim", file, noLinks);
+        if (noLinks) continue;
+        const size_t before = history.position();
+        EXPECT_FALSE(PoseTemplates::remove(history, project.path, "Gone", &error)) << "a name nobody listed";
+        EXPECT_TRUE(PoseTemplates::remove(history, project.path, "Gone", &error, file)) << error;
+        EXPECT_FALSE(fs::is_symlink(file));
+        EXPECT_EQ(history.stepsSince(before), link ? 1u : 0u);
+    }
+
     // a removal that cannot complete removes nothing
     PoseTemplatesTempProject other;
     poseTemplatesWrite(other.path / "a.poseanim", "a");
