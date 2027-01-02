@@ -57,6 +57,8 @@ namespace testsupport {
     // ThreadAllocationCount without what the shared libraries allocate for themselves, for a drawn
     // frame: the GL or Vulkan driver's allocations are not the engine's to avoid. The linker's wrap
     // never sees them; under ASan every allocation is counted, so there each one's caller is looked up.
+    // It counts the engine's own allocations only where the engine is linked statically (the core tests): in
+    // a binary that links it as a shared library, they would be left out as a library's.
     class OwnAllocationCount {
     public:
         OwnAllocationCount();

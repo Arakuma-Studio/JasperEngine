@@ -443,10 +443,64 @@ namespace {
         fs::path reachabilityFile;
     };
 
-    ScriptServiceUse scanScriptServiceUse(const std::vector<fs::path>& roots) {
+    // The name a build's files take (Exporter::getAppName), which tells the folders earlier exports made
+    std::string appNameOf(const editor::Project& project) {
+        return project.getName().empty() ? "jasperengine-project" : editor::toIdentifier(project.getName());
+    }
+
+    // The C++ files of the script components and prefabs: they ship wherever they are, in an export's folder too
+    std::vector<fs::path> componentScriptFiles(const editor::Project& project) {
+        std::vector<fs::path> files;
+        for (const editor::SceneScriptSource& script : project.scripts().getBuildCppScripts()) {
+            for (const fs::path& file : {script.path, script.headerPath}) {
+                if (!file.empty()) files.push_back(file.is_absolute() ? file : project.getProjectPath() / file);
+            }
+        }
+        return files;
+    }
+
+    // The code files of the project a build ships, relative to its folder (ExportFeatureScan::collect)
+    std::vector<fs::path> projectCodeFiles(const editor::Project& project, const std::vector<fs::path>& dirs) {
+        const fs::path& root = project.getProjectPath();
+        std::vector<fs::path> files;
+        for (const fs::path& dir : dirs) editor::ExportFeatureScan::collect(root, dir, files, appNameOf(project));
+        for (const fs::path& file : componentScriptFiles(project)) files.push_back(file.lexically_relative(root));
+        return files;
+    }
+
+    ScriptServiceUse scanScriptServiceUse(const editor::Project& project, const std::vector<fs::path>& roots) {
         ScriptServiceUse use;
         std::error_code ec;
         std::set<fs::path> seen;
+        // false once both are found
+        auto look = [&](const fs::path& path) {
+            std::string extension = path.extension().string();
+            for (char& c : extension) c = (char)std::tolower((unsigned char)c);
+            const bool lua = extension == ".lua";
+            const bool cpp = extension == ".cpp" || extension == ".cc" || extension == ".cxx" || extension == ".h" || extension == ".hpp";
+            std::error_code entryError;
+            if ((!lua && !cpp) || !seen.insert(fs::weakly_canonical(path, entryError)).second) return true;
+            const uintmax_t size = fs::file_size(path, entryError);
+            if (entryError || size > 4 * 1024 * 1024) return true;
+            std::ifstream file(path, std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            auto mentions = [&](const char* luaName, const char* cppCall) {
+                return lua ? text.find(luaName) != std::string::npos : text.find(cppCall) != std::string::npos;
+            };
+            if (!use.vibrate && (mentions("System.vibrate", "vibrate(") || mentions("System:vibrate", ".vibrate("))) {
+                use.vibrate = true;
+                use.vibrateFile = path;
+            }
+            if (!use.reachability && mentions("getInternetReachability", "getInternetReachability(")) {
+                use.reachability = true;
+                use.reachabilityFile = path;
+            }
+            return !(use.vibrate && use.reachability);
+        };
+        for (const fs::path& file : componentScriptFiles(project)) {
+            if (!look(file)) return use;
+        }
+        const std::string appName = appNameOf(project);
         for (const fs::path& root : roots) {
             if (!fs::is_directory(root, ec)) continue;
             watch::LinkedDirectoryIterator it(root, fs::directory_options::skip_permission_denied, ec), end;
@@ -455,31 +509,12 @@ namespace {
                 const std::string name = path.filename().string();
                 std::error_code entryError;
                 if (it->is_directory(entryError)) {
-                    if ((!name.empty() && name[0] == '.') || editor::ExcludedFolders::isExcluded(path)) it.disable_recursion_pending();
+                    // (an earlier export's folder ships nothing: isEarlierExport)
+                    if ((!name.empty() && name[0] == '.') || editor::ExcludedFolders::isExcluded(path) ||
+                        !editor::exportfiles::exportFolderMarker(path, appName).empty()) it.disable_recursion_pending();
                     continue;
                 }
-                std::string extension = path.extension().string();
-                for (char& c : extension) c = (char)std::tolower((unsigned char)c);
-                const bool lua = extension == ".lua";
-                const bool cpp = extension == ".cpp" || extension == ".cc" || extension == ".cxx" || extension == ".h" || extension == ".hpp";
-                if (!lua && !cpp) continue;
-                if (!seen.insert(fs::weakly_canonical(path, entryError)).second) continue;
-                const uintmax_t size = it->file_size(entryError);
-                if (entryError || size > 4 * 1024 * 1024) continue;
-                std::ifstream file(path, std::ios::binary);
-                const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-                auto mentions = [&](const char* luaName, const char* cppCall) {
-                    return lua ? text.find(luaName) != std::string::npos : text.find(cppCall) != std::string::npos;
-                };
-                if (!use.vibrate && (mentions("System.vibrate", "vibrate(") || mentions("System:vibrate", ".vibrate("))) {
-                    use.vibrate = true;
-                    use.vibrateFile = path;
-                }
-                if (!use.reachability && mentions("getInternetReachability", "getInternetReachability(")) {
-                    use.reachability = true;
-                    use.reachabilityFile = path;
-                }
-                if (use.vibrate && use.reachability) return use;
+                if (!look(path)) return use;
             }
         }
         return use;
@@ -7799,7 +7834,9 @@ std::vector<std::string> editor::Exporter::androidManifestPermissions(const Proj
     }
     if (!internet) {
         std::vector<fs::path> shipped;
-        for (const fs::path& dir : codeDirs) ExportFeatureScan::collect(codeRoot, dir, shipped);
+        // (an export's own tree has no earlier export's folders: its copies left them out)
+        if (codeRoot == project.getProjectPath()) shipped = projectCodeFiles(project, codeDirs);
+        else for (const fs::path& dir : codeDirs) ExportFeatureScan::collect(codeRoot, dir, shipped);
         const std::vector<ExportFeatureScan::Use> uses = ExportFeatureScan::scanFiles(codeRoot, shipped, {ExportFeatureScan::http(), ExportFeatureScan::sockets()});
         if (!uses.empty()) {
             internet = true;
@@ -7830,7 +7867,7 @@ std::vector<std::string> editor::Exporter::androidManifestPermissions(const Proj
     // game that declares microphone use (Player > Microphone Usage Description)
     std::set<std::string> permissions = androidPermissionsWithMicrophone(android.permissions,
                                                                          !settings.settings().getApplicationSettings().microphoneUsageDescription.empty());
-    const ScriptServiceUse serviceUse = scanScriptServiceUse(webSourceRoots(&project));
+    const ScriptServiceUse serviceUse = scanScriptServiceUse(project, webSourceRoots(&project));
     if (serviceUse.vibrate && permissions.insert("vibrate").second && report) {
         Out::info("Android: added the VIBRATE permission (System.vibrate in %s)", serviceUse.vibrateFile.filename().string().c_str());
     }
@@ -8608,9 +8645,8 @@ bool editor::Exporter::writeAppleProjectSettings() {
         std::string text;
         if (!readText(entitlements, text)) return false;
         if (!text.empty()) {
-            std::vector<fs::path> files;
             const fs::path& root = project->getProjectPath();
-            for (const auto& dir : webSourceRoots(project)) ExportFeatureScan::collect(root, dir, files);
+            const std::vector<fs::path> files = projectCodeFiles(*project, webSourceRoots(project));
             const auto uses = ExportFeatureScan::scanFiles(root, files, {
                 ExportFeatureScan::http(), ExportFeatureScan::sockets(), ExportFeatureScan::udp()});
             removePlistKey(text, "com.apple.security.network.client");

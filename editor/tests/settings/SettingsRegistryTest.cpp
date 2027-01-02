@@ -22,6 +22,7 @@
 #include <gtest/gtest.h>
 
 #include <functional>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -333,6 +334,28 @@ TEST(SettingsRegistry, PlatformRowsFollowTheirTab) {
     settingsui::requestReveal("mesh.defaults.web.optimize_mesh");
     rows = drawn("Mesh", "");
     EXPECT_TRUE(rows.count("mesh.defaults.web.optimize_mesh"));
+}
+
+// Show Setting of a notice and the Search palette open the window at the row, wherever on its page it is
+TEST(SettingsRegistry, ARevealedRowIsInViewAsTheWindowOpens) {
+    ensureEngine();
+    for (const char* key : {"player.product_name", "player.async_loading", "player.crash.log_tail",
+                            "graphics.canvas_width", "graphics.dynamic_batching", "materials.qa.dielectric_outside_percent"}) {
+        SCOPED_TRACE(key);
+        const SettingRow* row = SettingsRegistry::get().find(key);
+        ASSERT_NE(row, nullptr);
+        // a window nobody opened before: its first frames lay the page out
+        SettingsUi ui(ImVec2(1600, 900));
+        Project project;
+        ProjectSettingsWindow window;
+        window.open(&project, row->page.c_str());
+        settingsui::requestReveal(key);
+        for (int i = 0; i < 6; i++) ui.frame([&]() { window.show(); });
+        const std::optional<float> at = settingsui::revealedRowAt();
+        ASSERT_TRUE(at.has_value());
+        EXPECT_GE(*at, 0.0f);
+        EXPECT_LT(*at, 0.95f);
+    }
 }
 
 // The page list needs room beside the page and lines under it
