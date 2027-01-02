@@ -14,6 +14,7 @@
 #include "command/CommandNames.h"
 #include "io/AtomicFile.h"
 #include "io/watch/FileWatchService.h"
+#include "util/FileUtils.h"
 #include "util/YamlFootprint.h"
 
 #include <algorithm>
@@ -36,19 +37,26 @@ namespace {
         return parts;
     }
 
-    YAML::Node loadMeta(const std::filesystem::path& path, bool& existed){
+    // `damage`: why the file can't be read, when it is there and can't (the map is empty then, which a write
+    // must not take for the file)
+    YAML::Node loadMeta(const std::filesystem::path& path, bool& existed, std::string& damage){
+        damage.clear();
         std::error_code ec;
         existed = std::filesystem::is_regular_file(path, ec);
         if (!existed){
             return YAML::Node(YAML::NodeType::Map);
         }
-        try{
-            YAML::Node root = YAML::LoadFile(path.string());
-            return root.IsMap() ? root : YAML::Node(YAML::NodeType::Map);
-        }catch (const std::exception& e){
-            editor::Out::warning("Could not read %s: %s", path.generic_string().c_str(), e.what());
-            return YAML::Node(YAML::NodeType::Map);
+        std::string text;
+        damage = editor::AssetMeta::damageOfFile(path, &text);
+        if (damage.empty()){
+            try{
+                const YAML::Node root = YAML::Load(text);
+                if (root.IsMap()) return root;
+            }catch (const std::exception& e){
+                damage = e.what();
+            }
         }
+        return YAML::Node(YAML::NodeType::Map);
     }
 
     YAML::Node findKey(YAML::Node root, const std::vector<std::string>& parts){
@@ -112,7 +120,8 @@ std::filesystem::path editor::SetAssetMetaCmd::metaPath() const{
 
 YAML::Node editor::SetAssetMetaCmd::read(const std::filesystem::path& absoluteAsset, const std::string& key){
     bool existed = false;
-    YAML::Node root = loadMeta(metaPathOf(absoluteAsset), existed);
+    std::string damage;   // (the asset database names the file in the Console)
+    YAML::Node root = loadMeta(metaPathOf(absoluteAsset), existed, damage);
     return findKey(root, splitKey(key));
 }
 
@@ -169,7 +178,14 @@ bool editor::SetAssetMetaCmd::writeFile(const YAML::Node& value, bool removeFile
     for (int attempt = 0; attempt < ATTEMPTS; attempt++){
         const assetio::ReadStamp read = assetio::stampOf(path);
         bool existed = false;
-        YAML::Node root = loadMeta(path, existed);
+        YAML::Node root = loadMeta(path, existed, problem);
+        if (!problem.empty()){
+            // its GUID, labels and other settings are in there
+            problem = AssetMeta::damageMessage(FileUtils::pathToGenericUtf8(asset) + ".meta", problem);
+            // (the editor's own write: the asset database names the file)
+            if (!ownWrite) Out::error("%s", problem.c_str());
+            return false;
+        }
         setKey(root, splitKey(key), value);
         if (removeFileIfEmpty && root.size() == 0){
             std::error_code ec;
@@ -207,7 +223,6 @@ bool editor::SetAssetMetaCmd::writeFile(const YAML::Node& value, bool removeFile
         const bool readable = read.exists && assetio::readFile(path, current);
         if (readable && current == bytes)
             return true;
-        // (a meta that is there and can't be read starts from bytes nobody knows)
         if (ownWrite && (readable || !read.exists)) assetio::noteOwnWrite(current, bytes);
         io::AtomicWriteOptions options;
         // a meta absent when read is created only while still absent, an existing one replaced
@@ -235,9 +250,11 @@ bool editor::SetAssetMetaCmd::execute(){
     }
     if (!captured){
         const std::filesystem::path path = metaPath();
-        YAML::Node root = loadMeta(path, fileExisted);
-        oldValue = findKey(root, splitKey(key));
-        captured = true;
+        YAML::Node root = loadMeta(path, fileExisted, problem);
+        if (problem.empty()){
+            oldValue = findKey(root, splitKey(key));
+            captured = true;
+        }
     }
     return write(newValue, false);
 }
@@ -251,7 +268,8 @@ std::vector<editor::StepFile> editor::SetAssetMetaCmd::stepFiles(bool /*undo*/) 
     std::error_code ec;
     if (!std::filesystem::is_regular_file(file.path, ec)) return {};
     bool existed = false;
-    const YAML::Node now = findKey(loadMeta(file.path, existed), splitKey(key));
+    std::string damage;
+    const YAML::Node now = findKey(loadMeta(file.path, existed, damage), splitKey(key));
     const auto holds = [&now](const YAML::Node& value){
         const bool none = !value.IsDefined() || value.IsNull();
         if (!now.IsDefined() || now.IsNull()) return none;
@@ -263,7 +281,7 @@ std::vector<editor::StepFile> editor::SetAssetMetaCmd::stepFiles(bool /*undo*/) 
 }
 
 void editor::SetAssetMetaCmd::undo(){
-    write(oldValue, !fileExisted);
+    if (!write(oldValue, !fileExisted) && !problem.empty()) undoProblem = problem;
 }
 
 std::string editor::SetAssetMetaCmd::describe() const{

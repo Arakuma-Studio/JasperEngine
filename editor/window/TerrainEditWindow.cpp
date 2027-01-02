@@ -698,11 +698,8 @@ static bool isInstanceableHost(Scene* scene, Entity host){
 
 // The brush has to know whether an asset can be instanced before it places the stamp.
 static bool executeSync(editor::Command* command){
-    const bool wasAsync = Engine::isAsyncLoading();
-    Engine::setAsyncLoading(false);
-    const bool done = command->execute();
-    Engine::setAsyncLoading(wasAsync);
-    return done;
+    const Engine::LoadInCallScope inCall;
+    return command->execute();
 }
 
 class editor::TerrainEditWindow::TerrainInstancePlaceCmd: public editor::Command{

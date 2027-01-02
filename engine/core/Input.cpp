@@ -594,6 +594,8 @@ void Input::addGamepad(int id, const std::string& name){
 }
 
 void Input::removeGamepad(int id){
+    // however a pad goes, its button icons go too
+    InputSchemeTracker::noteGamepadDisconnected(id);
     InputState& s = state();
     const int slot = findConnectedPadSlot(id);
     if (slot < 0)

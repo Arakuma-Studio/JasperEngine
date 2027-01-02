@@ -181,6 +181,9 @@ async def test_a_link_to_the_export_itself_is_left_out(ed: Editor):
         held = [rel for rel in tree(exported) if rel.startswith("own_export/")]
         ed.check_eq(held, [], "nothing of the export ships inside it")
         ed.check_in("\"own_export\"", " ".join(warnings) + " " + console, "and the warning names the link")
+        # the engine's shaders copied there are not the project's: compiling them took minutes and logged errors
+        compiled = await ed.call("read_console", contains="own_export_shaderlib", include_shader_builds=True, limit=5)
+        ed.check_eq(compiled["entries"], [], "no shader of the export is compiled as the project's")
     finally:
         link.unlink()
 

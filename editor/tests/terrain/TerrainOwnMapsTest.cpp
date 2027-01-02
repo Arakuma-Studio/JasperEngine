@@ -9,6 +9,7 @@
 #include "Engine.h"
 #include "Stream.h"
 #include "component/SplineComponent.h"
+#include "io/StrippedAssets.h"
 
 #include "foliage/FoliageOpRunner.h"
 #include "noise/NoiseGraphRuntime.h"
@@ -81,6 +82,7 @@ namespace {
         }
         void TearDown() override {
             Engine::setAsyncLoading(wasAsync);
+            Engine::setAsyncLoadingOutsideGame(false);
             TerrainProjectFixture::TearDown();
             assetsSystem.reset();
         }
@@ -720,8 +722,10 @@ TEST_F(TerrainOwnMapsTest, AnEditThatCannotMakeItsFileChangesNothing) {
 
 // An edit in the first moments of a scene, its maps still loading: they are there, and no blank ones are made
 TEST_F(TerrainOwnMapsTest, AMapStillLoadingIsNotTakenForNone) {
+    // while editing, and with another scene in Play whose project has Async Loading off
+    for (const bool play : {false, true})
     for (const Writer& writer : writers()) {
-        SCOPED_TRACE(writer.name);
+        SCOPED_TRACE(std::string(writer.name) + (play ? " in Play" : ""));
         for (const terraincore::MapId& map : writer.maps) ASSERT_NO_FATAL_FAILURE(shareMap(map));
         std::vector<Bytes> before;
         for (const terraincore::MapId& map : writer.maps) {
@@ -739,9 +743,15 @@ TEST_F(TerrainOwnMapsTest, AMapStillLoadingIsNotTakenForNone) {
         }
         std::vector<std::string> paths;
         for (const terraincore::MapId& map : writer.maps) paths.push_back(texture(map).getPath(0));
-        Engine::setAsyncLoading(true);
+        Engine::setAsyncLoading(!play);
+        Engine::setAsyncLoadingOutsideGame(play);
         std::string error;
         const bool edited = writer.edit(error);
+        {
+            const StrippedAssets::GameScope game;
+            EXPECT_EQ(Engine::isAsyncLoading(), !play) << "the game's setting is as it was";
+        }
+        Engine::setAsyncLoadingOutsideGame(false);
         Engine::setAsyncLoading(false);
         ASSERT_TRUE(edited) << error;
         for (size_t i = 0; i < writer.maps.size(); i++) {

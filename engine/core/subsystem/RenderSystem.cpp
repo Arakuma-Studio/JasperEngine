@@ -22382,8 +22382,17 @@ void RenderSystem::update(double dt){
         destroyCortao();
     qualitySSAO = qualitySSAONow;
 
+    const bool hadLights = hasLights;
     int numLights = checkLightsAndShadow();
     frameNumLights = numLights;
+    if (hasLights && !hadLights){
+        // kept only while the scene has lights: the Transforms that do not move now need theirs too
+        auto transforms = scene->getComponentArray<Transform>();
+        for (size_t i = 0; i < transforms->size(); i++){
+            Transform& transform = transforms->getComponentFromIndex(i);
+            transform.normalMatrix = transform.modelMatrix.affineInverse().transpose();
+        }
+    }
 
     // the Post-processing Volumes at the main camera (R4): the values the passes and the LUT
     // bakes below read; the pass set stays the scene's settings'

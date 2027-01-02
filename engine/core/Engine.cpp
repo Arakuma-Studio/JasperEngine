@@ -1803,7 +1803,21 @@ void Engine::setAsyncLoading(bool enable){
     asyncLoading = enable;
 }
 
+namespace {
+    thread_local int loadInCallScopes = 0;
+}
+
+Engine::LoadInCallScope::LoadInCallScope(){
+    loadInCallScopes++;
+}
+
+Engine::LoadInCallScope::~LoadInCallScope(){
+    loadInCallScopes--;
+}
+
 bool Engine::isAsyncLoading(){
+    if (loadInCallScopes > 0)
+        return false;
     return asyncLoading || (asyncLoadingOutsideGame && !StrippedAssets::inGameScope());
 }
 
@@ -5651,7 +5665,6 @@ void Engine::systemGamepadDisconnect(int gamepad){
     // the pad that holds the Gamepad scheme went: Pause On Focus Loss asks after the event
     const bool schemePad = InputSchemeTracker::getCurrent() == InputScheme::Gamepad && InputSchemeTracker::getLastGamepad() == gamepad;
     Input::removeGamepad(gamepad);
-    InputSchemeTracker::noteGamepadDisconnected(gamepad);
     Engine::onGamepadDisconnect.call(gamepad);
     if (schemePad)
         requestPause("gamepad_disconnected");
