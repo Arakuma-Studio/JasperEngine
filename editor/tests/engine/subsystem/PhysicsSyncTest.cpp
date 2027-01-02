@@ -38,6 +38,7 @@
 #include "subsystem/UISystem.h"
 #include "util/Angle.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
@@ -881,8 +882,10 @@ namespace {
 
     // A GameObject with two bodies below it, one of them with a body below itself, moved by their
     // Transforms before a step of a frame: where all are in that frame and the three after it. The
-    // writes are taken before the step, or a transform pass runs between.
+    // writes are taken before the step, or a transform pass runs between, or neither.
     struct HierarchyWrite {
+        enum class Between { TAKE, PASS, NOTHING };
+
         bool twoD = false;
         BodyType upper = BodyType::DYNAMIC, lower = BodyType::DYNAMIC;
         int written = 0;            // a bit for each of its names
@@ -895,7 +898,30 @@ namespace {
             return names[i % 4];
         }
 
-        std::vector<Vector3> run(bool taking) const {
+        static int above(int i) { return i == 2 ? 1 : i == 0 ? -1 : 0; }
+        bool isWritten(int i) const { return (written & 1 << i) != 0; }
+        bool isOfType(int i, BodyType type) const { return i > 0 && (i == 1 ? upper : lower) == type; }
+        bool takes(int i) const { return i > 0 && isWritten(i) && !isOfType(i, BodyType::KINEMATIC); }
+
+        // a dynamic one that was not written, below a GameObject that moved and moves a kinematic
+        // body too, is left to that body; the nearest taken body above it takes it along
+        bool isLeft(int i) const {
+            if (!takes(1) && !takes(2) && !takes(3)) return true;
+            if (!isOfType(i, BodyType::DYNAMIC) || isWritten(i)) return false;
+            for (int a = above(i); a >= 0; a = above(a)) {
+                if (takes(a)) return false;
+                bool moved = false, sweeps = false;
+                for (int b = a; b >= 0; b = above(b)) moved = moved || isWritten(b);
+                for (int k = 1; k < 4; k++) {
+                    for (int b = k; b >= 0 && isOfType(k, BodyType::KINEMATIC); b = above(b)) sweeps = sweeps || b == a;
+                }
+                if (moved && sweeps) return true;
+            }
+            return false;
+        }
+
+        std::vector<Vector3> run(Between between) const {
+            const bool taking = between == Between::TAKE;
             TakenWorld world(twoD);
             const Entity holder = world.add(Vector3(1, 1, 0));
             const Entity body = world.add(Vector3(4, 0, 0), upper, holder);
@@ -913,21 +939,67 @@ namespace {
                         transform.position += Vector3(0.25f, distance * (float)(i + 1), 0) * world.unit();
                         transform.needUpdate = true;
                     }
-                    if (!taking) world.transformPass();
+                    if (between == Between::PASS) world.transformPass();
                 });
                 for (Entity entity : world.entities) positions.push_back(world.scene.getComponent<Transform>(entity).worldPosition / world.unit());
             }
             return positions;
         }
 
-        void expectTheSame(size_t fromFrame) const {
-            const std::vector<Vector3> taken = run(true), passed = run(false);
+        void expectTaken(size_t fromFrame) const {
+            const std::vector<Vector3> taken = run(Between::TAKE), passed = run(Between::PASS), nothing = run(Between::NOTHING);
             ASSERT_EQ(taken.size(), passed.size());
+            ASSERT_EQ(taken.size(), nothing.size());
             for (size_t i = fromFrame * 4; i < taken.size(); i++) {
-                EXPECT_LT((taken[i] - passed[i]).length(), 1e-3f)
-                    << name(i) << " in frame " << i / 4 << ", " << (twoD ? "2D " : "3D ") << bodyTypeName(upper) << " body with " << bodyTypeName(lower)
-                    << " ones, written " << written << " by " << distance << " before step " << beforeStep << " of " << steps;
+                const bool left = isLeft((int)(i % 4));
+                EXPECT_LT((taken[i] - (left ? nothing : passed)[i]).length(), 1e-3f)
+                    << name(i) << " in frame " << i / 4 << " is not as " << (left ? "without the take" : "after a transform pass") << ", "
+                    << (twoD ? "2D " : "3D ") << bodyTypeName(upper) << " body with " << bodyTypeName(lower) << " ones, written " << written << " by "
+                    << distance << " before step " << beforeStep << " of " << steps;
             }
+        }
+    };
+
+    // A kinematic platform with a crate on it, both moved from above for a second: where the crate is
+    // after each frame. The crate is below the platform, below the same mover, or below a mover that
+    // has the platform a level further down.
+    struct CarriedCrate {
+        enum class Layout { BELOW_THE_PLATFORM, BESIDE_IT, PLATFORM_FURTHER_DOWN };
+        bool twoD = false;
+        Layout layout = Layout::BELOW_THE_PLATFORM;
+        int steps = 1;              // a frame
+        int beforeStep = 0;
+        bool another = false;       // a dynamic body below the mover is written too
+
+        std::vector<Vector3> run(bool taking) const {
+            TakenWorld world(twoD);
+            world.scene.setGravity3D(Vector3(0, -9.8f, 0));
+            world.scene.setGravity2D(Vector2(0, -9.8f * 64));
+            Entity mover = NULL_ENTITY, crate = NULL_ENTITY;
+            if (layout == Layout::BELOW_THE_PLATFORM) {
+                mover = world.add(Vector3(0, 0, 0), BodyType::KINEMATIC, NULL_ENTITY, 12);
+            } else {
+                mover = world.add(Vector3(0, 0, 0));
+                world.add(Vector3(0, 0, 0), BodyType::KINEMATIC, layout == Layout::BESIDE_IT ? mover : world.add(Vector3(0, 0, 0), mover), 12);
+            }
+            crate = world.add(Vector3(0, 1, 0), BodyType::DYNAMIC, mover);
+            const Entity other = world.add(Vector3(0, 40, 0), BodyType::DYNAMIC, mover);
+            world.load();
+            for (int i = 0; i < 10; i++) world.drawFrame(steps, taking);
+            std::vector<Vector3> positions;
+            const int frames = 60 / steps;
+            for (int i = 0; i < frames; i++) {
+                world.drawFrame(steps, taking, [&](int next) {
+                    if (next != beforeStep) return;
+                    for (Entity entity : {mover, another ? other : mover}) {
+                        Transform& transform = world.scene.getComponent<Transform>(entity);
+                        transform.position.x = 2.0f * world.unit() * (float)(i + 1) / (float)frames;
+                        transform.needUpdate = true;
+                    }
+                });
+                positions.push_back(world.scene.getComponent<Transform>(crate).worldPosition / world.unit());
+            }
+            return positions;
         }
     };
 
@@ -1013,7 +1085,8 @@ TEST(PhysicsSync, TakingWritesChangesNothingWhereNoneWas) {
     }
 }
 
-// What was written moves the bodies below it too, as after the transform pass of a frame between
+// What was written moves the bodies below it too, as after the transform pass of a frame between, but
+// for a dynamic body that was not written where a kinematic one is moved as well
 TEST(PhysicsSync, TakingWritesDoesWhatATransformPassDoes) {
     for (bool twoD : {false, true}) {
         for (BodyType upper : bodyTypes) {
@@ -1026,7 +1099,7 @@ TEST(PhysicsSync, TakingWritesDoesWhatATransformPassDoes) {
                         write.lower = lower;
                         write.written = written;
                         write.steps = steps;
-                        write.expectTheSame(3);
+                        write.expectTaken(3);
                     }
                 }
             }
@@ -1034,9 +1107,9 @@ TEST(PhysicsSync, TakingWritesDoesWhatATransformPassDoes) {
     }
 }
 
-// A kinematic body swept to its Transform over the steps of the frame, with bodies below it that
-// were not written
-TEST(PhysicsSync, TakingWritesOfASweptBodyMovesWhatIsBelowIt) {
+// A kinematic body's step reads its Transform: what is below one that was written stays as its step
+// leaves it
+TEST(PhysicsSync, TakingWritesLeavesASweptBodyToItsStep) {
     for (bool twoD : {false, true}) {
         for (BodyType lower : bodyTypes) {
             for (int steps : {1, 2}) {
@@ -1049,7 +1122,36 @@ TEST(PhysicsSync, TakingWritesOfASweptBodyMovesWhatIsBelowIt) {
                     write.steps = steps;
                     write.beforeStep = beforeStep;
                     write.distance = 0.2f;
-                    write.expectTheSame(0);
+                    write.expectTaken(0);
+                }
+            }
+        }
+    }
+}
+
+// A platform moved from above carries the crate on it by friction: moved with what is above it as
+// well, the crate goes twice as far
+TEST(PhysicsSync, TakingWritesMovesACrateOnAPlatformOnce) {
+    using Layout = CarriedCrate::Layout;
+    const char* names[] = {"below the platform", "beside it", "the platform further down"};
+    for (bool twoD : {false, true}) {
+        for (Layout layout : {Layout::BELOW_THE_PLATFORM, Layout::BESIDE_IT, Layout::PLATFORM_FURTHER_DOWN}) {
+            for (int beforeStep : {0, 1}) {
+                for (bool another : {false, true}) {
+                    CarriedCrate crate;
+                    crate.twoD = twoD;
+                    crate.layout = layout;
+                    crate.steps = beforeStep + 1;
+                    crate.beforeStep = beforeStep;
+                    crate.another = another;
+                    const std::vector<Vector3> with = crate.run(true), without = crate.run(false);
+                    ASSERT_EQ(with.size(), without.size());
+                    float difference = 0.0f;
+                    for (size_t i = 0; i < with.size(); i++) difference = std::max(difference, (with[i] - without[i]).length());
+                    EXPECT_LE(difference, another ? 1e-4f : 0.0f)
+                        << (twoD ? "2D, " : "3D, ") << names[(int)layout] << ", before step " << beforeStep << (another ? ", another body written" : "")
+                        << ": at " << with.back().x << " instead of " << without.back().x;
+                    EXPECT_GT(with.back().x, 0.5f) << "the platform carries it";
                 }
             }
         }

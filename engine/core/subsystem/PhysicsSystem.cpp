@@ -214,6 +214,17 @@ namespace {
                (transform.position != body.syncedLocalPosition || transform.rotation != body.syncedLocalRotation);
     }
 
+#ifdef JASPERENGINE_PHYSICS_2D
+    bool hasOwnBody(const Rigidbody2DComponent& body){
+        return b2Body_IsValid(body.body);
+    }
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+    bool hasOwnBody(const RigidbodyComponent& body){
+        return !body.body.IsInvalid();
+    }
+#endif
+
     // The step that comes writes the body's pose over what was written. Not when that is the pose
     // the body has: nothing is lost.
     [[maybe_unused]] bool isWriteDiscarded(Scene* scene, Entity entity, const Transform& transform,
@@ -5368,32 +5379,14 @@ void PhysicsSystem::takeTransformWrites(){
         for (size_t i = 0; i < bodies.size(); i++){
             const Entity entity = bodies.getEntity(i);
             Transform* transform = transforms->findComponent(entity);
-            // (most bodies at rest stop here)
-            if (!transform || (!transform->needUpdate && transform->parent == NULL_ENTITY)){
+            // (bodies at rest stop here)
+            if (!transform || !transform->needUpdate){
                 continue;
             }
+            // (a kinematic body's step reads its Transform itself)
             const auto& body = bodies.getComponentFromIndex(i);
-            if (body.newBody){
-                continue;
-            }
-            bool take = isWrittenByOthers(*transform, body);
-            if (!take && body.type == BodyType::KINEMATIC && transform->parent != NULL_ENTITY){
-                // its step resolves the GameObjects above it
-                const Transform* parent = transforms->findComponent(transform->parent);
-                take = parent && isWorldPoseStale(scene, *parent);
-            }
-            if (take){
+            if (body.type != BodyType::KINEMATIC && isWrittenByOthers(*transform, body)){
                 resolveMovedWorldPose(scene, *transform, entity, 0, &writtenThisPass);
-            }
-        }
-    };
-    // A body below one of those moves with it, as in a transform pass: the write-back would place it
-    // where it was, from the new pose above it
-    [[maybe_unused]] const auto takeBelow = [this](auto& bodies){
-        for (size_t i = 0; i < bodies.size(); i++){
-            const Entity entity = bodies.getEntity(i);
-            if (!bodies.getComponentFromIndex(i).newBody && hasWrittenAncestor(entity)){
-                resolveMovedWorldPose(scene, scene->getComponent<Transform>(entity), entity);
             }
         }
     };
@@ -5408,6 +5401,69 @@ void PhysicsSystem::takeTransformWrites(){
     if (writtenThisPass.empty()){
         return;
     }
+
+    // A body below one of those moves with it, as in a transform pass: the write-back would place it
+    // where it was, from the new pose above it. Not a dynamic one below a GameObject that moves a
+    // kinematic body too: that one carries what stands on it, which would go twice as far.
+    sweepersThisPass.clear();
+    [[maybe_unused]] const auto markSweepers = [&](auto& bodies){
+        for (size_t i = 0; i < bodies.size(); i++){
+            const auto& body = bodies.getComponentFromIndex(i);
+            Entity entity = bodies.getEntity(i);
+            if (body.type != BodyType::KINEMATIC || !body.enabled || !hasOwnBody(body) || !scene->isEntityActiveInHierarchy(entity)){
+                continue;
+            }
+            while (entity != NULL_ENTITY && !sweepersThisPass.contains(entity)){
+                sweepersThisPass.insert(entity);
+                const Transform* transform = transforms->findComponent(entity);
+                entity = transform ? transform->parent : NULL_ENTITY;
+            }
+        }
+    };
+    // (below a written dynamic or static body it goes along: nothing else moves it)
+    [[maybe_unused]] const auto isCarried = [&](Entity entity){
+        const Transform* transform = transforms->findComponent(entity);
+        bool carried = false;
+        while (transform && transform->parent != NULL_ENTITY){
+            const Entity above = transform->parent;
+            transform = transforms->findComponent(above);
+            if (!transform || !writtenThisPass.contains(above)){
+                continue;
+            }
+#ifdef JASPERENGINE_PHYSICS_2D
+            const Rigidbody2DComponent* body2d = bodies2d->findComponent(above);
+            if (body2d && body2d->type != BodyType::KINEMATIC && isWrittenByOthers(*transform, *body2d)){
+                return false;
+            }
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+            const RigidbodyComponent* body3d = bodies3d->findComponent(above);
+            if (body3d && body3d->type != BodyType::KINEMATIC && isWrittenByOthers(*transform, *body3d)){
+                return false;
+            }
+#endif
+            carried = carried || sweepersThisPass.contains(above);
+        }
+        return carried;
+    };
+    [[maybe_unused]] const auto takeBelow = [&](auto& bodies){
+        for (size_t i = 0; i < bodies.size(); i++){
+            const auto& body = bodies.getComponentFromIndex(i);
+            const Entity entity = bodies.getEntity(i);
+            if (body.newBody || body.type == BodyType::KINEMATIC || writtenThisPass.contains(entity) || !hasWrittenAncestor(entity)){
+                continue;
+            }
+            if (body.type != BodyType::DYNAMIC || !isCarried(entity)){
+                resolveMovedWorldPose(scene, scene->getComponent<Transform>(entity), entity);
+            }
+        }
+    };
+#ifdef JASPERENGINE_PHYSICS_2D
+    markSweepers(*bodies2d);
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+    markSweepers(*bodies3d);
+#endif
 #ifdef JASPERENGINE_PHYSICS_2D
     takeBelow(*bodies2d);
 #endif

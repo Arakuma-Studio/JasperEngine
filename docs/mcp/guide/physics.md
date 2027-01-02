@@ -92,6 +92,9 @@ wakes, as Unity's `AddForce`); pass `false` to leave a sleeping body asleep.
   for a dynamic body and a static 3D one: teleport through the body. The Console warns once per
   name in the editor's Play and development builds. Kinematic and static 2D bodies, and
   GameObjects without a body, take a write there too.
+- Moving a parent outside `onFixedUpdate` takes the dynamic bodies below it along, but not reliably
+  where it also moves a kinematic body: script only the platform and keep what rides on it out of its
+  hierarchy.
 - The write (an animation's, a Tween's, the editor's too) moves the body at the next step by
   as much as the transform was moved, position and rotation each on its own: setting only the
   rotation leaves the body's motion alone. A dynamic or static body

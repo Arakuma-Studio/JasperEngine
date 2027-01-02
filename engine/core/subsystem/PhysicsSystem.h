@@ -302,6 +302,8 @@ namespace jasperengine{
 		std::vector<std::pair<size_t, Entity>> writeOrderScratch;
 		std::vector<Entity> ancestorScratch;
 		EntityMarkSet writtenThisPass;
+		// the kinematic bodies and what is above them, while takeTransformWrites took a write
+		EntityMarkSet sweepersThisPass;
 		// the GameObjects' names warnDiscardedTransformWrites said
 		std::unordered_set<std::string> reportedDiscardedWrites;
 
@@ -1039,7 +1041,8 @@ namespace jasperengine{
 		void interpolate(double alpha);
 		// Before a fixed step and its onFixedUpdate: what was written to the Transforms of bodies
 		// since the last transform pass is taken as a write from onUpdate is, whose world pose that
-		// pass makes
+		// pass makes. The bodies below move with it, but a dynamic one that a kinematic body moved
+		// from the same GameObject may carry
 		void takeTransformWrites();
 		// Development builds, after onFixedUpdate: a warning, once per name, for what it wrote to the
 		// Transform of a body (a dynamic one, a static 3D one): the step writes the body's pose over it
