@@ -6,6 +6,8 @@
 #include "jobs/JobSystem.h"
 #include "Engine.h"
 #include "device/Device.h"
+#include "device/EqualDefaults.h"
+#include "device/PlatformDefaults.h"
 #include "device/QualityResolver.h"
 
 #include <algorithm>
@@ -17,6 +19,7 @@ using namespace jasperengine;
 namespace jasperengine::particles {
 
 uint32_t defaultWorldBudget(Platform platform){
+    if (PlatformDefaults::isEqual()) return equaldefaults::PARTICLES;
     switch (platform){
         case Platform::Web: return kBudgetWeb;
         case Platform::Android:

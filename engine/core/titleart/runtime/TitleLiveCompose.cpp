@@ -309,7 +309,7 @@ double titleart::titleLiveBudgetMs(DevicePlatformGroup group) {
     return group == DevicePlatformGroup::Desktop ? 1.0 : 0.5;
 }
 
-FxTier titleart::titleFxTierFor(DevicePlatformGroup group, std::optional<DeviceTier> tier) {
-    if (group != DevicePlatformGroup::Desktop) return FxTier::Mobile;
+FxTier titleart::titleFxTierFor(bool fullEffects, std::optional<DeviceTier> tier) {
+    if (!fullEffects) return FxTier::Mobile;
     return tier && *tier == DeviceTier::Low ? FxTier::Mobile : FxTier::Desktop;
 }

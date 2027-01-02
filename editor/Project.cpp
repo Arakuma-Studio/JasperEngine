@@ -239,6 +239,7 @@
 #include "log/Logger.h"
 #include "util/ScriptBreakpoints.h"
 #include "script/LuaBreakpoints.h"
+#include "project/PlatformDefaultValues.h"
 #include "project/SceneFileIdentity.h"
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
@@ -2612,18 +2613,6 @@ terraincore::TerrainQuality editor::ProjectSettings::getTerrainQualityTier(int p
     return impl->terrainQualityTiers[platform];
 }
 
-void editor::ProjectSettings::applyNewProjectTerrainDefaults(){
-    // Engine::Platform: MacOS, iOS, Web, Android, Linux, Windows
-    static constexpr terraincore::TerrainQuality recommended[terraincore::TerrainQualitySettings::PLATFORM_COUNT] = {
-        terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::LOW, terraincore::TerrainQuality::MEDIUM,
-        terraincore::TerrainQuality::LOW, terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::HIGH};
-    for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++){
-        setTerrainQualityTier(platform, recommended[platform]);
-    }
-    impl->terrainQualityWritten = true;
-    impl->compressTerrainLayers = true;
-}
-
 void editor::ProjectCook::beginTerrainExport(const std::vector<int>& platforms, uint32_t prefabTiers){
     std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
     impl->terrainExportPlatforms = platforms;
@@ -2909,6 +2898,15 @@ void editor::ProjectShaders::setRuntimeShadersEnabled(bool enabled){
 
 bool editor::ProjectShaders::isRuntimeShadersEnabled() const{
     return impl->runtimeShadersEnabled;
+}
+
+void editor::ProjectSettings::setPlatformDefaults(PlatformDefaultsMode mode){
+    impl->platformDefaults = mode;
+    if (!impl->settingsSnapshot) PlatformDefaults::setMode(mode);
+}
+
+PlatformDefaultsMode editor::ProjectSettings::getPlatformDefaults() const{
+    return impl->platformDefaults;
 }
 
 void editor::ProjectSettings::setMobilePbrTier(PbrTier tier){
@@ -8081,6 +8079,8 @@ void editor::Project::Impl::resetConfigs() {
     textureStrategy = ProjectSettings::defaultTextureStrategy;
     vsyncEnabled = ProjectSettings::defaultVSyncEnabled;
     facade().settings().setDynamicBatching(ProjectSettings::defaultDynamicBatching);
+    // before the shadow tiers below, whose defaults follow it
+    facade().settings().setPlatformDefaults(PlatformDefaultsMode::PER_PLATFORM);
     facade().settings().setAtmosphereQuality(ProjectSettings::defaultAtmosphereQuality);
     facade().settings().setFoliageQuality(ProjectSettings::defaultFoliageQuality, false);
     facade().settings().setFoliageDistanceScale(ProjectSettings::defaultFoliageDistanceScale);
@@ -8960,8 +8960,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
         editor::getEditorHost().prepareForProjectSwitch();
 
         resetConfigs();
-        // T5 R21, R66: a project made now says what its platforms draw; one without the key is older
-        facade().settings().setFoliageQuality(ProjectSettings::newProjectFoliageQuality);
+        // a project made now is the same game on every platform; one without the key is older
+        PlatformDefaultValues::defaults(PlatformDefaultsMode::EQUAL).apply(facade());
         // its prebuilt iOS and macOS games take Player's identifier; one without the key keeps the one it shipped with
         facade().settings().getApplicationSettings().identifierOnApple = true;
         // and keeps its scenes' script property values when a default changes (old files follow)
@@ -8974,8 +8974,7 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
 
         projectPath = path;
         facade().refreshTrustedRoots();
-        // T3 R51: a new project starts on the recommended tiers
-        facade().settings().applyNewProjectTerrainDefaults();
+        facade().settings().setCompressTerrainLayers(true);
         facade().settings().applyNewProjectSaveLocation();
         // and draws its textures in full colour on the web: only the project cuts them to 16 bits
         TextureProjectSettings newTextures = facade().settings().getTextureSettings();
