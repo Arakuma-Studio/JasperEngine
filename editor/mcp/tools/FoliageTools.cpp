@@ -7,6 +7,7 @@
 
 #include "Project.h"
 #include "component/TerrainComponent.h"
+#include "component/TerrainWorldComponent.h"
 #include "foliage/FoliageOpRunner.h"
 #include "window/TerrainEditWindow.h"
 #include "App.h"

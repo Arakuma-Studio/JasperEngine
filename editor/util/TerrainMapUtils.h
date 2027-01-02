@@ -9,6 +9,7 @@
 #include "util/TerrainMapFileWriter.h"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -142,6 +143,15 @@ namespace jasperengine::editor{
         static bool hasMap(const Texture& texture);
         // A map whose file could not be read: the terrain shows none, and its path is all there is of it
         static bool isUnread(const Texture& texture);
+        // The map a file of the maps folder belongs to: a sidecar ("<map>.meta", which holds the map's GUID,
+        // import settings and labels) goes with its map, the rest are maps themselves
+        static std::string sidecarOwner(const std::string& filename);
+        // Where the map files go that nothing names any more, for MAP_BACKUP_TIME
+        static std::filesystem::path mapBackupDir(const Project& project);
+        static constexpr std::chrono::hours MAP_BACKUP_TIME{24 * 30};
+        static void moveToMapBackups(const Project& project, std::vector<std::filesystem::path> files);
+        // " A copy is in <file>." when the backups hold a file of the map's name, else ""
+        static std::string mapBackupNote(const Project& project, const std::string& mapPath);
         // The map's file is read once more, after a load that failed
         static void readAgain(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref);
         // The size of an assigned image's file, from its header; false for the terrain's own maps

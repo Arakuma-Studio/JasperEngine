@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 // The maps folder's collector (TerrainEditWindow::collectUnusedTerrainMaps), which runs as a project
-// closes, never in a save: it keeps every file a document or a scene backup on disk names, with its
-// sidecar, and only those (T1 R32, T3 R29, T5 R61)
+// closes, never in a save: it keeps every file a document, a script or a scene backup on disk names, with
+// its sidecar, and moves the others to the map backups (T1 R32, T3 R29, T5 R61)
 
 #include "TerrainProjectFixture.h"
+#include "DocumentFile.h"
 #include "SceneBackup.h"
+#include "SymlinkSupport.h"
 #include "command/type/PropertyCmd.h"
 #include "command/type/SetAssetMetaCmd.h"
 #include "foliage/TreeDataFile.h"
@@ -25,6 +27,12 @@ namespace {
 
     class TerrainMapCleanupTest : public TerrainProjectFixture {
     protected:
+        TerrainMapCleanupTest() { locksProject = true; }
+
+        // What a later close does (the first one gave the lock back)
+        void closeAgain() { TerrainEditWindow::collectUnusedTerrainMaps(project.get()); }
+        fs::path backups() const { return project->getProjectPath() / ".jasperengine" / "backup" / "terrain-maps"; }
+
         fs::path absoluteOf(const std::string& assetPath) { return project->resolveAssetPath(assetPath); }
 
         fs::path scenePath() { return project->getProjectPath() / "Terrain.scene"; }
@@ -124,8 +132,7 @@ TEST_F(TerrainMapCleanupTest, KeepsTheMapsOnlyABackupNames) {
 
     fs::remove(backups[0]);
     fs::remove(backups[1]);
-    ASSERT_TRUE(save());
-    project->endProjectSession();
+    closeAgain();
     EXPECT_FALSE(fs::exists(ofScene));
     EXPECT_FALSE(fs::exists(ofUntitled));
 }
@@ -142,9 +149,9 @@ TEST_F(TerrainMapCleanupTest, KeepsTheMapsOfFilesThatCanComeBack) {
         fs::create_directories(file.parent_path());
         jasperengine::test::TestTempDir::write(file, "heightMap: terrain_maps/" + maps.back().filename().string() + "\n");
     }
-    // (big files go to the trash too: only documents are read there)
     const fs::path stray = strayMap("terrain_edit_9_9_hole_9.png");
-    jasperengine::test::TestTempDir::write(root / ".trash" / "notes.txt", stray.filename().string());
+    // (images go to the trash too, and are not searched)
+    jasperengine::test::TestTempDir::write(root / ".trash" / "image.bin", std::string("\0", 1) + stray.filename().string());
 
     ASSERT_TRUE(save());
     project->endProjectSession();
@@ -152,9 +159,133 @@ TEST_F(TerrainMapCleanupTest, KeepsTheMapsOfFilesThatCanComeBack) {
     EXPECT_FALSE(fs::exists(stray)) << "the collector did not run";
 
     for (const fs::path& file : files) fs::remove(file);
+    closeAgain();
+    for (const fs::path& map : maps) EXPECT_FALSE(fs::exists(map)) << map;
+}
+
+// Where the editor looks for no assets there can still be a scene, and a script can name a map
+TEST_F(TerrainMapCleanupTest, KeepsTheMapsNamedInAnyFolder) {
+    giveHeight16(16);
+    settleFiles();
+    const fs::path root = project->getProjectPath();
+    jasperengine::test::TestTempDir::write(root / "Tests" / "tests.yaml", "version: 1\n");
+    fs::create_directories(root / "samples" / "other");
+    jasperengine::test::TestTempDir::write(root / "samples" / "other" / "project.yaml", "name: Other\n");
+    ASSERT_TRUE(project->isNonAssetDir(root / "Tests"));
+    ASSERT_TRUE(project->isNonAssetDir(root / "samples" / "other"));
+    // the last one: a folder nobody enters, found by project.yaml's list alone
+    const fs::path listed = fs::path(".drafts") / "Listed.scene";
+    const fs::path files[] = {root / "Tests" / "Arena.scene", root / "levels" / "build" / "Tower.scene", root / "node_modules" / "pack" / "Pack.prefab",
+                              root / "Recordings" / "Take.scene", root / "EditorSettings" / "Layout.material", root / "samples" / "other" / "Other.scene",
+                              root / "scripts" / "Reload.lua", root / "notes.txt", root / listed};
+    std::vector<fs::path> maps;
+    for (const fs::path& file : files) {
+        maps.push_back(strayMap("terrain_edit_9_9_height_" + std::to_string(maps.size() + 1) + ".png"));
+        fs::create_directories(file.parent_path());
+        jasperengine::test::TestTempDir::write(file, "map: terrain_maps/" + maps.back().filename().string() + "\n");
+    }
+    const fs::path stray = strayMap("terrain_edit_9_9_hole_9.png");
+    // (a build's copy of a script says nothing, and its cooked scenes need not parse)
+    fs::create_directories(root / "build");
+    jasperengine::test::TestTempDir::write(root / "build" / "Copy.lua", stray.filename().string());
+    jasperengine::test::TestTempDir::write(root / "build" / "Cooked.scene", "cooked: [");
+    SceneProject entry;
+    entry.id = 4242;
+    entry.filepath = listed;
+    project->getScenes().push_back(entry);
+
+    closeAgain();
+
+    for (size_t i = 0; i < maps.size(); i++) EXPECT_TRUE(fs::exists(maps[i])) << files[i] << " names it";
+    EXPECT_FALSE(fs::exists(stray)) << "the collector did not run";
+    project->getScenes().pop_back();
+}
+
+// What is not there now may name a map: a scene project.yaml lists, a folder linked from another drive
+TEST_F(TerrainMapCleanupTest, MovesNothingWhileAListedSceneOrALinkedFolderIsMissing) {
+    giveHeight16(16);
+    settleFiles();
+    const fs::path stray = strayMap("terrain_edit_9_9_height_1.png");
+    project->addUnresolvedScene(1, "levels/Gone.scene");
+    closeAgain();
+    EXPECT_TRUE(fs::exists(stray)) << "a listed scene is missing";
+    ASSERT_TRUE(project->clearUnresolvedScene("levels/Gone.scene"));
+
+    if (tests::symlinksPermitted()) {
+        fs::create_directory_symlink(dir.path().parent_path() / "no-such-drive", project->getProjectPath() / "shared");
+        closeAgain();
+        EXPECT_TRUE(fs::exists(stray)) << "a linked folder cannot be reached";
+        fs::remove(project->getProjectPath() / "shared");
+    }
+#ifdef __linux__
+    // a read error, which a stream iterator throws on
+    fs::create_symlink("/proc/self/mem", project->getProjectPath() / "Damaged.scene");
+    EXPECT_NO_THROW(closeAgain());
+    EXPECT_TRUE(fs::exists(stray)) << "a scene could not be read";
+    fs::remove(project->getProjectPath() / "Damaged.scene");
+#endif
+    closeAgain();
+    EXPECT_FALSE(fs::exists(stray));
+}
+
+// Without the lock another editor may have the project open, and maps only its memory names
+TEST_F(TerrainMapCleanupTest, ASessionWithoutTheProjectLockMovesNothing) {
+    project->endProjectSession();
+    ASSERT_FALSE(project->holdsProjectLock());
+    giveHeight16(16);
+    const fs::path stray = strayMap("terrain_edit_9_9_height_1.png");
     ASSERT_TRUE(save());
     project->endProjectSession();
-    for (const fs::path& map : maps) EXPECT_FALSE(fs::exists(map)) << map;
+    EXPECT_TRUE(fs::exists(stray));
+}
+
+// A wrong guess loses nothing: the file waits in the map backups, beside one of the same name
+TEST_F(TerrainMapCleanupTest, MovesAFileToTheMapBackupsAndDeletesItLater) {
+    const auto old = fs::file_time_type::clock::now() - TerrainMapUtils::MAP_BACKUP_TIME * 2;
+    const std::string name = "terrain_edit_9_9_height_1.png";
+    for (const char* content : {"first", "second"}) {
+        const fs::path file = strayMap(name);
+        jasperengine::test::TestTempDir::write(file, content);
+        jasperengine::test::TestTempDir::write(fs::path(file) += ".meta", std::string(content) + " meta");
+        fs::last_write_time(file, old);   // painted long ago
+        closeAgain();
+        EXPECT_FALSE(fs::exists(file));
+        EXPECT_FALSE(fs::exists(fs::path(file) += ".meta"));
+    }
+    const auto text = [&](const std::string& file) {
+        std::string bytes;
+        EXPECT_TRUE(DocumentFiles::readBytes(backups() / file, bytes)) << file;
+        return bytes;
+    };
+    EXPECT_EQ(text(name), "first");
+    EXPECT_EQ(text(name + ".meta"), "first meta");
+    EXPECT_EQ(text("terrain_edit_9_9_height_1 (1).png"), "second");
+    EXPECT_EQ(text("terrain_edit_9_9_height_1 (1).png.meta"), "second meta");
+    EXPECT_EQ(TerrainMapUtils::mapBackupNote(*project, "terrain_maps/" + name), " A copy is in .jasperengine/backup/terrain-maps/" + name + ".");
+    EXPECT_EQ(TerrainMapUtils::mapBackupNote(*project, "terrain_maps/other.png"), "");
+
+    // a new map does not take the name a scene of another branch may still use
+    const std::string made = TerrainMapUtils::makeEditableTexturePath(project.get(), scene->id, terrainEntity, TerrainMapRef(TerrainMapTarget::HeightMap));
+    const size_t digits = made.rfind('_') + 1;
+    const std::string next = fs::path(made.substr(0, digits) + std::to_string(std::stoull(made.substr(digits)) + 1) + ".png").filename().string();
+    jasperengine::test::TestTempDir::write(backups() / next, "kept");
+    EXPECT_NE(fs::path(TerrainMapUtils::makeEditableTexturePath(project.get(), scene->id, terrainEntity, TerrainMapRef(TerrainMapTarget::HeightMap))).filename().string(), next);
+
+    fs::last_write_time(backups() / name, old);
+    ASSERT_TRUE(project->loadProject(dir.path(), false));
+    EXPECT_FALSE(fs::exists(backups() / name)) << "kept past its time";
+    EXPECT_TRUE(fs::exists(backups() / "terrain_edit_9_9_height_1 (1).png")) << "deleted by the time it was painted";
+}
+
+// A folder that cannot be written: the file stays
+TEST_F(TerrainMapCleanupTest, AFileThatCannotBeMovedStays) {
+    const fs::path stray = strayMap("terrain_edit_9_9_height_1.png");
+    jasperengine::test::TestTempDir::write(fs::path(stray) += ".meta", "meta");
+    fs::create_directories(backups().parent_path());
+    jasperengine::test::TestTempDir::write(backups(), "a file in the folder's place");
+    closeAgain();
+    EXPECT_TRUE(fs::exists(stray));
+    EXPECT_TRUE(fs::exists(fs::path(stray) += ".meta"));
 }
 
 // Opening a project and closing it again changes none of its files

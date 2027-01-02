@@ -294,7 +294,7 @@ void editor::TerrainEditWindow::drawSettingsTool(SceneProject* sceneProject, Ter
                 ImGui::PushID(name.c_str());
                 ImGui::BeginGroup();
                 ImGui::PushStyleColor(ImGuiCol_Text, severityColor(TerrainIssueSeverity::Error));
-                ImGui::TextWrapped("Could not be read: %s", file.c_str());
+                ImGui::TextWrapped("Could not be read: %s%s", file.c_str(), TerrainMapUtils::mapBackupNote(*project, file).c_str());
                 ImGui::PopStyleColor();
                 if (ImGui::SmallButton("Retry")) TerrainMapUtils::readAgain(sceneProject, selectedEntity, TerrainMapUtils::refOfMap(map));
                 ImGui::SameLine();

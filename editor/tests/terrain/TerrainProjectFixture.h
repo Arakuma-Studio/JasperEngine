@@ -62,12 +62,13 @@ namespace terrainprojecttest {
         SceneProject* scene = nullptr;
         Entity terrainEntity = NULL_ENTITY;
         std::vector<std::string> madeIds;
+        bool locksProject = false;   // as an editor does: a close moves unused maps away only then
 
         void SetUp() override {
             fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/prefab-runtime", dir.path(),
                      fs::copy_options::recursive | fs::copy_options::overwrite_existing);
             project = std::make_unique<Project>();
-            project->setSkipProjectLock(true);
+            project->setSkipProjectLock(!locksProject);
             ASSERT_TRUE(project->loadProject(dir.path(), false));
             for (SceneProject& candidate : project->getScenes()) {
                 if (!candidate.filepath.empty() && !candidate.scene) {

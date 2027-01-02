@@ -20,6 +20,7 @@
 #include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
 #include "util/FileUtils.h"
+#include "util/TerrainMapUtils.h"
 #include "voxel/VoxelAssetFile.h"
 #include "window/TerrainEditWindow.h"
 
@@ -222,6 +223,7 @@ void editor::Project::Impl::sweepOrphanedTemporaryFiles() {
         }
     }
     io::pruneQuarantine(quarantine);
+    io::pruneQuarantine(TerrainMapUtils::mapBackupDir(facade()), TerrainMapUtils::MAP_BACKUP_TIME);
     if (candidates.empty()) {
         return;
     }

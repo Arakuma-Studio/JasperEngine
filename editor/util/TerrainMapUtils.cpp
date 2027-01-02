@@ -8,6 +8,8 @@
 #include "texture/TextureImportSettings.h"
 #include "texture/TexturePrepare.h"
 #include "util/SafeWrite.h"
+#include "SceneBackup.h"
+#include "asset/AssetOps.h"
 
 #include "Out.h"
 #include "object/TerrainEdit.h"
@@ -301,7 +303,8 @@ std::string editor::TerrainMapUtils::makeEditableTexturePath(Project* project, u
         }
 
         std::error_code ec;
-        if (!fs::exists(candidatePath, ec) && !isMapFileNamed(*project, candidatePath.filename().string())){
+        if (!fs::exists(candidatePath, ec) && !fs::exists(mapBackupDir(*project) / candidatePath.filename(), ec) &&
+            !isMapFileNamed(*project, candidatePath.filename().string())){
             std::error_code ec2;
             fs::path relPath = fs::relative(candidatePath, project->getAssetsPath(), ec2);
             return (!ec2 && !relPath.empty()) ? relPath.generic_string() : candidatePath.generic_string();
@@ -517,6 +520,56 @@ bool editor::TerrainMapUtils::hasMap(const Texture& texture){
 
 bool editor::TerrainMapUtils::isUnread(const Texture& texture){
     return texture.empty() && !texture.getPath(0).empty();
+}
+
+std::string editor::TerrainMapUtils::sidecarOwner(const std::string& filename){
+    static const std::string suffix = ".meta";
+    if (filename.size() > suffix.size() && filename.compare(filename.size() - suffix.size(), suffix.size(), suffix) == 0){
+        return filename.substr(0, filename.size() - suffix.size());
+    }
+    return filename;
+}
+
+fs::path editor::TerrainMapUtils::mapBackupDir(const Project& project){
+    return SceneBackups::root(project.getProjectPath()) / "terrain-maps";
+}
+
+void editor::TerrainMapUtils::moveToMapBackups(const Project& project, std::vector<fs::path> files){
+    const fs::path backups = mapBackupDir(project);
+    safewrite::EditorInternal ownBackups(backups);
+    std::error_code ec;
+    FileUtils::createDirectories(backups, ec);
+    // a map before its sidecar, which goes where the map went, or stays with it
+    std::sort(files.begin(), files.end());
+    std::map<std::string, fs::path> movedMaps;
+    std::string moved;
+    for (const fs::path& file : files){
+        const std::string filename = file.filename().string();
+        const auto owner = movedMaps.find(sidecarOwner(filename));
+        fs::path target = AssetOps::uniqueTrashPath(backups, file);
+        if (owner != movedMaps.end()){
+            if (owner->second.empty()) continue;
+            fs::path beside = owner->second;
+            beside += ".meta";
+            if (!fs::exists(beside, ec)) target = beside;
+        }
+        // the backups are deleted by this time: a map painted long ago is kept as long as the others
+        fs::last_write_time(file, fs::file_time_type::clock::now(), ec);
+        const bool done = !ec && FileUtils::renamePath(file, target, ec);
+        movedMaps.emplace(filename, done ? target : fs::path());
+        if (done) moved += (moved.empty() ? "" : ", ") + filename;
+        else Out::warning("The unused terrain map %s stays where it is: it could not be moved to %s (%s).", filename.c_str(), FileUtils::pathToGenericUtf8(backups).c_str(), ec.message().c_str());
+    }
+    if (!moved.empty()){
+        Out::info("Terrain maps nothing uses any more were moved to %s, to be deleted after %d days: %s", FileUtils::pathToGenericUtf8(backups).c_str(),
+                  static_cast<int>(MAP_BACKUP_TIME.count() / 24), moved.c_str());
+    }
+}
+
+std::string editor::TerrainMapUtils::mapBackupNote(const Project& project, const std::string& mapPath){
+    const fs::path copy = mapBackupDir(project) / FileUtils::pathFromUtf8(mapPath).filename();
+    std::error_code ec;
+    return !mapPath.empty() && fs::is_regular_file(copy, ec) ? " A copy is in " + FileUtils::pathToGenericUtf8(copy.lexically_relative(project.getProjectPath())) + "." : std::string();
 }
 
 void editor::TerrainMapUtils::readAgain(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref){

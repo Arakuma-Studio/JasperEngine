@@ -77,6 +77,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -88,7 +89,9 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <mutex>
 #include <random>
+#include <set>
 #include <span>
 #include <system_error>
 #include <unordered_set>
@@ -150,59 +153,107 @@ static void collectTerrainMapTokens(const std::string& content, std::unordered_s
     }
 }
 
-// Where files that name terrain maps are at a project's close
-enum class TerrainMapReferrers {
-    Project,    // its own documents
-    Backups,    // every file of the scene backups folder, whatever its name
-    Kept        // the documents of a folder that keeps old files: the user can put them back
+// What the files on disk say of the terrain maps, at a project's close
+struct TerrainMapReferences {
+    std::unordered_set<std::string> named;
+    std::vector<fs::path> documents;    // scenes and prefabs that have to parse
+    std::vector<fs::path> others;       // what may be text too (a script): read only when maps are left
+    std::string failed;                 // what could not be read: it may hold the only reference to a map
 };
 
-// Reads the files under `root` for the terrain maps they name, and lists the ones to parse in `documents`.
-// False when one could not be read (named in `failed`): it may hold the only reference to a map.
-static bool collectTerrainMapDiskReferences(const Project& project, const fs::path& root, TerrainMapReferrers referrers,
-                                            std::unordered_set<std::string>& out, std::vector<fs::path>& documents, std::string& failed){
+static bool readTerrainMapNames(const fs::path& file, TerrainMapReferences& references){
+    std::string content;
+    if (!DocumentFiles::readBytes(file, content)){
+        references.failed = FileUtils::pathToUtf8(file);
+        return false;
+    }
+    collectTerrainMapTokens(content, references.named);
+    return true;
+}
+
+// Reads the documents under `root` for the terrain maps they name. False when one could not be read.
+// `keepsOldFiles`: a folder of files the user can put back (the backups, the trash), maybe not there
+static bool collectTerrainMapDiskReferences(const Project& project, const fs::path& root, bool keepsOldFiles, TerrainMapReferences& references){
     std::error_code ec;
-    if (referrers != TerrainMapReferrers::Project && !fs::exists(root, ec) && !ec){
+    if (keepsOldFiles && !fs::exists(root, ec) && !ec){
         return true;
     }
+    const fs::path mapBackups = TerrainMapUtils::mapBackupDir(project);
+    const auto below = [](const fs::path& path, const fs::path& folder){ return !folder.empty() && safewrite::isAtOrBelow(path, folder); };
+    // The folder the walk is in whose files are no assets: what they name counts, but a build's cooked
+    // scene need not parse. And one of build output, whose copies of a script say nothing
+    fs::path noAssets, output;
     // (linked folders too, as the project's own walks do)
     watch::LinkedDirectoryIterator it(root, fs::directory_options::none, ec);
     const watch::LinkedDirectoryIterator endIt;
-    while (!ec && it != endIt){
+    for (; !ec && it != endIt; it.increment(ec)){
         const fs::path path = it->path();
-        std::error_code entryEc;
-        if (it->is_directory(entryEc)){
-            // caches, VCS data and builds, and no folder the user excluded: its scenes are still theirs
-            if (referrers == TerrainMapReferrers::Project && project.isNonAssetDir(path) && !ExcludedFolders::isExcluded(path)){
+        const std::string filename = FileUtils::pathToUtf8(path.filename());
+        // caches and VCS data, and the links other programs lock a file with
+        const bool hidden = !keepsOldFiles && filename[0] == '.';
+        std::error_code statusError;
+        const fs::file_status status = it->status(statusError);
+        if (fs::is_directory(status)){
+            if (hidden || path == mapBackups){
                 it.disable_recursion_pending();
+                continue;
             }
-        }else if (it->is_regular_file(entryEc)){
-            const std::string name = path.string();
-            const bool scene = Util::isSceneFile(name) || Util::isPrefabFile(name);
-            if (scene || Util::isMaterialFile(name) || path.extension() == presets::EXTENSION || referrers == TerrainMapReferrers::Backups){
-                std::ifstream file(path, std::ios::binary);
-                const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-                if (!file.is_open() || file.bad()){
-                    failed = name;
-                    return false;
-                }
-                collectTerrainMapTokens(content, out);
-                if (scene){
-                    documents.push_back(path);
-                }
+            // (an excluded folder's scenes are still the user's)
+            if (!keepsOldFiles && !below(path, noAssets) && project.isNonAssetDir(path) && !ExcludedFolders::isExcluded(path)) noAssets = path;
+            if (!keepsOldFiles && !below(path, output) && watch::isExcludedName(filename)) output = path;
+            continue;
+        }
+        if (!fs::is_regular_file(status)){
+            // a link that leads nowhere now (a drive that is not there): what is behind it is not known
+            if (status.type() == fs::file_type::none || (!hidden && !fs::exists(status) && watch::isLink(*it))){
+                references.failed = FileUtils::pathToUtf8(path);
+                return false;
             }
+            continue;
         }
-        if (entryEc){
-            failed = path.string();
-            return false;
+        const std::string name = path.string();
+        const bool scene = Util::isSceneFile(name) || Util::isPrefabFile(name);
+        if (scene || Util::isMaterialFile(name) || path.extension() == presets::EXTENSION){
+            if (!readTerrainMapNames(path, references)){
+                return false;
+            }
+            if (scene && !below(path, noAssets)) references.documents.push_back(path);
+        }else if (!below(path, output) && filename.rfind("terrain_edit_", 0) != 0){   // (a map's sidecar names no other)
+            references.others.push_back(path);
         }
-        it.increment(ec);
     }
     if (ec){
-        failed = root.string() + " (" + ec.message() + ")";
+        references.failed = FileUtils::pathToUtf8(root) + " (" + ec.message() + ")";
         return false;
     }
     return true;
+}
+
+// The names in scripts and other text files, which no list of types covers. Most files are images and
+// models: their start tells. Read in parallel: a project has many
+static bool collectTerrainMapTextReferences(TerrainMapReferences& references){
+    std::mutex mutex;
+    const bool all = jobs::parallelFor(references.others.size(), [&](size_t i){
+        const fs::path& path = references.others[i];
+        std::array<char, 8192> start;
+        std::ifstream file(path, std::ios::binary);
+        file.read(start.data(), start.size());
+        const size_t read = static_cast<size_t>(file.gcount());
+        bool readable = file.is_open() && !file.bad();
+        file.close();
+        TerrainMapReferences here;
+        if (readable && std::find(start.begin(), start.begin() + read, '\0') == start.begin() + read){
+            readable = readTerrainMapNames(path, here);
+        }
+        if (readable && here.named.empty()){
+            return;
+        }
+        std::lock_guard<std::mutex> lock(mutex);
+        references.named.insert(here.named.begin(), here.named.end());
+        if (!readable) references.failed = FileUtils::pathToUtf8(path);
+    });
+    if (!all && references.failed.empty()) references.failed = "A file of the project";
+    return references.failed.empty();
 }
 
 // Empty when every document parses, else the first that does not and why: a file cut short, or one a
@@ -220,16 +271,6 @@ static std::string findUnreadableDocument(const std::vector<fs::path>& documents
     if (!all) return "the project's scenes were not all read.";
     const auto first = std::find_if(problems.begin(), problems.end(), [](const std::string& problem){ return !problem.empty(); });
     return first == problems.end() ? std::string() : *first;
-}
-
-// The map a file of the maps folder belongs to: a sidecar ("<map>.meta", which holds the map's GUID,
-// import settings and labels) goes with its map, the rest are maps themselves
-static std::string sidecarOwner(const std::string& filename){
-    static const std::string suffix = ".meta";
-    if (filename.size() > suffix.size() && filename.compare(filename.size() - suffix.size(), suffix.size(), suffix) == 0){
-        return filename.substr(0, filename.size() - suffix.size());
-    }
-    return filename;
 }
 
 bool editor::TerrainEditWindow::flushTerrainMaps(Project* project){
@@ -270,10 +311,9 @@ void editor::TerrainEditWindow::collectUnusedTerrainMaps(Project* project){
         return;
     }
 
-    // A false "unused" loses painted terrain for good, a file kept too long only takes disk space: what
-    // cannot be written or read stops the whole collection
+    // A file kept too long only takes disk space: what cannot be written or read stops the whole collection
     const auto keepAll = [](const std::string& reason){
-        Out::warning("Unused terrain maps were not deleted: %s", reason.c_str());
+        Out::warning("Unused terrain maps were left where they are: %s", reason.c_str());
     };
     TerrainMapPersistence& persistence = TerrainMapPersistence::get();
     if (!persistence.flushAll() || !TreeDataFile::flushAll(project) || persistence.pendingCount() > 0 || TerrainMapFileWriter::get().failedCount() > 0){
@@ -281,33 +321,50 @@ void editor::TerrainEditWindow::collectUnusedTerrainMaps(Project* project){
         return;
     }
 
-    std::unordered_set<std::string> named;
-    std::vector<fs::path> documents;
-    std::string failed;
+    TerrainMapReferences references;
     const fs::path path = project->getProjectPath();
-    // (the trash goes as the project opens, and the copies of reverts that are settled after this: a map
-    // only they name is kept until a later session's close)
-    if (!collectTerrainMapDiskReferences(*project, path, TerrainMapReferrers::Project, named, documents, failed) ||
-        !collectTerrainMapDiskReferences(*project, SceneBackups::root(path), TerrainMapReferrers::Backups, named, documents, failed) ||
-        !collectTerrainMapDiskReferences(*project, path / ".trash", TerrainMapReferrers::Kept, named, documents, failed) ||
-        !collectTerrainMapDiskReferences(*project, project->getVcsBackupDir(), TerrainMapReferrers::Kept, named, documents, failed)){
-        keepAll(failed + " could not be read.");
+    bool complete = collectTerrainMapDiskReferences(*project, path, false, references);
+    for (const fs::path& root : {project->getAssetsPath(), project->getLuaPath()}){
+        if (!safewrite::isAtOrBelow(root, path)) complete = complete && collectTerrainMapDiskReferences(*project, root, false, references);
+    }
+    for (const fs::path& root : {SceneBackups::root(path), path / ".trash", project->getVcsBackupDir()}){
+        complete = complete && collectTerrainMapDiskReferences(*project, root, true, references);
+    }
+    // Every scene project.yaml lists, wherever it is: one that is not there now still has its maps
+    std::vector<fs::path> listed;
+    for (const SceneProject& scene : project->getScenes()){
+        if (!scene.filepath.empty()) listed.push_back((path / scene.filepath).lexically_normal());
+    }
+    for (const auto& [position, scene] : project->getUnresolvedScenes()){
+        listed.push_back((path / scene).lexically_normal());
+    }
+    std::set<fs::path> read;
+    for (const fs::path& document : references.documents) read.insert(document.lexically_normal());
+    for (size_t i = 0; complete && i < listed.size(); i++){
+        if (!read.insert(listed[i]).second) continue;
+        complete = readTerrainMapNames(listed[i], references);
+        references.documents.push_back(listed[i]);
+    }
+    const auto dropNamed = [&](){
+        std::erase_if(candidates, [&](const fs::path& file){ return references.named.count(TerrainMapUtils::sidecarOwner(file.filename().string())) > 0; });
+        return candidates.empty();
+    };
+    if (complete){
+        if (dropNamed()) return;
+        complete = collectTerrainMapTextReferences(references);
+    }
+    if (!complete){
+        keepAll(references.failed + " could not be read.");
         return;
     }
-    std::erase_if(candidates, [&](const fs::path& file){ return named.count(sidecarOwner(file.filename().string())) > 0; });
-    if (candidates.empty()){
+    if (dropNamed()){
         return;
     }
-    if (const std::string unreadable = findUnreadableDocument(documents); !unreadable.empty()){
+    if (const std::string unreadable = findUnreadableDocument(references.documents); !unreadable.empty()){
         keepAll(unreadable);
         return;
     }
-
-    for (const fs::path& candidate : candidates){
-        // the entry itself (in a write scope: beneath its root)
-        FileUtils::removePath(candidate, ec);
-        Out::info("Deleted unused terrain map: %s", candidate.filename().string().c_str());
-    }
+    TerrainMapUtils::moveToMapBackups(*project, std::move(candidates));
 }
 
 // Texel coordinate of a terrain-local position, centres at (i + 0.5) / size like the terrain shader and MeshSystem
@@ -1682,8 +1739,9 @@ void editor::TerrainEditWindow::drawMapSettings(const TerrainMapRef& ref, const 
         if (!createMapForTarget(ref, width, height, error) && !error.empty()) Out::error("%s", error.c_str());
     };
 
+    const std::string unreadHint = unread ? "The map's file could not be read. Put it back and read it again, or remove the map." + TerrainMapUtils::mapBackupNote(*project, texture->getPath(0)) : std::string();
     ImGui::PushID(label);
-    terrainPropertyRow(label, unread ? "The map's file could not be read. Put it back and read it again, or remove the map." : mapPresent ? "Recreate or remove this map. Map changes can be undone." : "Choose a resolution, then create a map to enable painting.");
+    terrainPropertyRow(label, unread ? unreadHint.c_str() : mapPresent ? "Recreate or remove this map. Map changes can be undone." : "Choose a resolution, then create a map to enable painting.");
     // the buttons beside the size, or under it where the size would be cut
     const float beside = ImGui::GetContentRegionAvail().x - (buttonSize.x + spacing) * actionCount;
     const bool oneLine = beside >= ImGui::CalcTextSize("8192 x 8192").x;
