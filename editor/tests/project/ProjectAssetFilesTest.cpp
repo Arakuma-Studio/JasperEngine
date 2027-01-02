@@ -163,6 +163,13 @@ TEST(ProjectTextureSources, CooksTheExrFilesThatAreUsed) {
         inputs.emplace(path, in);
     }
     EXPECT_EQ(gathered, (std::set<std::string>{"exr/shown.exr", "exr/KEPT.EXR", "exr/script.exr", "exr/data.exr", "exr/page.exr", "exr/sky/day.exr"}));
+    // a Build Profile's Always Include, not the project's
+    const std::shared_ptr<Project> profile = Project::makeSettingsSnapshot(*h.project);
+    keep.alwaysInclude = {"assets/exr/unused.exr"};
+    profile->settings().setAssetStripping(keep);
+    EXPECT_TRUE(TextureExport::gather(*h.project, all, error, profile.get())) << error;
+    EXPECT_TRUE(all.count("exr/unused.exr"));
+    EXPECT_FALSE(all.count("exr/KEPT.EXR"));
     const fs::path out = h.root / "export-exr" / "assets";
     const TextureExportResult result = TextureExport::cookForExport(*h.project, inputs, {TextureFamily::Mobile}, out, 1, nullptr, nullptr);
     EXPECT_TRUE(result.ok) << result.error;

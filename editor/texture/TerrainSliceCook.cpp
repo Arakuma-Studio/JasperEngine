@@ -119,7 +119,7 @@ void editor::TerrainLayerArrays::collect(const ModuleContent& content, bool ship
     }
 }
 
-std::set<std::string> editor::terrainSourcesOfScripts(const Project& project, const TerrainLayerArrays& arrays) {
+std::set<std::string> editor::terrainSourcesOfScripts(const Project& project, const TerrainLayerArrays& arrays, const Project* settings) {
     std::set<std::string> sources;
     for (const TerrainLayerArray& array : arrays.arrays) sources.merge(sourcesOf(array));
     if (sources.empty()) return sources;
@@ -133,10 +133,11 @@ std::set<std::string> editor::terrainSourcesOfScripts(const Project& project, co
             if (!path.broad) built.push_back(path);
         }
     });
+    const std::vector<std::string>& alwaysInclude = (settings ? *settings : project).settings().getAssetStripping().alwaysInclude;
     const std::string assetsDir = project.getAssetRoots().assetsDir;
     std::erase_if(sources, [&](const std::string& source) {
         const std::string path = assetsDir.empty() ? source : assetsDir + "/" + source;
-        return !named.count(path) && !buildglob::firstMatch(project.settings().getAssetStripping().alwaysInclude, path) &&
+        return !named.count(path) && !buildglob::firstMatch(alwaysInclude, path) &&
                std::none_of(built.begin(), built.end(), [&](const AssetIndex::RuntimePath& pattern) { return pattern.matches(path); });
     });
     return sources;

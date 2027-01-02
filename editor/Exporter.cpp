@@ -4302,7 +4302,7 @@ bool editor::Exporter::prepareTitleArt() {
                 return;
             }
             // S81 R52: the documents a shipped Realtime or Glyph Atlas title reads ship
-            const TitleArtExportPlan plan = planTitleArtExport(project);
+            const TitleArtExportPlan plan = planTitleArtExport(project, settings);
             TitleArtExport::setRuntimeTitles(project, std::vector<std::string>(plan.runtimeTitles.begin(), plan.runtimeTitles.end()));
             // S87 R25: the languages localization.languages leaves out (after any rebake above)
             titleLanguages = planTitleLanguageShipping(project);
@@ -4361,7 +4361,7 @@ bool editor::Exporter::writeTitleArtRuntime() {
         auto doneFuture = done.get_future();
         editor::getEditorHost().enqueueMainThreadTask([this, &plan, &prebaked, &fonts, &cooked3D, &cook3D, &settingsError, &settingsFailed, &done, first, assetsDst, &platforms, &families]() {
             if (first) {
-                plan = planTitleArtExport(project);
+                plan = planTitleArtExport(project, settings);
                 // content-bundles R8: the titles of the bundles' scenes and prefabs only
                 if (bundleCook) {
                     auto outside = [this](const std::string& title) { return strippingPlan.outsideRestriction(title); };
@@ -4372,7 +4372,7 @@ bool editor::Exporter::writeTitleArtRuntime() {
                         for (auto it = titles->begin(); it != titles->end();) it = outside(*it) ? titles->erase(it) : std::next(it);
                 }
                 // the fonts first: the prebakes are keyed by the documents the player reads (relinked to the subsets)
-                fonts = shipTitleArtFonts(project, plan, assetsDst);
+                fonts = shipTitleArtFonts(project, plan, assetsDst, settings);
             }
             if (fonts.ok) writeTitleArtPrebakes(project, plan, assetsDst, platforms, prebaked);
             // a failed export keeps no prebake in progress (it holds the renderer's targets)
@@ -4756,9 +4756,9 @@ bool editor::Exporter::cookTextures() {
             std::erase_if(terrainLayers->arrays, [this](const TerrainLayerArray& array) {
                 return !bundleCook && array.content.rfind("prefab ", 0) == 0 && !strippingPlan.leftOutReason(array.content.substr(7)).empty();
             });
-            scriptTerrainSources = terrainSourcesOfScripts(*project, *terrainLayers);
+            scriptTerrainSources = terrainSourcesOfScripts(*project, *terrainLayers, settings);
         }
-        gathered.set_value(TextureExport::gather(*project, inputs, gatherError));
+        gathered.set_value(TextureExport::gather(*project, inputs, gatherError, settings));
     });
     if (!gatheredFuture.get()) {
         setError("Texture import settings: " + gatherError);

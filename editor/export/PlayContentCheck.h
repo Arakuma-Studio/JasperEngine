@@ -5,8 +5,9 @@
 
 // Check Build Content in Play (docs/specs/scene-check-presets-build-content.md R12-R17, D7): while
 // editor Play runs, every file the game loads is compared with what a build would ship. On when the
-// project strips anything: Asset Stripping is Referenced Only, Exclude From Build has a glob, or the
-// active Build Profile excludes paths or labels; otherwise Play sets nothing up. The plan is the
+// project strips anything: Asset Stripping is Referenced Only, Exclude From Build has a glob (the
+// active Build Profile's own lists, where it overrides them), or the active Build Profile excludes
+// paths or labels; otherwise Play sets nothing up. The plan is the
 // exporter's (AssetStrippingPlan), cached by a key of the dependency index, the asset database,
 // the in-memory edges of unsaved documents, the sources the plan reads (Lua, C++, JSON,
 // project.yaml), the stripping settings, the scenes in build and the active profile, so a Play start
@@ -74,8 +75,8 @@ namespace jasperengine::editor {
         uint64_t plansMade() const;
 
         // the setting that ships it: "Always Include (player.always_include)", the Exclude From
-        // Build glob, or the profile
-        static std::string settingFor(const std::string& reason);
+        // Build glob, or the profile; `profile`: whose own lists were checked, its overrides then
+        static std::string settingFor(const std::string& reason, const BuildProfile* profile = nullptr);
         // the path a Console warning names, "" for another line
         static std::string pathOfMessage(const std::string& message);
         // R16: Add to Always Include, one undo step on the project history; false when it is in
@@ -95,6 +96,7 @@ namespace jasperengine::editor {
         size_t total = 0;
         bool checked = false;
         std::string sessionScene;
+        std::shared_ptr<const BuildProfile> sessionProfile;   // the active one, when it overrides the lists
         // the cached plan and its key
         std::string planKey;
         std::shared_ptr<const AssetStrippingPlan> plan;
@@ -112,7 +114,7 @@ namespace jasperengine::editor {
 
         void record(const std::string& path, const std::string& reason, const std::string& traceback);
         // the key without the sources' stamps: "" when the plan must not be cached
-        static std::string fastKeyOf(Project& project);
+        static std::string fastKeyOf(Project& project, const AssetStrippingSettings& settings);
     };
 
 }

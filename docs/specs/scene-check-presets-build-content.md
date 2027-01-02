@@ -423,9 +423,9 @@ Public concepts only; no other engine's code is copied.
   lives outside the assets folder. Default: the check reports the paths the game opens; a left-out FBX
   shows as the failed model load S98 already gives, not as a check row.
 - **Overrides of Asset Stripping in a Build Profile** (`player.asset_stripping` as a profile
-  override): the check uses the project's settings plus the profile's content exclusions; a profile
-  that overrides the mode is reported at Play start in one Console line saying the check uses the
-  project's mode. Default: project mode.
+  override, and Always Include and Exclude From Build): the check reads the active profile's own
+  lists, as its builds do, and the warning names the profile to change. Default: a profile whose
+  settings do not resolve is checked with the project's, said in one Console warning.
 - **Core budget.** Moving `check_level` (about 1,100 characters with its new parameters) into core
   needs the same characters cut from other core tools; done by shortening descriptions without
   losing a rule an eval case needs.

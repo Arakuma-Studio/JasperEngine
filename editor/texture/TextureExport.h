@@ -38,8 +38,9 @@ namespace jasperengine::editor {
     class TextureExport {
     public:
         // The settings and references of every texture source (main thread); false when a
-        // reference reads an editor-decoded source (TIFF, PSB) as a file
-        static bool gather(Project& project, std::map<std::string, TextureCookInputs>& inputs, std::string& error);
+        // reference reads an editor-decoded source (TIFF, PSB) as a file. `settings`: a Build Profile's (its Always
+        // Include), none: the project's
+        static bool gather(Project& project, std::map<std::string, TextureCookInputs>& inputs, std::string& error, const Project* settings = nullptr);
 
         // Cooks `inputs` for `families` (any thread) into <assetsOut>/je-cooked; an empty
         // assetsOut cooks into the cache only (`cook-textures`). `progress` gets (done, total, path).

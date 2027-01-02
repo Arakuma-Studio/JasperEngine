@@ -8,10 +8,12 @@
 
 #include "players/ModuleUsage.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectSettingsTypes.h"
 #include "support/SystemTestAccess.h"
 #include "texture/TerrainDetailBuilder.h"
 #include "texture/TerrainSliceCook.h"
 #include "texture/TextureExport.h"
+#include "util/FileUtils.h"
 #include "util/PngWriter.h"
 
 #include <algorithm>
@@ -196,6 +198,12 @@ TEST_F(TerrainSliceCookTest, ScriptsKeepTheMapsTheyName) {
     TerrainLayerArrays arrays;
     arrays.collect({"scene Main Scene", scene->scene, {terrainEntity}}, true);
     EXPECT_EQ(terrainSourcesOfScripts(*project, arrays), std::set<std::string>{b});
+    // and a Build Profile's own Always Include
+    const std::shared_ptr<Project> profile = Project::makeSettingsSnapshot(*project);
+    AssetStrippingSettings stripping = project->settings().getAssetStripping();
+    stripping.alwaysInclude = {FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(project->getAssetsPath() / c))};
+    profile->settings().setAssetStripping(stripping);
+    EXPECT_EQ(terrainSourcesOfScripts(*project, arrays, profile.get()), (std::set<std::string>{b, c}));
 }
 
 TEST_F(TerrainSliceCookTest, TheSettingOffCooksNothing) {
