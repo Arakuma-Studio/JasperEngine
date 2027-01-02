@@ -356,9 +356,9 @@ TEST_F(FileChangeCoalescerTests, AFileFoundWhileItsOwnEventsArePendingIsLeftToTh
     env.disk["/p/new/a"] = FakeEnvironment::file(5, 1, 10);
     raw(Type::Created, "/p/new/a");
     const auto due = now + coalescer.getSettings().quiet;
-    advance(100);
+    advance(20);
     coalescer.found("/p/new/a", env.disk["/p/new/a"], now);
-    EXPECT_EQ(coalescer.nextDeadline(), due);
+    EXPECT_EQ(coalescer.nextDeadline(), due) << "its quiet window is not cut short";
     EXPECT_EQ(kinds(run()), "added:/p/new/a");
 
     // but not to a removal: the file is there again
