@@ -58,8 +58,12 @@ std::vector<std::string> jasperengine::editor::htmlui::findProjectDocuments(cons
     std::error_code ec;
     if (!fs::is_directory(target.assetsDir, ec))
         return documents;
-    fs::recursive_directory_iterator it(target.assetsDir, fs::directory_options::skip_permission_denied, ec);
+    // a folder it may not read ends the listing for a caller that asks: a page in it would be missed
+    const fs::directory_options options = error ? fs::directory_options::none : fs::directory_options::skip_permission_denied;
+    fs::path at = target.assetsDir;
+    fs::recursive_directory_iterator it(target.assetsDir, options, ec);
     for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)){
+        at = it->path();
         if (it->is_directory(ec)){
             if (skippedDirectory(it->path().filename()) || ExcludedFolders::isExcluded(it->path()))
                 it.disable_recursion_pending();
@@ -72,7 +76,7 @@ std::vector<std::string> jasperengine::editor::htmlui::findProjectDocuments(cons
             documents.push_back(assetPath);
     }
     if (ec && error)
-        *error = "the folders of " + editor::FileUtils::pathToGenericUtf8(target.assetsDir) + " cannot be listed: " + ec.message();
+        *error = "the folders of the project cannot all be listed (" + editor::FileUtils::pathToGenericUtf8(at) + ": " + ec.message() + ")";
     std::sort(documents.begin(), documents.end());
     return documents;
 }
@@ -101,8 +105,10 @@ RemoveUnusedResult jasperengine::editor::htmlui::removeUnusedImports(const Impor
         return true;
     };
     const std::vector<std::string> documents = findProjectDocuments(target, &result.error);
-    if (!result.error.empty())
+    if (!result.error.empty()){
+        result.error += ", and a page there may use any of the imports: nothing was removed";
         return result;
+    }
     for (const std::string& document : documents){
         for (const DiscoveredReference& reference : discoverRemoteReferences(target, document, &unreadable))
             referenced.insert(ImportManifest::normalizeUrl(reference.url));
