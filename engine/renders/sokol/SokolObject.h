@@ -254,6 +254,8 @@ namespace jasperengine{
         bool drawWaiting = false;
         // the last beginDraw drew with its view variant (isViewDrawn)
         bool viewDrawn = false;
+        // drew two or more objects together since it was loaded (hasDrawnBatch)
+        bool batchDrawn = false;
         // the pipelines made ahead for another variant of the shader (prewarmWith), per type
         struct Prewarmed {
             uint32_t shader;
@@ -357,8 +359,6 @@ namespace jasperengine{
         int batchInstanceBindSlot = -1;
         BatchLayout batchLayout = BatchLayout::NONE;
         const char* batchLinkFailure = nullptr;
-        // drew two or more objects together since it was loaded (hasDrawnBatch)
-        bool batchDrawn = false;
         // the next draw's batch (setNextDrawBatch), taken by that draw
         SokolObject* nextBatchVariant = nullptr;
         int nextBatchObjectSlot = -1;
