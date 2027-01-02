@@ -7,6 +7,7 @@
 #include "audio/AudioFileCheck.h"
 #include "htmlui/compat/Hash.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 #include "jobs/JobSystem.h"
 #include "model/ModelCookCache.h"
 
@@ -20,7 +21,6 @@
 #include <cstddef>
 #include <atomic>
 #include <cmath>
-#include <fstream>
 #include <locale>
 #include <memory>
 #include <mutex>
@@ -185,11 +185,6 @@ void foldToMono(std::vector<std::vector<float>>& planar) {
         planar[0][i] = sum * scale;
     }
     planar.resize(1);
-}
-
-std::string cookReadFile(const fs::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
 nlohmann::json cookRecordJson(const std::string& key, const AudioCook::Result& r) {
@@ -425,12 +420,17 @@ void AudioCookBatch::run(ModelCookCache& cache, std::vector<AudioCookItem>& item
                     if (!item.result.cooked) {
                         item.cacheHit = true;
                     } else {
-                        item.result.bytes = cookReadFile(cache.artifactPath(key, ".ogg"));
+                        SharedFileReader::readAll(cache.artifactPath(key, ".ogg"), item.result.bytes);
                         item.cacheHit = item.result.bytes.size() == record.value("bytes", (size_t)0) && !item.result.bytes.empty();
                     }
                 }
-                if (!item.cacheHit) {
-                    item.result = AudioCook::cook(cookReadFile(item.source), item.options, cancelled);
+                std::string source;
+                if (!item.cacheHit && !SharedFileReader::readAll(item.source, source)) {
+                    // (and nothing in the cache: the next build reads it again)
+                    item.result = AudioCook::Result();
+                    item.result.kept = "cannot be read whole";
+                } else if (!item.cacheHit) {
+                    item.result = AudioCook::cook(source, item.options, cancelled);
                     if (hashed && !item.result.cancelled) {
                         io::AtomicWriteOptions options;
                         options.durability = io::Durability::Cache;

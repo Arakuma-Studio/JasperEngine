@@ -15,12 +15,11 @@
 #pragma once
 
 #include "asset/AssetTypes.h"
+#include "io/watch/SharedFileReader.h"
 #include "util/SafeWrite.h"
 
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -48,9 +47,9 @@ namespace jasperengine::editor::mcp {
             target = path;
             existed = fs::is_regular_file(path, ec);
             metaExisted = fs::exists(fs::symlink_status(AssetTypes::metaPathFor(path), ec));
-            if (existed) {
-                std::ifstream in(path, std::ios::binary);
-                previous.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            if (existed && !SharedFileReader::readAll(path, previous)) {
+                error = "its previous version cannot be read whole, so it is left as it is";
+                return false;
             }
             active = true;
             created.clear();
