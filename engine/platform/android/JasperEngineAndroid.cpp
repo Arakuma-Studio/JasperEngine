@@ -22,6 +22,7 @@
 #include "util/PlatformRules.h"
 #include "util/StringUtils.h"
 
+#include <android/api-level.h>
 #include <android/looper.h>
 #include <android/sensor.h>
 #include <android/window.h>
@@ -621,6 +622,20 @@ jasperengine::NetworkReachability JasperEngineAndroid::getInternetReachability()
     if (value == 1) return jasperengine::NetworkReachability::ReachableViaCarrierDataNetwork;
     if (value == 2) return jasperengine::NetworkReachability::ReachableViaLocalAreaNetwork;
     return jasperengine::NetworkReachability::NotReachable;
+}
+
+jasperengine::PointerLockSupport JasperEngineAndroid::getPointerLockSupport(){
+    return jasperengine::android::pointerLockSupport(jasperengine::Engine::isAndroidMouseEvents(), android_get_device_api_level());
+}
+
+void JasperEngineAndroid::setMouseMode(jasperengine::MouseMode mode){
+    const int request = NativeEngine::getInstance()->nextPointerRequest(mode);
+    if (request == jasperengine::android::PointerRequest::UNCHANGED) return;
+    JniData& jniData = NativeEngine::getInstance()->getJniData();
+    JNIEnv* env = platformEnv(jniData.platformSetMouseMode);
+    if (!env) return;
+    env->CallStaticVoidMethod(jniData.platformClsRef, jniData.platformSetMouseMode, jniData.gameActivityObjRef, (jint)request);
+    clearJavaException(env, "setMouseMode");
 }
 
 void JasperEngineAndroid::requestAudioFocus(jasperengine::AudioOtherApps choice){

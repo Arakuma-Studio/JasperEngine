@@ -409,6 +409,7 @@ namespace jasperengine {
         
         static bool callMouseInTouchEvent;
         static bool callTouchInMouseEvent;
+        static bool androidMouseEvents;
         static bool useDegrees;
 
         static bool allowEventsOutCanvas;
@@ -819,6 +820,12 @@ namespace jasperengine {
 
         static void setCallTouchInMouseEvent(bool callTouchInMouseEvent);
         static bool isCallTouchInMouseEvent();
+
+        // Android: a mouse or touchpad sends mouse events (all its buttons, onMouseDown/Up/Move) and
+        // MouseMode::CAPTURED locks its pointer. Off, a pressed button is a finger's touch, as in games
+        // from before this setting; other platforms ignore it
+        static void setAndroidMouseEvents(bool androidMouseEvents);
+        static bool isAndroidMouseEvents();
         
         static void setUseDegrees(bool useDegrees);
         static bool isUseDegrees();

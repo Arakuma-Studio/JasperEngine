@@ -97,7 +97,7 @@ const std::vector<std::string>& StreamSchema::knownRootKeys(RootKind kind) {
             // S87: Project Settings > Localization
             "localization",
             // S95: Project Settings > Time and Input > Simulate Touch From Mouse
-            "time", "simulateTouchFromMouse", "linuxTouch",
+            "time", "simulateTouchFromMouse", "linuxTouch", "androidMouseEvents",
             // Project Settings > UI > Keyboard Avoidance
             "uiKeyboardAvoidance",
             // Project Settings > Input > Drag Threshold

@@ -234,6 +234,7 @@ public class MainActivity extends GameActivity {
 		final String id = Integer.toHexString(System.identityHashCode(this));
 		if (owner == null) {
 			engineOwner = this;
+			JasperPointer.reset();
 			Log.i("JasperEngine", "MainActivity " + id + " created: it runs the engine");
 		} else if (!owner.isFinishing() && !owner.isDestroyed() && nativeFree()) {
 			yielding = true;
@@ -529,7 +530,20 @@ public class MainActivity extends GameActivity {
 	@Override
 	public void onWindowFocusChanged(boolean hasFocus) {
 		super.onWindowFocusChanged(hasFocus);
-		if (!engineDeferred) JasperNative.dispatchWindowFocusChanged(hasFocus);
+		if (engineDeferred) return;
+		JasperPointer.onWindowFocus(this, mSurfaceView, hasFocus);
+		JasperNative.dispatchWindowFocusChanged(hasFocus);
+	}
+
+	void setMouseMode(int mode) {
+		JasperPointer.setMode(this, mSurfaceView, mode);
+	}
+
+	// Android 8 and later: a capture was given, or ended (the window lost the focus)
+	@Override
+	public void onPointerCaptureChanged(boolean hasCapture) {
+		super.onPointerCaptureChanged(hasCapture);
+		if (!engineDeferred) JasperPlatform.pointerCaptured = hasCapture;
 	}
 
 	@Override

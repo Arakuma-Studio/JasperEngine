@@ -621,6 +621,7 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 | `mouseMode` | rw | `MouseMode.*` |
 | `setMousePosition(x, y)` | static fn | |
 | `callMouseInTouchEvent`, `callTouchInMouseEvent`, `allowEventsOutCanvas`, `ignoreEventsHandledByUI` | rw | input routing flags; `callTouchInMouseEvent` (the mouse is also finger 0) starts at Project Settings > Input > Simulate Touch From Mouse (`input.simulate_touch_from_mouse`) |
+| `androidMouseEvents` | rw | bool, Project Settings > Input > Android Mouse Events |
 | `isUIEventReceived()` | static fn | |
 | `platform` | ro | `Platform.*` |
 | `graphicBackend` | ro | `GraphicBackend.*` |

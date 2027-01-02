@@ -836,6 +836,8 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
             else if (warning.code == "W-ANDROID-MIN-SDK")
                 hint = "W-ANDROID-MIN-SDK: set_project_settings android.min_sdk " + std::to_string(AndroidProjectSettings::MIN_SDK_FLOOR) +
                        " or higher";
+            else if (warning.code == "W-ANDROID-MOUSE")
+                hint = "W-ANDROID-MOUSE: ask the user, then set_project_settings input.android_mouse_events true, or false to keep it";
             else if (warning.code == "W-KEYBOARD-COVERS-FIELDS")
                 hint = "W-KEYBOARD-COVERS-FIELDS: ask the user, then set_project_settings ui.keyboard_avoidance true, or false to keep it";
             else if (warning.code == "W-IOS-AUDIO-SESSION")

@@ -97,6 +97,10 @@ void System::setMouseMode(MouseMode mode){
 
 }
 
+PointerLockSupport System::getPointerLockSupport(){
+    return PointerLockSupport::IMMEDIATE;
+}
+
 void System::setMousePosition(float x, float y){
     PlatformSupport::noteNoEffect("Engine.setMousePosition");
 }

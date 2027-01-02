@@ -162,6 +162,9 @@ namespace jasperengine::editor{
         // Input > Mouse Delta: Raw, else Canvas Units, which a project without the field keeps
         bool rawMouseDelta = false;
         bool mouseDeltaDeclared = false;
+        // Input > Android Mouse Events: Engine::androidMouseEvents; empty in a project from before it,
+        // which plays as it did (off) and is told of it at an Android export
+        std::optional<bool> androidMouseEvents;
         // Time: the fixed step and the frame delta cap, set before init in games and at Play start
         double fixedTimestep = 1.0 / 60.0;
         double maximumDeltaTime = 0.25;

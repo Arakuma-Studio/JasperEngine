@@ -2952,6 +2952,9 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     // Project Settings > Input > Mouse Delta, only when chosen: a file without it is an older project's
     if (project->settings().isMouseDeltaDeclared())
         root["mouseDelta"] = project->settings().isRawMouseDelta() ? "raw" : "canvas";
+    // absent = never chosen, off (projects from before Android Mouse Events)
+    if (project->settings().isAndroidMouseEventsSet())
+        root["androidMouseEvents"] = project->settings().isAndroidMouseEvents();
     if (project->settings().getFixedTimestep() != ProjectSettings::defaultFixedTimestep || project->settings().getMaximumDeltaTime() != ProjectSettings::defaultMaximumDeltaTime ||
         project->settings().getSmoothStartFrames() != 0) {
         YAML::Node time;
@@ -4038,6 +4041,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->settings().setLinuxTouch(linuxTouch == "touches" ? LinuxTouch::Touches : linuxTouch == "mouse_click" ? LinuxTouch::MouseClick : LinuxTouch::NotChosen);
         const std::string mouseDelta = node["mouseDelta"].IsDefined() ? node["mouseDelta"].as<std::string>("") : std::string();
         project->settings().setRawMouseDelta(mouseDelta == "raw", mouseDelta == "raw" || mouseDelta == "canvas");
+        project->settings().setAndroidMouseEvents(node["androidMouseEvents"].IsDefined()
+            ? std::optional<bool>(node["androidMouseEvents"].as<bool>(false)) : std::nullopt);
         const YAML::Node time = node["time"];
         const bool timeMap = time.IsDefined() && time.IsMap();
         // out of range (a hand edit): the default, as Project Settings > Time accepts no other

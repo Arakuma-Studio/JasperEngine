@@ -263,6 +263,7 @@ TextureStrategy Engine::textureStrategy = TextureStrategy::NONE;
 
 bool Engine::callMouseInTouchEvent = false;
 bool Engine::callTouchInMouseEvent = false;
+bool Engine::androidMouseEvents = false;
 bool Engine::useDegrees = true;
 bool Engine::allowEventsOutCanvas = false;
 bool Engine::ignoreEventsHandledByUI = true;
@@ -1100,6 +1101,18 @@ bool Engine::isCallTouchInMouseEvent(){
     return Engine::callTouchInMouseEvent;
 }
 
+void Engine::setAndroidMouseEvents(bool androidMouseEvents){
+    if (Engine::androidMouseEvents == androidMouseEvents) return;
+    Engine::androidMouseEvents = androidMouseEvents;
+    // a mode already asked for: what Android does for it changed
+    if (mouseMode != MouseMode::NORMAL)
+        setMouseMode(mouseMode);
+}
+
+bool Engine::isAndroidMouseEvents(){
+    return Engine::androidMouseEvents;
+}
+
 void Engine::setUseDegrees(bool useDegrees){
     Engine::useDegrees = useDegrees;
 }
@@ -1215,19 +1228,21 @@ CursorType Engine::getMouseCursor(){
     return mouseCursorType;
 }
 
+static PointerLockSupport pointerLockSupport(){
+    return System::hasInstance() ? System::instance().getPointerLockSupport() : PointerLockSupport::IMMEDIATE;
+}
+
 void Engine::setMouseMode(MouseMode mode){
     Engine::mouseMode = mode;
     // a browser locks the pointer at the next gesture (systemPointerLockChanged), a
     // desktop window at once
     if (mode != MouseMode::CAPTURED){
         Input::setPointerLockState(PointerLockState::UNLOCKED);
-    }else{
-#ifdef __EMSCRIPTEN__
+    }else if (pointerLockSupport() == PointerLockSupport::REPORTED){
         if (Input::getPointerLockState() != PointerLockState::LOCKED)
             Input::setPointerLockState(PointerLockState::PENDING);
-#else
+    }else{
         Input::setPointerLockState(windowFocused ? PointerLockState::LOCKED : PointerLockState::PENDING);
-#endif
     }
     if (viewLoaded){
         System::instance().setMouseMode(mode);
@@ -1245,10 +1260,8 @@ void Engine::systemPointerLockChanged(bool locked){
 void Engine::systemFocusChanged(bool focused){
     windowFocused = focused;
     if (focused){
-#ifndef __EMSCRIPTEN__
-        if (mouseMode == MouseMode::CAPTURED)
+        if (mouseMode == MouseMode::CAPTURED && pointerLockSupport() == PointerLockSupport::IMMEDIATE)
             Input::setPointerLockState(PointerLockState::LOCKED);
-#endif
         return;
     }
 

@@ -56,6 +56,9 @@ namespace jasperengine { namespace test {
             return preferredLocales.empty() ? System::getPreferredLocales() : preferredLocales;
         }
         float getScreenDpi() override { return screenDpi; }
+        // what MouseMode::CAPTURED does here (a desktop's by default)
+        PointerLockSupport pointerLock = PointerLockSupport::IMMEDIATE;
+        PointerLockSupport getPointerLockSupport() override { return pointerLock; }
         // every AudioSystem request for the OS's audio focus
         std::vector<AudioOtherApps> focusRequests;
         void requestAudioFocus(AudioOtherApps choice) override { focusRequests.push_back(choice); }

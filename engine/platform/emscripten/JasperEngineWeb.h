@@ -147,6 +147,7 @@ public:
 
     virtual void setMouseCursor(jasperengine::CursorType type) override;
     virtual void setMouseMode(jasperengine::MouseMode mode) override;
+    virtual jasperengine::PointerLockSupport getPointerLockSupport() override { return jasperengine::PointerLockSupport::REPORTED; }
 
     virtual std::string getUserDataPath() override;
     virtual std::string getCrashReportPath() override;

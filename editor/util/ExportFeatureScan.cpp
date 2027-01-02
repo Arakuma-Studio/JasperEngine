@@ -54,6 +54,14 @@ ExportFeatureScan::Feature ExportFeatureScan::udp() {
     return feature;
 }
 
+ExportFeatureScan::Feature ExportFeatureScan::mouse() {
+    Feature feature;
+    feature.name = "Mouse";
+    feature.lua = std::regex(R"(\bMouseMode\.CAPTURED\b|\bgetMouseButton(Down|Up)?\s*\(\s*[12]\b)");
+    feature.cpp = std::regex(R"(\bMouseMode\s*::\s*CAPTURED\b|\bgetMouseButton(Down|Up)?\s*\(\s*([12]\b|D_MOUSE_BUTTON_(RIGHT|MIDDLE|2|3)\b))");
+    return feature;
+}
+
 std::string ExportFeatureScan::luaOfHtml(const std::string& html) {
     std::string lua;
     const std::string lower = lowerText(html);

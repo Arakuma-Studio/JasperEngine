@@ -16,6 +16,7 @@ pixelArt:
 dragThreshold: 1.3
 linuxTouch: touches
 mouseDelta: raw
+androidMouseEvents: true
 htmlUiMsaaSamples: 0
 device:
   tiers:
@@ -67,7 +68,7 @@ web:
   oneStepPerWheelNotch: true
   maxPixelRatio: 2
   canvasAntialiasing: false
-startSceneId: 1937078258
+startSceneId: 4187986856
 loading:
   asyncLoading: true
 saveLocation: user_folder
@@ -86,4 +87,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 6cdb7058362ac1e458bda2b46b11bcde
+    filepathGuid: 9320c3ff63dd9156225678291dc75f1c

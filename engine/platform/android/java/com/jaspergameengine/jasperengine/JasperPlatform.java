@@ -662,6 +662,18 @@ public final class JasperPlatform {
 		}
 	}
 
+	// MouseMode.CAPTURED: whether the pointer is captured now (the game thread reads it every frame)
+	public static volatile boolean pointerCaptured = false;
+
+	// Engine.mouseMode, as JasperPointer names the modes
+	public static void setMouseMode(final Activity activity, final int mode) {
+		activity.runOnUiThread(new Runnable() {
+			@Override public void run() {
+				if (activity instanceof MainActivity) ((MainActivity) activity).setMouseMode(mode);
+			}
+		});
+	}
+
 	// Audio With Other Apps: what is left of the audio focus (jasperengine::AudioFocus), read every frame
 	public static volatile int audioFocus = 0;
 

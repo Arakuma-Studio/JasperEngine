@@ -435,6 +435,23 @@ TEST(AndroidPackage, DebuggableOnlyInDevelopmentBuilds) {
     EXPECT_FALSE(platform::androidRuntimeHasDebuggableMarker(dir.path()));
 }
 
+// Project Settings > Input > Android Mouse Events: a project from before it whose scripts lock the mouse or read its
+// other buttons is told once, at the Android export; a choice ends the message
+TEST(AndroidMouseExport, AProjectThatNeverChoseIsToldWhenItsScriptsNeedTheMouse) {
+    TestTempDir dir("android-mouse");
+    fs::create_directories(dir / "lua");
+    std::ofstream(dir / "lua" / "menu.lua") << "if Input.getMouseButtonDown(0) then start() end";
+    Project project;
+    EXPECT_TRUE(ExporterTestAccess::androidMouseWarnings(&project, dir.path()).empty()) << "the left button is a finger's touch";
+    std::ofstream(dir / "lua" / "player.lua") << "Engine.mouseMode = MouseMode.CAPTURED";
+    const std::vector<BuildWarning> warnings = ExporterTestAccess::androidMouseWarnings(&project, dir.path());
+    ASSERT_EQ(warnings.size(), 1u);
+    EXPECT_EQ(warnings[0].code, "W-ANDROID-MOUSE");
+    EXPECT_NE(warnings[0].message.find("lua/player.lua"), std::string::npos) << warnings[0].message;
+    project.settings().setAndroidMouseEvents(false);
+    EXPECT_TRUE(ExporterTestAccess::androidMouseWarnings(&project, dir.path()).empty()) << "off, by choice";
+}
+
 // Project Settings > Audio: an iOS game of a project from before the session settings ignores the silent switch and
 // stops the player's music, and its export says so; either setting chosen ends the message
 TEST(AudioSessionExport, AnOldProjectIsToldAtTheIosExport) {

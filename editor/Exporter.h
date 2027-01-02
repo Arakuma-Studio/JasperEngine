@@ -746,6 +746,9 @@ namespace jasperengine::editor {
         // (an earlier export's goes); a record_audio permission without a declaration is a warning
         bool writeMicrophoneSession(const fs::path& nativeRoot);
         void warnUndeclaredRecordAudio();
+        // W-ANDROID-MOUSE: the shipped code (under codeRoot, in codeDirs) locks the mouse or reads its other
+        // buttons, and the project never chose Android Mouse Events
+        void warnAndroidMouse(const fs::path& codeRoot, const std::vector<fs::path>& codeDirs);
         // W-IOS-AUDIO-SESSION: an iOS game of a project from before both audio session settings
         void warnIosAudioSession();
         // where the content steps' shaderlib notices come from (copyEngine's copy, else the editor's)
