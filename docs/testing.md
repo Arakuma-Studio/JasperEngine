@@ -2506,7 +2506,8 @@ A one-off network failure while fetching something does not fail a job: the imag
 Gradle retries through `systemProp.org.gradle.internal.*` in
 `engine/workspaces/androidstudio/gradle.properties` (Gradle 9.6 ignores the keys without
 `systemProp.`), and the NDK is installed before Gradle with a retry; a workflow's download commands
-(`brew`, `choco`, `curl`, `gh release download`) run through `tools/ci/retry.sh`, and the Vulkan SDK
+(`brew`, `choco`, `curl`, `gh release download`) run through `tools/ci/retry.sh`, as does one upload, a
+release's files in groups (`tools/ci/release.sh upload`), and the Vulkan SDK
 action gets a second step when the first fails. Windows ccache comes from its release zip
 (`tools/ci/ccache_windows.sh`: pinned version and sha256, cached, `ccache --version` checked), not
 Chocolatey, which exited 0 with nothing installed during an outage. Nothing else is retried: a flaky test gets `DISABLED_`
