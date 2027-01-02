@@ -1682,6 +1682,26 @@ bool editor::Exporter::generateShaders(const ExportConfig& cfg, Project* sourceP
     return progress.finished && !progress.failed;
 }
 
+void editor::Exporter::takeBuildSettings() {
+    const ProjectSettings& values = settings->settings();
+    // S102: what a compiled build links: the caller's choice, else JASPER_ENGINE_LIBRARY (AC8: the MCP
+    // tests of the compile path force local), else the project's
+    if (config.engineLibrary == EngineLibraryMode::Auto) {
+        const char* forced = std::getenv("JASPER_ENGINE_LIBRARY");
+        if (!(forced && parseEngineLibraryMode(forced, config.engineLibrary))) parseEngineLibraryMode(values.getEngineLibrary(), config.engineLibrary);
+    }
+    if (config.mode == ExportMode::Player && !androidCompile) {
+        if (config.method == BuildMethod::Auto) {
+            BuildMethod saved = BuildMethod::Auto;
+            if (parseBuildMethod(values.getBuildMethod(), saved)) config.method = saved;
+        }
+        config.packNativeResources = config.packNativeResources || values.isPackContent();
+    }
+    if (config.mode == ExportMode::Web) config.webMultithreaded = config.webMultithreaded || values.getThreadingSettings().webMultithreaded;
+    // Build Settings > Development Build, whichever front end exports
+    config.developmentBuild = config.developmentBuild || values.isDevelopmentBuild();
+}
+
 void editor::Exporter::runExport() {
     // The editor's regeneration of its cooked cache (a change picked up meanwhile, a setting)
     // waits for the whole export, which loads and unloads the closed scenes. The export's
@@ -1722,31 +1742,15 @@ void editor::Exporter::runExport() {
         }
     }
 
-    // S102: what a compiled build links: the caller's choice, else JASPER_ENGINE_LIBRARY (AC8: the MCP
-    // tests of the compile path force local), else the project's
-    if (project && config.engineLibrary == EngineLibraryMode::Auto) {
-        const char* forced = std::getenv("JASPER_ENGINE_LIBRARY");
-        if (!(forced && parseEngineLibraryMode(forced, config.engineLibrary)))
-            parseEngineLibraryMode(settings->settings().getEngineLibrary(), config.engineLibrary);
-    }
+    if (project) takeBuildSettings();
 
     // a player for a target: prebuilt, or this export's Desktop/Web build (S30 D1); an Android
     // Compile build comes back here for its generation steps (runAndroidCompile)
     if (project && config.mode == ExportMode::Player && !androidCompile) {
-        if (config.method == BuildMethod::Auto) {
-            BuildMethod saved = BuildMethod::Auto;
-            if (parseBuildMethod(settings->settings().getBuildMethod(), saved)) config.method = saved;
-        }
-        config.packNativeResources = config.packNativeResources || settings->settings().isPackContent();
         runPlayerBuild();
         return;
     }
     const bool shaderGenerationOnly = (project == nullptr);
-    if (project && config.mode == ExportMode::Web)
-        config.webMultithreaded = config.webMultithreaded || settings->settings().getThreadingSettings().webMultithreaded;
-    // Build Settings > Development Build, whichever front end exports
-    if (project)
-        config.developmentBuild = config.developmentBuild || settings->settings().isDevelopmentBuild();
     // content-bundles R50: protection is a player build's (Build Settings > Build, build_project mode
     // player); this export would ship the content readable, so it is refused rather than made
     if (project && !holdFinish && (config.mode == ExportMode::Desktop || config.mode == ExportMode::Web) &&
@@ -7696,10 +7700,11 @@ std::string editor::Exporter::videoUrlScene(const Project& project) {
     return "";
 }
 
-std::vector<std::string> editor::Exporter::androidManifestPermissions(const Project& project, const AndroidProjectSettings& android,
+std::vector<std::string> editor::Exporter::androidManifestPermissions(const Project& project, const Project& settings,
                                                                       bool development, const fs::path& codeRoot,
                                                                       const std::vector<fs::path>& codeDirs, bool report,
                                                                       std::string* undeclaredInternet) {
+    const AndroidProjectSettings& android = settings.settings().getAndroidProjectSettings();
     // INTERNET: Internet Access "require", the permission ticked, or a network client in the shipped code
     // (Lua, HTML UI Lua, C++ scripts)
     bool internet = android.permissions.count("internet") > 0 || android.internetAccess == AndroidInternetAccess::Require;
@@ -7742,7 +7747,7 @@ std::vector<std::string> editor::Exporter::androidManifestPermissions(const Proj
     // what the scripts' platform services need, on top of the chosen permissions; RECORD_AUDIO only for a
     // game that declares microphone use (Player > Microphone Usage Description)
     std::set<std::string> permissions = androidPermissionsWithMicrophone(android.permissions,
-                                                                         !project.settings().getApplicationSettings().microphoneUsageDescription.empty());
+                                                                         !settings.settings().getApplicationSettings().microphoneUsageDescription.empty());
     const ScriptServiceUse serviceUse = scanScriptServiceUse(webSourceRoots(&project));
     if (serviceUse.vibrate && permissions.insert("vibrate").second && report) {
         Out::info("Android: added the VIBRATE permission (System.vibrate in %s)", serviceUse.vibrateFile.filename().string().c_str());
@@ -7913,7 +7918,7 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     const fs::path exportRoot = getExportProjectRoot();
     std::string undeclaredInternet;
     const std::vector<std::string> permissions =
-        androidManifestPermissions(*project, android, config.developmentBuild || config.buildType == "Debug", exportRoot,
+        androidManifestPermissions(*project, *settings, config.developmentBuild || config.buildType == "Debug", exportRoot,
                                    {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"}, true, &undeclaredInternet);
     if (!undeclaredInternet.empty()) warn("W-ANDROID-INTERNET", undeclaredInternet);
     for (const std::string& permission : permissions) {

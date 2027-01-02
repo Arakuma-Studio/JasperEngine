@@ -877,6 +877,13 @@ std::shared_ptr<Project> editor::resolveBuildSettings(Project& project, const Bu
     return snapshot;
 }
 
+std::shared_ptr<Project> editor::settingsOfProfile(Project& project, const std::string& name, std::string& error) {
+    std::vector<BuildWarning> warnings;
+    if (name.empty()) return resolveBuildSettings(project, nullptr, warnings, error);
+    BuildProfile profile;
+    return buildprofiles::load(project.getProjectPath(), name, profile, error) ? resolveBuildSettings(project, &profile, warnings, error) : nullptr;
+}
+
 // ---------------------------------------------------------------- content
 
 std::string BuildContentFilter::pathRefusal(const std::string& path) {

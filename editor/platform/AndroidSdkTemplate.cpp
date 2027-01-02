@@ -307,7 +307,7 @@ bool projectInputs(const Project& project, const Project& settings, bool develop
     inputs.applicationId = Exporter::applicationIdOf(settings, BuildPlatform::Android, appName) +
                            (own.keystorePath.empty() ? own.debugPackageSuffix : std::string());
     // the template is built before the content is cooked: the code it scans is the project's own (#1133)
-    inputs.permissions = Exporter::androidManifestPermissions(project, own, development, project.getProjectPath(),
+    inputs.permissions = Exporter::androidManifestPermissions(project, settings, development, project.getProjectPath(),
                                                               Exporter::webSourceRoots(&project), report);
     for (const std::string& permission : inputs.settings.extraPermissions) inputs.permissions.push_back(permission);
     inputs.astc = !settings.settings().getTextureSettings().androidEtc2Fallback;

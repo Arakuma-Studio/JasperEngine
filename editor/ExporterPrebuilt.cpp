@@ -321,7 +321,6 @@ void editor::Exporter::runPlayerBuild() {
     for (const BuildWarning& warning : profileWarnings) warn(warning.code, warning.message);
     // content-bundles R50: decided again for each build (prepareProtection)
     protection.reset();
-    if (project) config.developmentBuild = config.developmentBuild || settings->settings().isDevelopmentBuild();
     const std::string backend = normalizeBackend(config.graphicBackend);
     const std::vector<std::string> backends = platformBackends(config.platform);
     if (!config.graphicBackend.empty() && (backend.empty() || std::find(backends.begin(), backends.end(), backend) == backends.end())) {
@@ -844,14 +843,17 @@ bool editor::Exporter::cookScenes() {
     if (project && !bundleOnly) {
         std::string warning;
         // under assets/: a player reads asset://tests/ on every platform (from the content pack too)
-        const bool includeTests = settings->settings().isIncludeTests() || gametests::includeTestsForced();
-        if (!gametests::exportTests(project->getProjectPath(), config.developmentBuild, includeTests, contentDir / "assets", warning, error)) {
+        if (!gametests::exportTests(project->getProjectPath(), config.developmentBuild, includesTests(), contentDir / "assets", warning, error)) {
             setError(error);
             return false;
         }
         if (!warning.empty()) warn("W-TESTS", warning);
     }
     return true;
+}
+
+bool editor::Exporter::includesTests() const {
+    return settings->settings().isIncludeTests() || gametests::includeTestsForced();
 }
 
 uint32_t editor::Exporter::profileStartScene() const {
@@ -1638,7 +1640,7 @@ bool editor::Exporter::finalizeAndroid() {
     // folder (cookContent copied it there)
     const fs::path exportRoot = getExportProjectRoot();
     std::string undeclaredInternet;
-    package.permissions = androidManifestPermissions(*project, android, package.debug, exportRoot,
+    package.permissions = androidManifestPermissions(*project, *settings, package.debug, exportRoot,
                                                      {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"}, true, &undeclaredInternet);
     if (!undeclaredInternet.empty()) warn("W-ANDROID-INTERNET", undeclaredInternet);
     package.keystore = android.keystorePath.empty() || android.keystorePath.is_absolute() ? android.keystorePath

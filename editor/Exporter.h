@@ -682,11 +682,14 @@ namespace jasperengine::editor {
         // the log already, so this line is not one more error in the Console
         void setError(const std::string& message, bool reported = false);
         void runExport();
+        // what the caller left to the build's settings: the build method, the engine library, Content Pack, threads, Development Build
+        void takeBuildSettings();
         // ExportMode::Player: the method, then the prebuilt steps or the Compile build (D1)
         void runPlayerBuild();
         bool runPrebuilt();
         bool resolvePlayer();
         // R6 steps after the content ones
+        bool includesTests() const;   // Build Settings > Include Tests (or run_build's own)
         bool cookScenes();
         bool writeGameConfig();
         bool stagePlayer();
@@ -1235,13 +1238,13 @@ namespace jasperengine::editor {
         // AndroidManifest.xml and a prebuilt package's alike)
         static const char* androidPermissionName(const std::string& key);
         // The <uses-permission> names ("android.permission.INTERNET") of an Android build of `project` with
-        // these settings, whichever way it is packaged: a Gradle project, a prebuilt player, an Android
+        // `settings` (a Build Profile's, else the project itself), whichever way it is packaged: a Gradle project, a prebuilt player, an Android
         // Compile template (#1133, #1032). The ticked ones; INTERNET (and ACCESS_NETWORK_STATE) for Internet
         // Access "require", a Development Build (the remote console), Http in the code that ships or a video
         // URL; VIBRATE and ACCESS_NETWORK_STATE for the scripts' System.vibrate and getInternetReachability.
         // `codeDirs` (below `codeRoot`) hold the Lua, HTML UI documents and C++ scripts the build ships. With
         // `report`, each addition is logged; `undeclaredInternet` takes the warning about native plugins without INTERNET
-        static std::vector<std::string> androidManifestPermissions(const Project& project, const AndroidProjectSettings& android,
+        static std::vector<std::string> androidManifestPermissions(const Project& project, const Project& settings,
                                                                     bool development, const fs::path& codeRoot,
                                                                     const std::vector<fs::path>& codeDirs, bool report = true,
                                                                     std::string* undeclaredInternet = nullptr);

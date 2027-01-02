@@ -1794,7 +1794,8 @@ void ExportWindow::startConfiguredExport(bool overwriteTarget) {
             return;
         }
         if (exportConfig.graphicBackend.empty()) exportConfig.graphicBackend = jasperengine::editor::platformBackends(exportConfig.platform).front();
-        parseAndroidFormat(m_project->settings().getAndroidProjectSettings().packageFormat, exportConfig.androidFormat);
+        if (const std::shared_ptr<Project> settings = settingsOfProfile(*m_project, exportConfig.buildProfile, error))
+            parseAndroidFormat(settings->settings().getAndroidProjectSettings().packageFormat, exportConfig.androidFormat);
         const LocalBuildSettings build = AppSettings::getBuildSettings(m_project->getProjectPath() / "project.yaml");
         exportConfig.cmakeCCompiler = build.cCompiler;
         exportConfig.cmakeCxxCompiler = build.cxxCompiler;

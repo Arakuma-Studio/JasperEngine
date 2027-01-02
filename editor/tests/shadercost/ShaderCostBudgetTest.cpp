@@ -678,6 +678,13 @@ TEST_F(ShaderCostBudgetRunTest, ABuildProfilesOwnTiersAreMeasured) {
             EXPECT_TRUE(contains(warnings[0], "phones with this GPU are " + tier + " ones")) << warnings[0];
         }
     }
+    // and its own When Over Budget: off, this build is not checked
+    profile->settings().setShaderCostBuildAction(BudgetAction::Off);
+    Exporter unchecked;
+    std::vector<std::string> warnings;
+    std::string error;
+    EXPECT_TRUE(ExporterTestAccess::checkShaderBudgets(unchecked, &project, BuildPlatform::Android, warnings, error, profile.get())) << error;
+    EXPECT_TRUE(warnings.empty());
     Device::resetTier();
 #endif
 }

@@ -626,14 +626,6 @@ jobmodel::BuildKind buildModelKind(ExportMode mode, BuildPlatform platform, bool
                                                                                                     : jobmodel::BuildKind::CompiledDesktop;
 }
 
-// The settings a build with that Build Profile has ("": the project's); null with `error` when it does not resolve
-std::shared_ptr<Project> settingsOfProfile(Project& project, const std::string& name, std::string& error) {
-    std::vector<BuildWarning> warnings;
-    if (name.empty()) return resolveBuildSettings(project, nullptr, warnings, error);
-    BuildProfile profile;
-    return buildprofiles::load(project.getProjectPath(), name, profile, error) ? resolveBuildSettings(project, &profile, warnings, error) : nullptr;
-}
-
 // The method the exporter will pick for a player build of `config` at `settings`, and the player it has for it
 struct PlayerMethod {
     std::string runtimeId;
@@ -1278,8 +1270,17 @@ void buildProjectTool(const CallPtr& call) {
         }
         config.developmentBuild = profileGiven && profile.development ? *profile.development : args.value("development", false);
         if (profileGiven) config.buildProfile = profile.name;
-        // the project's package format (Project Settings > Android), unless the call names one
-        const std::string format = lowerText(args.value("android_format", project->settings().getAndroidProjectSettings().packageFormat));
+        // the build's package format (Project Settings > Android, or the Build Profile's), unless the call names one
+        std::string format = args.value("android_format", project->settings().getAndroidProjectSettings().packageFormat);
+        if (!args.contains("android_format") && profileGiven && config.platform == BuildPlatform::Android) {
+            const std::shared_ptr<Project> settings = settingsOfProfile(*project, profile.name, error);
+            if (!settings) {
+                call->fail(error + ".");
+                return;
+            }
+            format = settings->settings().getAndroidProjectSettings().packageFormat;
+        }
+        format = lowerText(format);
         if (!parseAndroidFormat(format, config.androidFormat)) {
             call->fail("android_format must be aab (Google Play: one ABI per device), apk-per-abi or apk (one universal APK).");
             return;
