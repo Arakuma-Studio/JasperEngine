@@ -11,6 +11,7 @@
 
 #include "Engine.h"
 #include "asset/AssetIndex.h"
+#include "command/type/EntityStateCmd.h"
 #include "command/type/SetAssetMetaCmd.h"
 #include "component/TerrainWorldComponent.h"
 #include "subsystem/FoliageSystem.h"
@@ -324,11 +325,71 @@ TEST_F(TerrainWorldConvertTest, AFailedConversionLeavesNoFolder) {
     ASSERT_TRUE(refused) << "the conversion did not reach the step after its folder";
     EXPECT_EQ(failed.entity, NULL_ENTITY);
     EXPECT_FALSE(fs::exists(folder)) << failed.error;
+    EXPECT_NE(failed.failure().find(". Nothing was changed."), std::string::npos) << failed.failure();
     EXPECT_EQ(history()->position(), steps);
     EXPECT_TRUE(scene->scene->isEntityActive(terrainEntity));
 
     const TerrainConvertResult again = convertTerrainNow(project.get(), scene->id, terrainEntity, options);
     EXPECT_NE(again.entity, NULL_ENTITY) << again.error;
+}
+
+// The answer says "Nothing was changed" only when that is so: here the undo is refused with the step that failed
+TEST_F(TerrainWorldConvertTest, AFailedConversionThatCannotBeTakenBackSaysWhatIsLeft) {
+    giveSurface();
+    TerrainConvertOptions options;
+    options.assetPath = "Failing.terrainworld";
+    const fs::path folder = project->resolveAssetPath(options.assetPath);
+    const size_t steps = history()->position();
+    const auto previous = CommandHistory::beforeMutation;
+    CommandHistory::beforeMutation = [&](std::string&) { return history()->position() == steps; };
+    const TerrainConvertResult failed = convertTerrainNow(project.get(), scene->id, terrainEntity, options);
+    CommandHistory::beforeMutation = previous;
+    EXPECT_EQ(failed.entity, NULL_ENTITY);
+    ASSERT_EQ(history()->position(), steps + 1);
+    ASSERT_TRUE(fs::exists(folder));
+    const std::string answer = failed.failure();
+    EXPECT_EQ(answer.find("Nothing was changed"), std::string::npos) << answer;
+    EXPECT_NE(answer.find(history()->undoCommand()->describe()), std::string::npos) << answer;
+    EXPECT_NE(answer.find(folder.string()), std::string::npos) << answer;
+    // what it says to do works
+    ASSERT_TRUE(history()->undo());
+    fs::remove_all(folder);
+    EXPECT_NE(convertTerrainNow(project.get(), scene->id, terrainEntity, options).entity, NULL_ENTITY);
+}
+
+// edit_terrain_world's ops on a World that is there: no folder of their own
+TEST_F(TerrainWorldConvertTest, AnEditThatCannotBeTakenBackSaysWhatIsLeft) {
+    const auto edit = [&] { return history()->addCommandNoMerge(EntityStateCmd::active(project.get(), scene->id, {terrainEntity}, false)); };
+    const auto takeBack = [&](size_t start, const std::string& error) {
+        NewWorldFolder none;
+        bool left = false;
+        const std::string answer = undoTerrainWorldEdit(*history(), start, none, error, &left);
+        return terrainWorldFailure(answer, left);
+    };
+    const size_t start = history()->mark();
+    ASSERT_TRUE(edit());
+    const std::string step = history()->undoCommand()->describe();
+    const auto previous = CommandHistory::beforeMutation;
+    CommandHistory::beforeMutation = [](std::string&) { return false; };
+    // (a step's own reason may hold the sentence)
+    const std::string stuck = takeBack(start, "ops[1]: it failed. Nothing was changed.");
+    CommandHistory::beforeMutation = previous;
+    EXPECT_EQ(stuck, "ops[1]: it failed; taking it back failed too, so \"" + step + "\" is still done: undo it.");
+    EXPECT_FALSE(scene->scene->isEntityActive(terrainEntity));
+
+    for (const char* error : {"ops[1]: it failed", "ops[1]: it failed.", "ops[1]: it failed. Nothing was changed.", "ops[1]: it failed; nothing was changed"}) {
+        EXPECT_EQ(takeBack(start, error), "ops[1]: it failed. Nothing was changed.") << error;
+    }
+    EXPECT_EQ(takeBack(start, ""), "Nothing was changed.");
+    EXPECT_EQ(terrainWorldFailure("", true), "");
+    EXPECT_TRUE(scene->scene->isEntityActive(terrainEntity));
+    EXPECT_FALSE(history()->canRedo()) << "a failed edit is not done again";
+
+    // one that failed before its first step leaves the user's redo
+    ASSERT_TRUE(edit());
+    ASSERT_TRUE(history()->undo());
+    takeBack(start, "ops[0]: it failed");
+    EXPECT_TRUE(history()->canRedo());
 }
 
 }  // namespace TerrainWorldConvertTest_cpp

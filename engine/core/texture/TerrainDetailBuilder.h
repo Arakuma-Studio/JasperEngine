@@ -100,6 +100,11 @@ namespace jasperengine::terraincore {
     enum class DetailSliceKind : int { COLOR, NORMAL, SURFACE };
     JASPERENGINE_API DetailSliceKind detailSliceKind(const DetailPlan& plan, int slice);
 
+    // R16: what each slice goes by when it is cooked (cookedSliceIndexKey). A colour no layer has a map for (a
+    // layer with a Tint alone, the rest of the last blend map) is one white slice of the array's own, named
+    // after its first map: a slice has the size of its array
+    JASPERENGINE_API std::vector<std::string> cookedSliceKeys(const DetailPlan& plan);
+
     // R16: level sizes concatenated, all slices one format. Each entry is one slice's levels, top first
     struct CookedSlice {
         GpuTextureFormat format = GpuTextureFormat::RGBA8;

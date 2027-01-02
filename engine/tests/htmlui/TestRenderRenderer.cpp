@@ -16,6 +16,7 @@
 #include "HtmlUIClock.h"
 #include "HtmlUIImageCache.h"
 #include "component/UIDocumentComponent.h"
+#include "device/Device.h"
 #include "object/ui/Image.h"
 #include "subsystem/UIDocumentSystem.h"
 
@@ -30,12 +31,17 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -600,6 +606,85 @@ namespace {
         return path;
     }
 
+    std::string writeFlatPng(const test::TempDir& dir, const std::string& name, int size){
+        const std::vector<uint8_t> rgba((size_t)size * size * 4, 200);
+        const std::string path = dir.file(name).generic_string();
+        stbi_write_png(path.c_str(), size, size, 4, rgba.data(), size * 4);
+        return path;
+    }
+
+    // The jobs that decode images, each held until permit() lets it go on, on a machine whose Background lane has
+    // `slots` of them and whose system tells `memoryMB`. `limit` is what the decodes running at once may hold (0: the
+    // engine's bound)
+    class HeldDecodes {
+    public:
+        HeldDecodes(int slots, size_t limit, int memoryMB = 4096) : detection(Device::getDetection()){
+            DeviceDetection told = detection;
+            told.profile.memoryMB = memoryMB;
+            Device::setDetection(told);
+            HtmlUIImageCache::get().clear();
+            jobs::system().getGate().setMaxOverride(slots);
+            HtmlUIImageCache::setDecodeLimitForTesting(limit);
+            HtmlUIImageCache::setDecodeHookForTesting([state = state](){
+                std::unique_lock<std::mutex> lock(state->mutex);
+                state->began++;
+                state->changed.notify_all();
+                state->changed.wait(lock, [&](){ return state->open || state->permits > 0; });
+                if (!state->open)
+                    state->permits--;
+            });
+        }
+        ~HeldDecodes(){
+            { std::lock_guard<std::mutex> lock(state->mutex); state->open = true; }
+            state->changed.notify_all();
+            HtmlUIImageCache::setDecodeHookForTesting(nullptr);
+            HtmlUIImageCache::setDecodeLimitForTesting(0);
+            jobs::system().getGate().setMaxOverride(0);
+            Device::setDetection(detection);
+        }
+        void acquire(const std::vector<std::string>& paths){
+            for (const std::string& path : paths){
+                HtmlUIImageCache::Request request;
+                request.path = path;
+                images.push_back(HtmlUIImageCache::get().acquire(request));
+                ASSERT_NE(images.back(), nullptr);
+            }
+        }
+        bool waitBegan(int count){
+            std::unique_lock<std::mutex> lock(state->mutex);
+            return state->changed.wait_for(lock, std::chrono::seconds(60), [&](){ return state->began >= count; });
+        }
+        int beganNow(){ std::lock_guard<std::mutex> lock(state->mutex); return state->began; }
+        void permit(int count){
+            { std::lock_guard<std::mutex> lock(state->mutex); state->permits += count; }
+            state->changed.notify_all();
+        }
+        // a worker, not this thread, runs each of some jobs submitted now
+        bool workersRunOtherJobs(){
+            for (int i = 0; i < 20; i++){
+                auto ran = std::make_shared<std::promise<void>>();
+                std::future<void> done = ran->get_future();
+                jobs::enqueueDetached([ran](){ ran->set_value(); }, jobs::Lane::Background);
+                if (done.wait_for(std::chrono::seconds(60)) != std::future_status::ready)
+                    return false;
+            }
+            return true;
+        }
+
+        std::vector<std::shared_ptr<HtmlUIImageCache::Reference>> images;
+
+    private:
+        struct State {
+            std::mutex mutex;
+            std::condition_variable changed;
+            int began = 0, permits = 0;
+            bool open = false;
+        };
+        AsyncImageDecodes async;
+        const DeviceDetection detection;
+        std::shared_ptr<State> state = std::make_shared<State>();
+    };
+
     std::string imageDocument(const std::string& path, const std::string& attributes = ""){
         return "<rml><head><style>body { margin: 0; } img { width: 128px; height: 128px; }</style></head>"
                "<body><img src=\"" + path + "\" " + attributes + "/></body></rml>";
@@ -1103,6 +1188,124 @@ TEST_F(RenderRendererGpu, ReleaseImageFreesItWhileItsContextLives){
     EXPECT_EQ(cache.getEntryCount(), 1u) << "decoded again for the element that shows it";
     EXPECT_EQ(cache.getCounters().decodes - before.decodes, 3u);
     EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
+}
+
+// #1365: images decode beside each other, as many as their memory allows. Before, one of a phone's three workers
+// decoded them all in turn
+TEST_F(RenderRendererGpu, ImagesDecodeTogetherWithinTheirMemory){
+    test::TempDir dir;
+    HeldDecodes held(3, 2 * 64 * 64 * 8);       // one Heavy slot: as on a phone with three Background slots
+    std::vector<std::string> paths;
+    for (int i = 0; i < 3; i++)
+        paths.push_back(writeFlatPng(dir, "small" + std::to_string(i) + ".png", 64));
+    paths.push_back(writeFlatPng(dir, "large.png", 256));      // over the limit by itself
+    paths.push_back(writeFlatPng(dir, "last.png", 64));
+    held.acquire(paths);
+
+    ASSERT_TRUE(held.waitBegan(2)) << "two images fit the limit and decoded in turn";
+    EXPECT_TRUE(held.workersRunOtherJobs());
+    EXPECT_EQ(held.beganNow(), 2);
+    held.permit(2);
+    ASSERT_TRUE(held.waitBegan(3));
+    EXPECT_TRUE(held.workersRunOtherJobs());
+    EXPECT_EQ(held.beganNow(), 3) << "the large image began beside another";
+    held.permit(1);
+    ASSERT_TRUE(held.waitBegan(4));
+    EXPECT_TRUE(held.workersRunOtherJobs());
+    EXPECT_EQ(held.beganNow(), 4) << "an image began beside the large one";
+
+    // one waited for does not wait for those before it
+    held.images.back()->finish();
+    EXPECT_FALSE(held.images.back()->decoding());
+    EXPECT_EQ(held.beganNow(), 4);
+    held.permit(1);
+    for (const auto& image : held.images){
+        image->finish();
+        EXPECT_FALSE(image->failed());
+        EXPECT_FALSE(image->decoding());
+    }
+}
+
+// where there are more Heavy slots, as many decode at once as before, whatever they hold
+TEST_F(RenderRendererGpu, LargeImagesDecodeAtOnceWhereTheHeavySlotsTakeThem){
+    test::TempDir dir;
+    HeldDecodes held(5, 1);
+    std::vector<std::string> paths;
+    for (int i = 0; i < 5; i++)
+        paths.push_back(writeFlatPng(dir, "image" + std::to_string(i) + ".png", 64));
+    held.acquire(paths);
+    EXPECT_TRUE(held.waitBegan(3)) << "fewer than the three Heavy slots take";
+    EXPECT_TRUE(held.workersRunOtherJobs());
+    EXPECT_EQ(held.beganNow(), 3);
+}
+
+// a device that has little memory, or does not say, or ran short of it, decodes one after the other as before
+TEST_F(RenderRendererGpu, ImagesDecodeTogetherOnlyWithTheMemoryForIt){
+    struct Case { const char* name; int memoryMB; bool warned; int atOnce; };
+    for (const Case& c : {Case{"enough", 3072, false, 2}, Case{"too little", 3071, false, 1}, Case{"unknown", 0, false, 1},
+                          Case{"enough, after a warning", 3072, true, 1}}){
+        SCOPED_TRACE(c.name);
+        test::TempDir dir;
+        HeldDecodes held(3, 0, c.memoryMB);
+        if (c.warned){
+            Engine::systemLowMemory();
+            Device::update(0.0);
+            ASSERT_EQ(Device::getLowMemoryCount(), 1);
+        }
+        std::vector<std::string> paths;
+        for (int i = 0; i < 3; i++)
+            paths.push_back(writeFlatPng(dir, "image" + std::to_string(i) + ".png", 64));
+        held.acquire(paths);
+        EXPECT_TRUE(held.waitBegan(c.atOnce));
+        EXPECT_TRUE(held.workersRunOtherJobs());
+        EXPECT_EQ(held.beganNow(), c.atOnce);
+        held.permit(3);
+        for (const auto& image : held.images){
+            image->finish();
+            EXPECT_FALSE(image->failed());
+        }
+        Device::resetSession();
+    }
+}
+
+// an image waited for while its job decodes it waits for that job: this thread does not decode it a second time
+TEST_F(RenderRendererGpu, AnImageWaitedForIsNotDecodedBesideItsJob){
+    test::TempDir dir;
+    HeldDecodes held(3, 0);
+    held.acquire({writeFlatPng(dir, "image.png", 64)});
+    ASSERT_TRUE(held.waitBegan(1));
+    std::atomic<bool> released{false};
+    std::thread release([&](){
+        // (time for a wrong finish() to return first; a right one cannot return before the permit)
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        released = true;
+        held.permit(1);
+    });
+    held.images[0]->finish();
+    EXPECT_TRUE(released) << "finish() returned while the job still held the image";
+    release.join();
+    EXPECT_FALSE(held.images[0]->failed());
+    EXPECT_FALSE(held.images[0]->decoding());
+}
+
+// and they leave the other Background jobs a slot, however small they are
+TEST_F(RenderRendererGpu, ImagesLeaveOtherJobsASlot){
+    test::TempDir dir;
+    HeldDecodes held(3, 0);
+    std::vector<std::string> paths;
+    for (int i = 0; i < 6; i++)
+        paths.push_back(writeFlatPng(dir, "image" + std::to_string(i) + ".png", 64));
+    held.acquire(paths);
+    ASSERT_TRUE(held.waitBegan(2));
+    EXPECT_TRUE(held.workersRunOtherJobs()) << "a job submitted after six images waits for them";
+    EXPECT_EQ(held.beganNow(), 2);
+    // images nobody wants anymore are not decoded
+    held.images.resize(2);
+    held.permit(2);
+    for (const auto& image : held.images)
+        image->finish();
+    EXPECT_TRUE(held.workersRunOtherJobs());
+    EXPECT_EQ(held.beganNow(), 2);
 }
 
 // R15 (images): a prewarmed image is decoded and uploaded before a document shows it: its first

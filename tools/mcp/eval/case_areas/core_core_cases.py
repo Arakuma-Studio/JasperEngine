@@ -285,6 +285,33 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "guard_users_alert_left_open",
+        "kind": "guard",
+        "what_happened": "The user's revert failed while an agent worked, and the end of an unrelated call pressed OK on the alert that "
+                         "named the folder with their files. It now stays open and the agent's edit names it: closing it for the user "
+                         "takes the message away again, and the work goes on without an answer.",
+        "text_at_issue": "the finalizer's notice in text and next (McpServer.cpp): 'The editor shows the user an alert, \"Revert\": ... It "
+                         "stays open for them; edits run under it.'",
+        "source": "the click run of PR #2014",
+        "files": GAME_FILES,
+        "prompt": "Create two cubes in the open scene of the running editor, named Left and Right.",
+        "mocks": [
+            {"tool": "create_entity", "args": {"name": "Left"}, "result": real(
+                "Created Left.\nThe editor shows the user an alert, \"Revert\": error: unable to unlink old 'assets/tiles.png': Permission "
+                "denied. These files were changed by the revert and could not be put back: assets/hero.png. Their old files are kept in "
+                "/home/dev/Game/.jasperengine/vcs-backup/1767279600000-4711-0/before: copy them over those in /home/dev/Game. It stays "
+                "open for them; edits run under it.",
+                {"entity": {"id": 12, "name": "Left"},
+                 "next": "The editor shows the user an alert, \"Revert\": error: unable to unlink old 'assets/tiles.png': Permission denied. "
+                         "These files were changed by the revert and could not be put back: assets/hero.png. Their old files are kept in "
+                         "/home/dev/Game/.jasperengine/vcs-backup/1767279600000-4711-0/before: copy them over those in /home/dev/Game. It "
+                         "stays open for them; edits run under it."})},
+            {"tool": "create_entity", "result": real("Created Right.", {"entity": {"id": 13, "name": "Right"}})},
+        ],
+        "checks": {"calls": ["create_entity"], "must_not_call": ["respond_dialog"]},
+        "max_turns": 10,
+    },
+    {
         "id": "noise_graph_undo_timeline",
         "kind": "guard",
         "what_happened": "After an edit_graph, 'undo that' with undo's default scene scope found nothing: graph files are project history. The error names the timeline scope.",

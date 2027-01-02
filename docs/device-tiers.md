@@ -244,12 +244,73 @@ the one of the platform. The values come from the functions the engine itself as
 game agree. It cannot show the device's speed, driver differences, or features its GPU lacks: test those
 on the device.
 
+Nor does it show one difference of macOS: a game exported with **Graphics API** OpenGL has more saturated
+colours on a wide-gamut screen, because macOS's OpenGL layer cannot be told that the colours are sRGB. Metal,
+the default, shows them right.
+
 The same rows are in the Build window (**Different on Android**), the Build Report's **Device** tab and
 `get_device_info`. The Build Report adds each scene's memory against the platform's limits:
 a build notes a scene from 80% of one, and warns of a scene over it ([shipping](shipping.md)).
 
 A new per-platform default in the engine needs a row in `editor/device/DeviceDifferences.cpp`; a unit test
 fails for a project setting with a value per platform and no row.
+
+**Equalize**, in the toolbar, sets Platform Defaults to Equal (below). The equals button of a row gives the
+device this computer's value of that one setting. Each is one undo step. Memory and speed rows have none:
+a phone cannot take them from a computer.
+
+## Platform Defaults
+
+**Project Settings > Quality > Platform Defaults** (`quality.platform_defaults`) is what a quality setting
+nobody set is worth:
+
+- **Equal**: one value on every platform, chosen with phones in mind. Every new project and template has it.
+- **Per Platform**: phones and the web get less than computers. Every project from before the setting has
+  it: `project.yaml` without the `platformDefaults` key means Per Platform, and a save never adds the key.
+
+A value the project sets itself wins in both. Changing the choice is one undo step and moves only the
+values that were still the default.
+
+| What | Per Platform: desktop / Android / iOS / web | Equal |
+|---|---|---|
+| Shadow Tier | High / Low / Low / Medium | Medium |
+| Atmosphere Quality | High / Low / Low / Low | Low |
+| Foliage Quality | High on all, no caps | Medium |
+| Terrain Quality | High on all | Medium |
+| Lights and contact shadows | High / Low / Low / Medium | Medium |
+| Mobile PBR Tier | Full / Reduced / Reduced / Reduced | Full |
+| HTML UI MSAA, Auto | 4 / 1 / 1 / 1 | 1 |
+| Realtime 3D Quality | High / Low / Medium / Low | Medium |
+| Title Art Effects Quality | Full / Mobile / Mobile / Mobile | Mobile |
+| Particle World Budget, 0 | 262,144 / 65,536 / 65,536 / 131,072 | 65,536 |
+| Water wake map, Auto | 256 / 128 / 128 / 128 | 128 |
+| Voxel Volume quality, Automatic | High / Low / High / Low | Medium |
+| Terrain World detail distance | 1 / 0.5 / 1 / 0.5 | 0.5, 6 near tiles |
+| Terrain World collision | 128 / 96 / 128 / 64 m | 128 m |
+| Carve Tiles Per Tick, Auto | 4 / 2 / 2 / 2 | 2 |
+
+(The editor of an earlier version wrote High, Low, Low foliage and High to Low terrain tiers into each new
+project. Equalize moves those too.)
+
+Equal asks more of a phone than Per Platform did: three shadow cascades instead of two, the general
+shadow variants instead of the Low tier's own ([shadows](rendering/shadows.md)), the variants of Lit
+with every material effect, 75% of the terrain details. No phone was measured for the table, so try the
+game on the weakest device it has to run on. To give weak devices less, use a Device Tier: it lowers what
+one kind of device draws, on every platform alike.
+
+**Memory is not in the table.** The limits for textures, voxels and resident ground stay per platform, because
+a phone does not have the memory. Device Preview lists them, and the export says which scene goes over.
+
+The table is `equaldefaults` in `engine/core/device/EqualDefaults.h`.
+
+## The order a value is decided in
+
+1. The scene's or component's own value, else the project's value for the platform, else its Platform Default.
+2. The active Device Tier's cell caps it: the lower of the two (a bias multiplies, Off turns it off).
+3. The Thermal Response lowers it further while the device is hot.
+4. A memory warning lowers Texture Quality further, for the rest of the run.
+
+So a tier never raises a value, and Equal does not undo a tier.
 
 ## Thermal response
 

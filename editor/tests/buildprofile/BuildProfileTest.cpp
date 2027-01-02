@@ -502,7 +502,7 @@ TEST(BuildProfileResolve, EveryOverridableKeyLeavesTheProjectFilesAlone) {
     // what the editor's own engine runs with (Saved Data: the store the game view's Play writes)
     const savegame::SaveSettings saveSettingsBefore = savegame::settings();
     static const std::set<std::string> owned = {"player.product_name", "player.start_scene", "player.target_platforms",
-                                                "player.development_build"};
+                                                "player.development_build", "quality.platform_defaults"};
 
     size_t overridable = 0, applied = 0;
     std::vector<std::string> notChanged;
@@ -643,10 +643,12 @@ TEST(BuildProfileValidate, RefusesKeysOfOtherCategories) {
     profile.platform = BuildPlatform::Android;
     profile.overrides["physics.max_bodies"] = 1000;
     profile.overrides["ios.icon"] = "art/icon.png";
+    profile.overrides["quality.platform_defaults"] = "equal";
     const std::vector<std::string> findings = validateProfile(project, profile);
-    ASSERT_EQ(findings.size(), 2u);
+    ASSERT_EQ(findings.size(), 3u);
     std::string all;
     for (const std::string& finding : findings) all += finding + "\n";
+    EXPECT_NE(all.find("quality.platform_defaults is the project's"), std::string::npos) << all;
     EXPECT_NE(all.find("ios.icon is an iOS key; this profile builds for Android: use android.* or player.* keys"), std::string::npos) << all;
     EXPECT_NE(all.find("physics.max_bodies is a physics setting, which a Build Profile cannot change: overrides take player, graphics, quality, android keys"),
               std::string::npos) << all;

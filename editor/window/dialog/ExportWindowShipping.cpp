@@ -270,6 +270,12 @@ void ExportWindow::drawPlayerRows() {
             }
             ImGui::EndCombo();
         }
+        // macOS's OpenGL layer has no colour space to set; Metal's view is sRGB
+        if (target == ShipPlatform::MacOS && current == "glcore") {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("Colors are more saturated on wide-gamut screens. Metal shows them right.");
+            ImGui::PopStyleColor();
+        }
     }
 
     // ---- build method: what Auto chose, and why
