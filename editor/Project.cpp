@@ -9153,8 +9153,10 @@ bool editor::Project::isProjectFileReplaced() const {
     if (impl->projectFileSha1.empty()) {
         return false;
     }
-    const std::string onDisk = projectYamlFileSha1(impl->projectPath / "project.yaml");
-    return !onDisk.empty() && onDisk != impl->projectFileSha1;
+    // (one that is gone is written again; one that is there and cannot be read may hold anything)
+    const fs::path file = impl->projectPath / "project.yaml";
+    std::error_code ec;
+    return fs::is_regular_file(file, ec) && projectYamlFileSha1(file) != impl->projectFileSha1;
 }
 
 bool editor::Project::saveProjectAfterScene() {
@@ -9240,7 +9242,7 @@ bool editor::Project::Impl::refuseReplacedProjectFile() {
     }
     refusedProjectFileSaves++;
     HotReloadService::get().noteProjectFileChange();
-    Out::warning("project.yaml not saved: another program changed it since it was read. Choose Reload or Keep Mine in the "
+    Out::warning("project.yaml not saved: another program changed it since it was read, or it cannot be read now. Choose Reload or Keep Mine in the "
                  "Scene view (over MCP: open_project reads it again, save_project allow_data_loss writes over it).");
     return true;
 }
