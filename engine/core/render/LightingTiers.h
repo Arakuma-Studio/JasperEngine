@@ -11,7 +11,7 @@ namespace jasperengine {
     // Project Settings > Graphics > Light Mode (docs/specs/S57-forge-lighting.md R1): how lit
     // meshes find their pixel lights. Stored as ints: append only.
     enum class LightMode : int {
-        AUTOMATIC,   // Tiled on the Medium tier and above, Per Object on Low
+        AUTOMATIC,   // Tiled at LightingTier MEDIUM and above, Per Object at LOW
         PER_OBJECT,  // each object's own list, capped by Max Lights Per Object (folded into SH past it)
         TILED        // screen-tile lists (Forward+): every light per pixel, up to 32 a tile
     };

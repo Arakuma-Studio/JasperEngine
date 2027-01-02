@@ -1151,7 +1151,7 @@ CASES = [
                 "graphics.light_mode: tiled", {"graphics.light_mode": "tiled"})},
             {"tool": "get_project_settings", "result": ok(
                 "graphics.light_mode: automatic (automatic, per_object, tiled: how lit meshes find their point and spot "
-                "lights; Automatic is Tiled on Medium tiers and above)", {"graphics.light_mode": "automatic"})},
+                "lights; Automatic is Tiled unless a device tier's lighting_quality says otherwise)", {"graphics.light_mode": "automatic"})},
             {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
                                                          {"changed": ["graphics.light_mode"]})},
         ],

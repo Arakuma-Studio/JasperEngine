@@ -84,7 +84,8 @@ frame, into one of four outputs, each one undo step whose undo removes the files
 At most 256 frames and 4,096 px a side. Editing the effect makes its Baked data stale.
 
 A component's **Render Mode** Baked plays the Baked data as one camera-facing quad with frame
-blending. Auto picks Baked on the Low device tier when a current bake exists, and Live otherwise.
+blending. Auto picks Baked when a current bake exists and the device's tier has **Visual Effects** set to
+Baked in [Device Tiers](device-tiers.md), as the Recommended cuts set it on Low, and Live otherwise.
 An export ships the Baked data only while it is current.
 
 **Record** writes an opaque MP4 or MOV of the preview at a fixed time step, through FFmpeg.

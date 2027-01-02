@@ -109,7 +109,7 @@ in numbers what is baked, what is stale and why.
     (`render/shadow/ShadowTiers.cpp:19-23`).
   - A light that loses the slot plan draws unshadowed (`shadow/ShadowSlotPlanner.h:63-77`).
 - **How lights reach a pixel.**
-  - Light Mode is Per Object on Low (Android, iOS) and Tiled on Medium and up
+  - Light Mode Automatic is Per Object at Lighting Quality Low and Tiled at Medium and up
     (`render/LightingTiers.h:12-24`).
   - Per Object ranks lights per mesh on the CPU, keeps 4, 8 or 16 and folds the rest into SH
     (`subsystem/RenderSystem.cpp:2365-2454`, `Engine.h:28`).
