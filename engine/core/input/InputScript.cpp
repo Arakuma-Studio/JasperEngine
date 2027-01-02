@@ -1749,6 +1749,9 @@ bool ScriptPlayer::runAction(const ScriptAction& a, std::string& error){
                 sy = safe.getHeight() * view.getHeight() / canvasH;
             }
             const Vector2 from = currentPointer();
+            // it turns the look by all of it, also as the first movement the game hears of
+            if (!asTouch && !Input::isMouseMovementKnown())
+                moveTo(from);
             moveTo(Vector2(static_cast<float>(from.x + a.value * sx), static_cast<float>(from.y + a.value2 * sy)));
             return true;
         }

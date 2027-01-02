@@ -37,6 +37,7 @@
 #include "mcp/McpValues.h"
 #include "script/ScriptPropertyAttributes.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 #include "util/ProjectUtils.h"
 #include "util/ScriptAttach.h"
 #include "util/ScriptFieldInfo.h"
@@ -71,6 +72,7 @@ namespace jasperengine::editor {
             EXPECT_TRUE(code.loadFileContent(instance)) << path;
             return *instance.editor;
         }
+        static bool load(CodeEditor& code, const std::string& path) { return code.loadFileContent(code.editors[path]); }
         static void edit(CodeEditor& code, const std::string& path, const std::string& text) {
             EditorInstance& instance = code.editors[path];
             instance.editor->SetTextUndoable(text);
@@ -331,6 +333,26 @@ TEST_F(ScriptingEditor, ASaveOverAnotherProgramsChangeAsks) {
     code.onFilesChanged({file}, reloaded, conflicts);
     EXPECT_EQ(reloaded, std::vector<std::string>{path});
     EXPECT_EQ(code.bufferText(path), "theirs: 3\n");
+}
+
+// A disk error in the middle of a file is not its end: no tab shows the part that was read, which a save would
+// write over the whole, and an open one is not written over it
+TEST_F(ScriptingEditor, AFileThatIsNotReadWholeIsNeitherShownNorWrittenOver) {
+    const fs::path file = scriptingProject()->getProjectPath() / "assets" / "long.prefab";
+    const std::string path = "assets/long.prefab", whole = std::string(kFaultChunkSize, '#') + "\nours: 1\n";
+    scriptingWriteFile(file, whole);
+    CodeEditor code(scriptingProject());
+    CodeEditorTestAccess::open(code, path);
+    CodeEditorTestAccess::edit(code, path, "ours: 2\n");
+    setReadFaultInjector([](const fs::path& read, uint64_t offset) { return read.filename() == "long.prefab" && offset > 0; });
+    EXPECT_FALSE(CodeEditorTestAccess::load(code, path));
+    EXPECT_EQ(code.bufferText(path), "ours: 2\n");
+    EXPECT_FALSE(code.saveFile(path));
+    setReadFaultInjector(nullptr);
+    std::ostringstream now;
+    now << std::ifstream(file, std::ios::binary).rdbuf();
+    EXPECT_TRUE(now.str() == whole);
+    EXPECT_TRUE(code.hasUnsavedChanges());
 }
 
 // The editor ends without a question: the buffer goes to a copy beside the scenes' backups, which the

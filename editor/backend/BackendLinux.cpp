@@ -1884,8 +1884,15 @@ void processEvent(XEvent& event) {
                 // zero-delta center events; multiple queued warps may produce more
                 // than one and must not start a warp feedback loop.
                 if (event.xmotion.x == centerX && event.xmotion.y == centerY) break;
-                backend->virtualMouseX += event.xmotion.x - centerX;
-                backend->virtualMouseY += event.xmotion.y - centerY;
+                // (PlayInput turns the movement into the game's)
+                float dx = static_cast<float>(event.xmotion.x - centerX);
+                float dy = static_cast<float>(event.xmotion.y - centerY);
+                // (the Scene view's fly camera keeps the desktop's pointer speed)
+                const bool gameLook = backend->gameMouseMode == MouseMode::CAPTURED && !backend->mouseControlSuspended;
+                if (gameLook && Input::isRawMouseDelta()) X11Pen::takeRawMotion(dx, dy, event.xmotion.x_root, event.xmotion.y_root);
+                else X11Pen::stopRawMotion();
+                backend->virtualMouseX += dx;
+                backend->virtualMouseY += dy;
                 io.AddMousePosEvent(static_cast<float>(backend->virtualMouseX),
                                     static_cast<float>(backend->virtualMouseY));
                 XWarpPointer(backend->display, None, window->handle,
@@ -3102,6 +3109,8 @@ void editor::Backend::setMouseControlSuspended(bool suspended) {
 void editor::Backend::setMouseMode(MouseMode mode) {
     backend->gameMouseMode = mode;
     if (backend->mouseControlSuspended) return;
+    // the user works in another program (an agent started Play): its pointer stays there, FocusIn takes it
+    if ((mode == MouseMode::CAPTURED || mode == MouseMode::CONFINED) && !hasFocus()) return;
     switch (mode) {
         case MouseMode::CAPTURED: disableMouseCursor(); break;
         case MouseMode::CONFINED: confineEditorCursor(); break;
@@ -3133,6 +3142,11 @@ bool editor::Backend::isPhysicalKeyDown(ImGuiKey key) {
 std::string editor::Backend::keyLabel(int key) {
     if (!backend || !backend->mainWindow) return std::string();
     return linuxKeyLabel(backend->display, backend->mainWindow->handle, backend->mainWindow->inputContext, key);
+}
+
+bool editor::Backend::hasFocus() {
+    if (!backend) return false;
+    return std::any_of(backend->windows.begin(), backend->windows.end(), [](const auto& entry) { return entry.second->focused; });
 }
 
 float editor::Backend::penPressure() {

@@ -4788,10 +4788,8 @@ void PhysicsSystem::loadForScripts(){
         ModelComponent* model = scene->findComponent<ModelComponent>(entity);
         MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
         if (model && mesh && model->needUpdateModel){
-            const bool wasAsync = Engine::isAsyncLoading();
-            Engine::setAsyncLoading(false);
+            const Engine::LoadInCallScope inCall;
             scene->getSystem<MeshSystem>()->createOrUpdateModel(entity, *model, *mesh);
-            Engine::setAsyncLoading(wasAsync);
         }
     }
 #endif

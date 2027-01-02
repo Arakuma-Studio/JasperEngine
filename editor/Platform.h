@@ -26,6 +26,8 @@ namespace jasperengine::editor{
         std::string language;
         // the Game view's fixed resolution's dpi (0: none, the host's); a device's own wins
         float dpi = 0.0f;
+        // the web game's canvas pixels for one of the page's on the device (0: not a web game, all of its pixels)
+        float webPixelRatio = 0.0f;
         // the device's accelerometer in g, its own frame (Input.acceleration before
         // compensateSensors): lying face up until the Game view's Tilt moves it
         Vector3 acceleration = Vector3(0.0f, 0.0f, -1.0f);
@@ -89,6 +91,8 @@ namespace jasperengine::editor{
         static void setSimulatedLanguage(const std::string& language);
         // Screen.dpi of a Game view resolution preset (0 = the host's)
         static void setSimulatedDpi(float dpi);
+        // a web game on the simulated device draws at this ratio, up to the device's own (0 = not a web game)
+        static void setSimulatedWebPixelRatio(float ratio);
         // the Game view's Tilt: the simulated device's accelerometer (g, device frame), sent to the
         // game at once while it reads Input.acceleration
         static void setSimulatedAcceleration(const Vector3& acceleration);

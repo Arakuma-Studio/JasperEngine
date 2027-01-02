@@ -457,6 +457,47 @@ TEST_F(ShaderCostTargets, VariantsAreOfTheMainGpusTier) {
     EXPECT_FALSE(Device::isTierApplied());
 }
 
+// A Build Profile's variants are those of its own settings; the editor goes on with the project's
+TEST_F(ShaderCostTargets, ABuildProfilesSettingsDecideTheVariants) {
+    const Entity cube = addLitCube();
+    const uint64_t tiled = ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS);
+    const LightMode mode = project.settings().getLightMode();
+    const std::shared_ptr<Project> profile = Project::makeSettingsSnapshot(project);
+    DeviceSettings devices = profile->settings().getDeviceSettings();
+    devices.forcedTier[static_cast<size_t>(DevicePlatformGroup::Mobile)] = DeviceTier::Medium;
+    profile->settings().setDeviceSettings(devices);
+    const auto lit = [&](const Project* settings) {
+        const ShaderTargets targets = sceneShaders(&project, open, "Mali-G57", settings);
+        EXPECT_TRUE(targets.tier && targets.tier->tier == (settings ? DeviceTier::Medium : DeviceTier::Low));
+        const DrawnShader* drawn = drawnBy(targets, cube);
+        EXPECT_NE(drawn, nullptr);
+        return drawn ? drawn->key.properties : 0;
+    };
+    EXPECT_FALSE(lit(nullptr) & tiled);
+    EXPECT_TRUE(lit(profile.get()) & tiled);
+    profile->settings().setLightMode(LightMode::PER_OBJECT);
+    EXPECT_FALSE(lit(profile.get()) & tiled);
+
+    // what a frame of this editor drew with the project's variant counts for the profile's
+    profile->settings().setLightMode(mode);
+    const MeshComponent& mesh = open->scene->getComponent<MeshComponent>(cube);
+    FrameShader color;
+    color.key = ShaderPool::getShaderKey(ShaderType::MESH, mesh.submeshes[0].shaderProperties);
+    color.fragments = 50.0;
+    color.entity = cube;
+    color.scene = open->scene;
+    const ShaderTargets frame = frameShaders(&project, {open}, {color}, 100.0, "Mali-G57", profile.get());
+    const DrawnShader* drawn = drawnBy(frame, cube);
+    ASSERT_NE(drawn, nullptr);
+    EXPECT_TRUE(drawn->key.properties & tiled);
+    EXPECT_EQ(drawn->fragments, std::optional<double>(50.0));
+
+    EXPECT_EQ(project.settings().getLightMode(), mode);
+    EXPECT_EQ(LightingTiers::getLightMode(), mode);
+    EXPECT_FALSE(mesh.needVariantReload);
+    EXPECT_FALSE(open->isModified);
+}
+
 // #1893: an Android phone at the Low shadow tier draws with that tier's own variant ('Lim'), not with this computer's;
 // where the project or the scene gives it a better tier, with the general one
 TEST_F(ShaderCostTargets, AnAndroidPhonesLowShadowsHaveTheirOwnVariant) {

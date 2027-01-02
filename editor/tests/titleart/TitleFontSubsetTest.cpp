@@ -11,6 +11,7 @@
 
 #include "support/TestTempDir.h"
 
+#include "io/watch/SharedFileReader.h"
 #include "titleart/runtime/TitleCharacters.h"
 #include "titleart/runtime/TitleFontSubsetter.h"
 
@@ -336,6 +337,14 @@ TEST(TitleFontSubset, CacheBySetAndFont) {
     EXPECT_EQ(first.bytes, second.bytes);
     EXPECT_EQ(first.glyphs, second.glyphs);
     EXPECT_EQ(first.family, second.family);
+    // a cached subset that is not read whole ships in no build: it is made again
+    for (const auto& entry : fs::directory_iterator(directory.path() / "subsets"))
+        TestTempDir::write(entry.path(), std::string(static_cast<size_t>(kFaultChunkSize) * 2, 'f'));
+    setReadFaultInjector([](const fs::path&, uint64_t offset) { return offset == kFaultChunkSize; });
+    const TitleSubsetResult again = subsetter.subset(request);
+    setReadFaultInjector(nullptr);
+    EXPECT_FALSE(again.cached);
+    EXPECT_EQ(first.bytes, again.bytes);
     request.codepoints.push_back(0xc6);
     EXPECT_FALSE(subsetter.subset(request).cached) << "another set";
     EXPECT_EQ(TitleFontSubsetter::projectCacheDir("/p"), fs::path("/p/.jasperengine/cache/titleart/subsets"));

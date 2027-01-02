@@ -6,13 +6,12 @@
 #include "util/FileUtils.h"
 #include "asset/AssetTypes.h"
 #include "command/CommandNames.h"
+#include "io/watch/SharedFileReader.h"
 #include "util/SafeWrite.h"
 
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
-#include <fstream>
-#include <iterator>
 #include <optional>
 #include <system_error>
 #include <unordered_set>
@@ -20,18 +19,6 @@
 using namespace jasperengine;
 
 namespace fs = std::filesystem;
-
-namespace {
-
-// the whole file, as bytes (the pose tests link this file without the editor's utilities)
-bool readWhole(const fs::path& path, std::string& content) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return false;
-    content.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    return true;
-}
-
-}
 
 editor::WriteFilesCmd::WriteFilesCmd(std::vector<Item> items, std::function<void(const std::vector<fs::path>&)> afterChange)
     : items(std::move(items))
@@ -129,7 +116,7 @@ bool editor::WriteFilesCmd::restore(size_t i, bool removeMeta, std::string* why)
         if (why) *why = error;
         return false;
     }
-    if (why && !readWhole(meta, previous[i].createdMeta)) {
+    if (why && !SharedFileReader::readAll(meta, previous[i].createdMeta)) {
         *why = "can't read " + FileUtils::pathToGenericUtf8(meta);
         return false;
     }
@@ -169,7 +156,7 @@ bool editor::WriteFilesCmd::execute() {
             std::error_code ec;
             prev.existed = fs::is_regular_file(item.path, ec);
             prev.metaExisted = fs::exists(fs::symlink_status(AssetTypes::metaPathFor(item.path), ec));
-            if (prev.existed && !readWhole(item.path, prev.content)) {
+            if (prev.existed && !SharedFileReader::readAll(item.path, prev.content)) {
                 fail("can't read " + FileUtils::pathToGenericUtf8(item.path) + " (its content is kept for undo); nothing was written");
                 return false;
             }
@@ -307,7 +294,7 @@ void editor::WriteFilesCmd::runAfterChange(bool undone) {
     for (size_t i = 0; i < items.size() && i < previous.size(); i++) {
         if (undone && !previous[i].existed) continue;
         std::string content;
-        if (!written[i] || stampOf(items[i].path) == written[i] || !readWhole(items[i].path, content)) continue;
+        if (!written[i] || stampOf(items[i].path) == written[i] || !SharedFileReader::readAll(items[i].path, content)) continue;
         (undone ? previous[i].content : items[i].content) = std::move(content);
     }
 }

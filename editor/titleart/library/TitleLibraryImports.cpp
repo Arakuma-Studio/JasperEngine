@@ -7,12 +7,11 @@
 #include "asset/Guid.h"
 #include "util/AssetDatabase.h"
 #include "asset/AssetMeta.h"
+#include "io/watch/SharedFileReader.h"
 #include "util/Sha256.h"
 
 #include <algorithm>
-#include <fstream>
 #include <mutex>
-#include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -20,15 +19,6 @@ using namespace jasperengine::editor::titlelibrary;
 namespace fs = std::filesystem;
 
 namespace {
-
-    bool readBytes(const fs::path& path, std::string& out) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        std::ostringstream ss;
-        ss << in.rdbuf();
-        out = ss.str();
-        return true;
-    }
 
     // the SHA-256 of a file by path, size and modification time: an apply compares a pack file with
     // the project's copy on every call, and hashing a 2.5 MB font each time made the op's cost the
@@ -56,7 +46,7 @@ namespace {
             }
         }
         std::string bytes;
-        if (!readBytes(path, bytes)) return false;
+        if (!SharedFileReader::readAll(path, bytes)) return false;
         out = sha256Hex(bytes);
         std::lock_guard<std::mutex> guard(lock);
         cache[key] = Stamp{size, time, out};
@@ -78,7 +68,7 @@ namespace {
         cache.dir = dir;
         cache.loaded = true;
         std::string text;
-        if (readBytes(dir / "fonts" / "fonts.json", text)) {
+        if (SharedFileReader::readAll(dir / "fonts" / "fonts.json", text)) {
             const Json manifest = Json::parse(text, nullptr, false);
             if (manifest.is_object() && manifest.contains("fonts") && manifest["fonts"].is_object()) {
                 for (auto it = manifest["fonts"].begin(); it != manifest["fonts"].end(); ++it) {
@@ -98,7 +88,7 @@ namespace {
             }
         }
         text.clear();
-        if (readBytes(dir / "hdri" / "manifest.json", text)) {
+        if (SharedFileReader::readAll(dir / "hdri" / "manifest.json", text)) {
             const Json manifest = Json::parse(text, nullptr, false);
             if (manifest.is_object() && manifest.contains("environments") && manifest["environments"].is_object()) {
                 for (auto it = manifest["environments"].begin(); it != manifest["environments"].end(); ++it) {
@@ -184,14 +174,14 @@ std::string ImportPlan::copyInto(const std::string& assetDir, const fs::path& so
             continue;
         }
         std::string bytes;
-        if (!readBytes(source, bytes)) return {};
+        if (!SharedFileReader::readAll(source, bytes)) return {};
         planned[assetPath] = sha;
         files.push_back({target, bytes, true, false});
         files.push_back({fs::path(target.string() + ".meta"), newMeta(provenanceYaml, importYaml), true, false});
         for (const fs::path& extra : extras) {
             std::string extraBytes;
             const fs::path extraTarget = assetsDir / fs::path(dir) / extra.filename();
-            if (fs::exists(extraTarget, ec) || !readBytes(extra, extraBytes)) continue;
+            if (fs::exists(extraTarget, ec) || !SharedFileReader::readAll(extra, extraBytes)) continue;
             files.push_back({extraTarget, extraBytes, true, false});
         }
         imported.push_back(assetPath);

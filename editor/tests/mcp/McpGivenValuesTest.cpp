@@ -17,8 +17,11 @@
 #include "util/EntityClipboard.h"
 #include "util/ProjectUtils.h"
 
+#include "component/SpriteComponent.h"
+
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -120,12 +123,6 @@ TEST_F(McpGivenValuesTest, ATextureInAListTakesTheFormsOfATextureField) {
     for (const Row& row : rows) {
         SCOPED_TRACE(row.texture);
         const Entity entity = make(row.type);
-        // an empty list of Material Slots is not in the encoding, and set_properties does not know it then
-        if (row.type == ComponentType::VoxelVolumeComponent) {
-            const reflect::ComponentDesc* desc = reflect::find(row.type);
-            const reflect::FieldDesc* slots = reflect::findField(*desc, row.property);
-            slots->arrayOps->resize(slots->ref(desc->find(scene->scene, entity)), 1);
-        }
         const auto given = [&row](const Json& texture) {
             std::string value = row.value;
             value.replace(value.find("TEXTURE"), 7, texture.dump());
@@ -197,7 +194,7 @@ TEST_F(McpGivenValuesTest, AValueTheDecodeWouldDropIsAnError) {
     }
 }
 
-// What does not come back as it was read, and why. Each is an error or more than the value, never a loss
+// What does not come back as it was read, and why: more than the value, never a loss
 struct NotAsRead {
     const char* property;   // "component.name", every index as []
     const char* what;       // in what the test reports
@@ -213,20 +210,6 @@ const NotAsRead NOT_AS_READ[] = {
     {"recttransform.anchorOffsetTop", "to \"usingAnchors: true\""},
     {"recttransform.anchorOffsetRight", "to \"usingAnchors: true\""},
     {"recttransform.anchorOffsetBottom", "to \"usingAnchors: true\""},
-    // another tool sets it, and the error names the tool
-    {"lattice.resolutionX", "edit_lattice"},
-    {"lattice.resolutionY", "edit_lattice"},
-    {"lattice.resolutionZ", "edit_lattice"},
-    // read, and refused when it is set
-    {"camera.type", "is not one of"},
-    {"script.scripts", "Unknown property"},
-    {"texteffect.layers[].gradient", "Unknown property"},
-    {"voxelvolume.materialSlots", "Unknown property"},   // only while it is empty
-    {"model.removedParts", "is a list"},                 // only while it is empty
-    // an empty one reads as null, and the scene keeps the key with it
-    {"tilemaplayer.bakedTiles", "to \"bakedTiles: ~\""},
-    {"tilemaplayer.chunks", "to \"chunks: ~\""},
-    {"tilemaplayer.valueTable", "to \"valueTable: ~\""},
 };
 
 // What get_entity returns is taken back: every property of every component, its lists filled, by the
@@ -327,7 +310,7 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
                     lists += filled && value.is_array() && !value.empty();
                     continue;
                 }
-const std::string why = error.empty() ? firstChange(before, after) : error;
+                const std::string why = error.empty() ? firstChange(before, after) : error;
                 const NotAsRead* known = nullptr;
                 for (const NotAsRead& entry : NOT_AS_READ) {
                     if (entry.property == withoutIndices(std::string(desc->key) + "." + name) && why.find(entry.what) != std::string::npos) known = &entry;
@@ -340,14 +323,19 @@ const std::string why = error.empty() ? firstChange(before, after) : error;
     }
     // by intent a camera given a target looks at it, also when it is the target it had
     const Entity camera = make(ComponentType::CameraComponent);
-    ASSERT_EQ(set(camera, ComponentType::CameraComponent, "useTarget", false), "");
+    EXPECT_EQ(set(camera, ComponentType::CameraComponent, "useTarget", false), "");
     YAML::Node looking = encoded(camera, ComponentType::CameraComponent);
-    ASSERT_EQ(set(camera, ComponentType::CameraComponent, "target", McpValues::yamlToJson(looking["target"])), "");
+    EXPECT_EQ(set(camera, ComponentType::CameraComponent, "target", McpValues::yamlToJson(looking["target"])), "");
     looking["useTarget"] = true;
     EXPECT_EQ(text(camera, ComponentType::CameraComponent), YAML::Dump(looking));
-    std::string all;
-    for (const std::string& line : odd) all += "\n  " + line;
-    EXPECT_EQ(all, "");
+    // the type only a UI camera reads is for that one alone
+    EXPECT_EQ(set(camera, ComponentType::CameraComponent, "type", "perspective"), "");
+    EXPECT_EQ(set(camera, ComponentType::CameraComponent, "type", "camera_perspective"), "") << "the scene file's name of the type it has";
+    EXPECT_NE(set(camera, ComponentType::CameraComponent, "type", "camera_ui").find("is not one of"), std::string::npos);
+    // another resolution is edit_lattice's
+    const Entity lattice = make(ComponentType::LatticeComponent);
+    EXPECT_NE(set(lattice, ComponentType::LatticeComponent, "resolutionX", 7).find("edit_lattice"), std::string::npos);
+    for (const std::string& line : odd) ADD_FAILURE() << "does not come back as it was read: " << line;
     for (const NotAsRead& entry : NOT_AS_READ) EXPECT_TRUE(met.count(entry.property)) << entry.property << " comes back now: take it off the table";
     // these write nothing at their defaults
     EXPECT_EQ(nothingToRead, (std::set<std::string>{"audiosnapshot", "safearea", "terrainworld", "vertexcolors"}));
@@ -355,6 +343,74 @@ const std::string why = error.empty() ? firstChange(before, after) : error;
     EXPECT_GE(taken, 2300u);
     EXPECT_GE(lists, 260u);
     std::cout << "set again: " << taken << ", filled lists: " << lists << ", odd: " << odd.size() << std::endl;
+}
+
+// A read-only value the component stores is taken back as it was read. One the running editor computes is
+// refused also then: it may have changed since, and the answer would depend on the moment
+TEST_F(McpGivenValuesTest, AComputedValueIsRefusedAlsoAsRead) {
+    using Values = std::vector<std::pair<std::string, Json>>;
+    const auto read = [&](Entity entity, ComponentType type) {
+        McpValues::ReadContext context;
+        context.project = project.get();
+        context.scene = scene;
+        context.entity = entity;
+        context.component = type;
+        Values values;
+        for (const auto& [name, property] : Catalog::findEntityProperties(scene->scene, entity, type)) {
+            values.emplace_back(name, McpValues::readProperty(context, name, property));
+        }
+        return values;
+    };
+    // the check set_properties makes before it sets anything
+    const auto refusal = [&](Entity entity, ComponentType type, const Values& values) {
+        std::vector<McpValues::Change> changes;
+        std::vector<std::string> warnings;
+        std::string error;
+        Json given = Json::array();
+        for (const auto& [name, value] : values) given.push_back({{"component", reflect::find(type)->key}, {"property", name}, {"value", value}});
+        if (!McpValues::parseChanges(given, changes, error)) return error;
+        McpValues::checkReflectedChanges(changes, warnings, error, [&](const McpValues::Change& change) {
+            return McpValues::isAsRead(project.get(), scene, entity, change, changes);
+        });
+        return error;
+    };
+    const Entity sprite = make(ComponentType::SpriteComponent);
+    scene->scene->getComponent<SpriteComponent>(sprite).frameName = "walk 1";
+    EXPECT_EQ(refusal(sprite, ComponentType::SpriteComponent, {{"frameName", "walk 1"}}), "");
+    EXPECT_NE(refusal(sprite, ComponentType::SpriteComponent, {{"frameName", "walk 2"}}).find("the editor sets it"), std::string::npos);
+    EXPECT_EQ(refusal(sprite, ComponentType::SpriteComponent, read(sprite, ComponentType::SpriteComponent)), "") << "the whole component";
+
+    const Entity camera = make(ComponentType::CameraComponent);
+    ProjectUtils::addEntityComponent(scene->scene, camera, ComponentType::PixelPerfectCameraComponent, scene->entities);
+    const Values whole = read(camera, ComponentType::PixelPerfectCameraComponent);
+    const auto ratio = std::find_if(whole.begin(), whole.end(), [](const auto& item) { return item.first == "pixelRatio"; });
+    ASSERT_NE(ratio, whole.end());
+    const std::string one = refusal(camera, ComponentType::PixelPerfectCameraComponent, {*ratio});
+    EXPECT_NE(one.find(".pixelRatio is read-only: the editor computes it."), std::string::npos) << one;
+    const std::string all = refusal(camera, ComponentType::PixelPerfectCameraComponent, whole);
+    for (const char* name : {"pixelRatio", "baseWidth", "baseHeight", "targetWidth", "targetHeight", "viewport", "cropped", "snappedPosition", "subpixelOffset"}) {
+        EXPECT_NE(all.find(std::string(".") + name), std::string::npos) << name << " is not named: " << all;
+    }
+    EXPECT_NE(all.find("are read-only: the editor computes them."), std::string::npos) << all;
+    EXPECT_EQ(all.find("referenceWidth"), std::string::npos) << all;
+    Values settable;
+    for (const auto& item : whole) {
+        if (all.find("." + item.first) == std::string::npos) settable.push_back(item);
+    }
+    EXPECT_EQ(refusal(camera, ComponentType::PixelPerfectCameraComponent, settable), "") << "what the refusal leaves is taken";
+
+    const Entity group = make(ComponentType::LayoutGroupComponent);
+    const Values boxes = read(group, ComponentType::LayoutGroupComponent);
+    const auto count = std::find_if(boxes.begin(), boxes.end(), [](const auto& item) { return item.first == "numBoxes"; });
+    ASSERT_NE(count, boxes.end());
+    EXPECT_NE(refusal(group, ComponentType::LayoutGroupComponent, {*count}).find("computes it"), std::string::npos);
+    // the parts of a computed list are computed
+    std::vector<McpValues::Change> box;
+    std::vector<std::string> warnings;
+    std::string error;
+    ASSERT_TRUE(McpValues::parseChanges(Json::array({{{"component", "layoutgroup"}, {"property", "boxes[0].layout"}, {"value", 1}}}), box, error)) << error;
+    EXPECT_FALSE(McpValues::checkReflectedChanges(box, warnings, error, [](const McpValues::Change&) { return true; }));
+    EXPECT_NE(error.find("computes it"), std::string::npos) << error;
 }
 
 }  // namespace McpGivenValuesTest_cpp

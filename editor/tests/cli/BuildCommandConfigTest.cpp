@@ -9,6 +9,8 @@
 #include "AppSettings.h"
 #include "Exporter.h"
 #include "Project.h"
+#include "buildprofile/BuildProfile.h"
+#include "mcp/tools/BuildDevices.h"
 #include "pool/ShaderPool.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectSettingsTypes.h"
@@ -133,6 +135,60 @@ TEST(BuildCommandConfig, TakesTheCompilerKitAndTheGraphicsApi) {
     ExportConfig web = playerConfig(BuildPlatform::Web);
     ASSERT_EQ(ShippingCommands::resolveBuildConfig(*project, {}, web, error), 0) << error;
     EXPECT_EQ(web.graphicBackend, "gles3");
+}
+
+// red before: the project's format was taken, so a profile's APK build made an App Bundle
+TEST(BuildCommandConfig, TakesTheAndroidPackageFormatOfTheBuildProfile) {
+    jasperengine::test::TestTempDir dir("build-command-format");
+    const std::unique_ptr<Project> project = projectIn(dir.path());
+    ASSERT_EQ(project->settings().getAndroidProjectSettings().packageFormat, "aab");
+    BuildProfile profile;
+    profile.name = "Testers";
+    profile.platform = BuildPlatform::Android;
+    profile.overrides["android.package_format"] = "apk";
+    ASSERT_TRUE(BuildProfileFile::write(BuildProfileFile::pathOf(dir.path(), profile.name), profile).ok());
+
+    const auto formatOf = [&](const BuildCommandOptions& options, AndroidFormat given) {
+        ExportConfig config = playerConfig(BuildPlatform::Android);
+        config.androidFormat = given;
+        std::string error;
+        EXPECT_EQ(ShippingCommands::resolveBuildConfig(*project, options, config, error), 0) << error;
+        return config.androidFormat;
+    };
+    EXPECT_EQ(formatOf({}, AndroidFormat::Aab), AndroidFormat::Aab);
+    EXPECT_EQ(formatOf({.profileName = "Testers", .out = "out"}, AndroidFormat::Aab), AndroidFormat::Apk);
+    // --android-format wins
+    EXPECT_EQ(formatOf({.androidFormat = "aab", .profileName = "Testers", .out = "out"}, AndroidFormat::Aab), AndroidFormat::Aab);
+}
+
+// Build And Run takes the phone the profile's build runs on (red before: the project's Architectures and Min SDK were read)
+TEST(BuildCommandConfig, BuildAndRunTakesTheBuildProfilesAndroidSettings) {
+    jasperengine::test::TestTempDir dir("build-command-device");
+    const std::unique_ptr<Project> project = projectIn(dir.path());
+    AndroidProjectSettings& android = project->settings().getAndroidProjectSettings();
+    android.abiArm64V8a = true;
+    android.minSdk = 26;
+    BuildProfile profile;
+    profile.name = "Emulator";
+    profile.platform = BuildPlatform::Android;
+    profile.overrides["android.abis"] = mcp::Json::array({"x86_64"});
+    profile.overrides["android.min_sdk"] = 30;
+    ASSERT_TRUE(BuildProfileFile::write(BuildProfileFile::pathOf(dir.path(), profile.name), profile).ok());
+
+    platform::RunDevice device;
+    device.platform = BuildPlatform::Android;
+    device.abis = {"arm64-v8a", "x86_64"};
+    const auto abiOf = [&](const std::string& name) {
+        ExportConfig config = playerConfig(BuildPlatform::Android);
+        config.buildProfile = name;
+        std::string error;
+        const std::shared_ptr<mcp::builddevice::BuildDeploy> deploy = mcp::builddevice::prepare(project.get(), config, device, false, error);
+        return deploy ? deploy->androidAbi : error;
+    };
+    EXPECT_EQ(abiOf(""), "arm64-v8a");
+    EXPECT_EQ(abiOf("Emulator"), "x86_64");
+    EXPECT_EQ(mcp::builddevice::minSdkOf(*project, ""), 26u);
+    EXPECT_EQ(mcp::builddevice::minSdkOf(*project, "Emulator"), 30u);
 }
 
 namespace {

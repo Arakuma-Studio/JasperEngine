@@ -170,7 +170,7 @@ namespace {
 
 }
 
-editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, const ExportConfig& cfg, const PlayerInfo* playerInfo) {
+editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, const ExportConfig& cfg, const PlayerInfo* playerInfo, const Project* settings) {
     BuildMethodChoice choice;
     const std::string appName = proj->getName().empty() ? "jasperengine-project" : toIdentifier(proj->getName());
     // (a) C++ scripts: what a script directory compiles (Generator::writeSourceFiles)
@@ -216,7 +216,7 @@ editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, con
         choice.reasons.push_back("player " + playerInfo->id + " holds fixed array capacities (built before " +
                                  "they were removed): use a player of this editor's version");
     // (d) native plugins and settings the player cannot carry (NativeNeeds: the rest is carried)
-    const NativeNeeds native = nativeNeedsFor(*proj, cfg.platform, playerInfo);
+    const NativeNeeds native = nativeNeedsFor(settings ? *settings : *proj, cfg.platform, playerInfo);
     choice.reasons.insert(choice.reasons.end(), native.compileReasons.begin(), native.compileReasons.end());
     choice.carried = native.carried;
     choice.nativeWarnings = native.mockWarnings;
@@ -321,7 +321,6 @@ void editor::Exporter::runPlayerBuild() {
     for (const BuildWarning& warning : profileWarnings) warn(warning.code, warning.message);
     // content-bundles R50: decided again for each build (prepareProtection)
     protection.reset();
-    if (project) config.developmentBuild = config.developmentBuild || settings->settings().isDevelopmentBuild();
     const std::string backend = normalizeBackend(config.graphicBackend);
     const std::vector<std::string> backends = platformBackends(config.platform);
     if (!config.graphicBackend.empty() && (backend.empty() || std::find(backends.begin(), backends.end(), backend) == backends.end())) {
@@ -339,7 +338,7 @@ void editor::Exporter::runPlayerBuild() {
     }
 
     resolvePlayer();
-    BuildMethodChoice choice = chooseBuildMethod(project, config, player.get());
+    BuildMethodChoice choice = chooseBuildMethod(project, config, player.get(), settings);
     // Auto without the player runtime: a build this computer can compile is made from source
     // (an engine checkout, or a release editor before its runtimes are downloaded), else the
     // missing runtime is the error below
@@ -844,14 +843,17 @@ bool editor::Exporter::cookScenes() {
     if (project && !bundleOnly) {
         std::string warning;
         // under assets/: a player reads asset://tests/ on every platform (from the content pack too)
-        const bool includeTests = project->settings().isIncludeTests() || gametests::includeTestsForced();
-        if (!gametests::exportTests(project->getProjectPath(), config.developmentBuild, includeTests, contentDir / "assets", warning, error)) {
+        if (!gametests::exportTests(project->getProjectPath(), config.developmentBuild, includesTests(), contentDir / "assets", warning, error)) {
             setError(error);
             return false;
         }
         if (!warning.empty()) warn("W-TESTS", warning);
     }
     return true;
+}
+
+bool editor::Exporter::includesTests() const {
+    return settings->settings().isIncludeTests() || gametests::includeTestsForced();
 }
 
 uint32_t editor::Exporter::profileStartScene() const {
@@ -1554,8 +1556,8 @@ bool editor::Exporter::finalizeWeb() {
         }
     }
     // a development page reports its log to the editor that serves it (R11); a release page carries no reporter
-    const std::string headInclude = config.developmentBuild || config.buildType == "Debug" ? web.headInclude + "\n" + platform::webDevelopmentReporter()
-                                                                                         : web.headInclude;
+    const std::string headInclude = webSettingsScript(web) + web.headInclude +
+                                    (config.developmentBuild || config.buildType == "Debug" ? "\n" + platform::webDevelopmentReporter() : std::string());
     page = composeWebPage(page, settings->settings().getApplicationName(web.applicationName), headInclude, web.resizeCanvasToWindow,
                           web.hideEmscriptenUI, true,
                           settings->settings().getCanvasWidth(), settings->settings().getCanvasHeight(), threads, webNativeScripts(web.scriptUrls, nativeFiles),
@@ -1638,7 +1640,7 @@ bool editor::Exporter::finalizeAndroid() {
     // folder (cookContent copied it there)
     const fs::path exportRoot = getExportProjectRoot();
     std::string undeclaredInternet;
-    package.permissions = androidManifestPermissions(*project, android, package.debug, exportRoot,
+    package.permissions = androidManifestPermissions(*project, *settings, package.debug, exportRoot,
                                                      {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"}, true, &undeclaredInternet);
     if (!undeclaredInternet.empty()) warn("W-ANDROID-INTERNET", undeclaredInternet);
     package.keystore = android.keystorePath.empty() || android.keystorePath.is_absolute() ? android.keystorePath
