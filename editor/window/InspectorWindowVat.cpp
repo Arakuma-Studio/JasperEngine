@@ -910,7 +910,7 @@ void editor::InspectorWindow::drawVertexAnimatorComponent(ComponentType cpType, 
         warningText(documentError);
     }
     if (asset){
-        const std::string limit = inspectorvat::deviceLimitWarning(asset->getPayload().height, SystemRender::getFeatures().maxTextureSize2D,
+        const std::string limit = inspectorvat::deviceLimitWarning(asset->getPayload().height, SystemRender::getDeviceFeatures().maxTextureSize2D,
                                                                    status.animation);
         if (!limit.empty()){
             warningText(limit);
@@ -956,7 +956,7 @@ void editor::InspectorWindow::drawVatAsset(const fs::path& asset){
     ImGui::TextUnformatted(inspectorvat::textureLine(data).c_str());
     UIProbe::item("vatAsset.texture");
     ImGui::TextDisabled("%s", inspectorvat::errorLine(data).c_str());
-    const std::string limit = inspectorvat::deviceLimitWarning(data.layout.height, SystemRender::getFeatures().maxTextureSize2D,
+    const std::string limit = inspectorvat::deviceLimitWarning(data.layout.height, SystemRender::getDeviceFeatures().maxTextureSize2D,
                                                                document->path());
     if (!limit.empty()) warningText(limit);
 

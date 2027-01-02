@@ -256,6 +256,9 @@ namespace jasperengine::editor {
         // the toolbar's Input Scheme menu: "auto", "keyboard_mouse", "gamepad" or "touch" kept in
         // the workspace and forced at Play start (at once during Play); false for another name
         static bool chooseInputScheme(Project* project, const std::string& scheme);
+        // Simulate Touch for a simulated phone: on with it, and what it was before once it is gone. The
+        // toolbar's button changes it in between
+        static void takeDeviceTouch(Project* project, bool phone);
         static int getAspectCount();
         // The Stats box's frame rate: the editor's while the game runs or nothing plays; paused, the
         // rate the game last ran at (`played` keeps it), not the editor redrawing the frozen frame

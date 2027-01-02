@@ -422,6 +422,25 @@ async def test_simulated_platform_quality(ed: Editor):
     await ed.check_error("set_device_simulation", platform="playstation")
 
 
+async def test_simulate_touch_follows_the_phone(ed: Editor):
+    """A simulated phone turns Simulate Touch on unless the call says otherwise, and gives it back as it was."""
+    def saved() -> str:
+        return (ed.project / ".jasperengine" / "user" / "workspace.yaml").read_text()
+
+    try:
+        ed.check_eq((await ed.call("configure_game_view", device="iphone_13"))["simulate_touch"], True)
+        ed.check_eq((await ed.call("configure_game_view", device="none"))["simulate_touch"], False, "off before the phone")
+        await ed.call("configure_game_view", simulate_touch=True)
+        out = await ed.call("configure_game_view", device="iphone_13", simulate_touch=False)
+        ed.check_eq(out["simulate_touch"], False, "what the call asks for wins")
+        ed.check("simulateTouch: false" in saved(), f"and is saved: {saved()}")
+        ed.check_eq((await ed.call("configure_game_view", device="none"))["simulate_touch"], True, "on before the phone")
+        ed.check("simulateTouch: true" in saved(), saved())
+    finally:
+        await ed.call("configure_game_view", device="none")
+        await ed.call("configure_game_view", simulate_touch=False)
+
+
 async def test_simulated_web_pixel_ratio(ed: Editor):
     """A phone whose platform is Web draws at Project Settings > Web > Max Pixel Ratio, as the web game's canvas does."""
     before = await settings_of(ed, "web.max_pixel_ratio")

@@ -8196,6 +8196,7 @@ void editor::Project::Impl::resetConfigs() {
     facade().settings().setVoxelSettings(VoxelProjectSettings());
     spriteNormalsSettings = {};
     simulateTouch = false;
+    touchBeforeDevice.reset();
     inputSchemeOverride = "auto";
     // nothing reloads into a project that is going (S05), nothing cooks for it (S14)
     if (!settingsSnapshot) HotReloadService::get().stopWatching();

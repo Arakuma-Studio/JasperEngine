@@ -400,7 +400,7 @@ namespace {
     class Counter {
     public:
         explicit Counter(Recorder& r): r(r){
-            const RenderFeatures& features = SystemRender::getFeatures();
+            const RenderFeatures& features = SystemRender::getDeviceFeatures();
             // whole numbers up to 16 million in a full float, 2048 in a half one
             full = features.renderRGBA32F && features.blendRGBA32F;
             usable = full || (features.renderRGBA16F && features.blendRGBA16F);

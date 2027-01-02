@@ -7,6 +7,7 @@
 #include "asset/AssetFileWrite.h"
 #include "component/RectTransformComponent.h"
 #include "players/ModuleUsage.h"
+#include "render/SystemRender.h"
 #include "subsystem/TitleArtRuntime.h"
 #include "subsystem/TitleArtSystem.h"
 #include "texsynth/SynthImage.h"
@@ -127,6 +128,7 @@ struct editor::TitleArtGlyphPrebakeWork {
 bool editor::writeGlyphPrebake(Project* project, size_t index, const TitleArtShippedInstance& instance, std::shared_ptr<const titleart::TitleArtDoc> doc,
                                uint64_t shippedHash, const titleart::TitleArtLiveState& state, const fs::path& assetsDst,
                                const std::string& assetsPrefix, TitleArtPrebakeResult& result){
+    const DeviceFeaturesScope features;     // the atlas ships: not what Play simulates
     const std::string who = "Title Art " + instance.object + " (" + instance.where + ")";
     std::shared_ptr<TitleArtGlyphPrebakeWork>& work = result.glyphWork[index];
     if (!work){

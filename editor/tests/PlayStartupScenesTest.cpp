@@ -1142,6 +1142,38 @@ TEST(GameWindowTest, InputSchemeMenu) {
     fs::remove_all(dir);
 }
 
+// a simulated phone turns Simulate Touch on; without it again, it is what the user had, also in a later session
+TEST(GameWindowTest, SimulateTouchComesBackWithoutThePhone) {
+    for (const bool had : {false, true}) {
+        const fs::path dir = tempDir("device-touch");
+        Workspace workspace;
+        {
+            Project project;
+            PlaySessionTestAccess::setProjectPath(project, dir);
+            project.settings().setSimulateTouch(had);
+            GameWindow::takeDeviceTouch(&project, true);
+            EXPECT_TRUE(project.settings().isSimulateTouch());
+            workspace.load(dir);
+            EXPECT_TRUE(workspace.isSimulateTouch());
+            EXPECT_EQ(workspace.getTouchBeforeDevice(), std::optional<bool>(had));
+        }
+        Project reopened;
+        PlaySessionTestAccess::setProjectPath(reopened, dir);
+        reopened.settings().setSimulateTouch(!had);     // the toolbar's button, with the phone
+        reopened.settings().setTouchBeforeDevice(workspace.getTouchBeforeDevice());
+        GameWindow::takeDeviceTouch(&reopened, false);
+        EXPECT_EQ(reopened.settings().isSimulateTouch(), had);
+        workspace.load(dir);
+        EXPECT_EQ(workspace.isSimulateTouch(), had);
+        EXPECT_FALSE(workspace.getTouchBeforeDevice().has_value());
+        // no phone had turned it on: a choice of the user's stays
+        reopened.settings().setSimulateTouch(true);
+        GameWindow::takeDeviceTouch(&reopened, false);
+        EXPECT_TRUE(reopened.settings().isSimulateTouch());
+        fs::remove_all(dir);
+    }
+}
+
 
 // ---- a paused Play holds the Text Effects ------------------------------------------------------
 

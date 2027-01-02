@@ -359,12 +359,23 @@ namespace {
 
     std::atomic<bool> basicFeatures{false};
     RenderFeatures basicFeatureSet;     // written before basicFeatures is set
+    thread_local int deviceFeatureScopes = 0;
 }
 
 const RenderFeatures& SystemRender::getFeatures(){
-    if (basicFeatures.load(std::memory_order_acquire))
+    if (basicFeatures.load(std::memory_order_acquire) && deviceFeatureScopes == 0)
         return basicFeatureSet;
     return SokolSystem::getFeatures();
+}
+
+DeviceFeaturesScope::DeviceFeaturesScope(bool on): on(on){
+    if (on)
+        deviceFeatureScopes++;
+}
+
+DeviceFeaturesScope::~DeviceFeaturesScope(){
+    if (on)
+        deviceFeatureScopes--;
 }
 
 const RenderFeatures& SystemRender::getDeviceFeatures(){

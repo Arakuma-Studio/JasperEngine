@@ -695,6 +695,9 @@ namespace jasperengine::editor{
         // Play acts as a touch device: the mouse is one finger and isTouchDevice() is true
         bool isSimulateTouch() const;
         void setSimulateTouch(bool simulateTouch);
+        // Simulate Touch from before the Game view's simulated phone turned it on; none without a phone
+        const std::optional<bool>& getTouchBeforeDevice() const;
+        void setTouchBeforeDevice(std::optional<bool> touch);
         // the Game view's Input Scheme: "auto" (what the player last used) or a forced
         // "keyboard_mouse", "gamepad" or "touch": set at Play start, at once during Play, cleared at
         // Play stop (InputSchemeTracker::setOverride). Workspace state, never in builds. False

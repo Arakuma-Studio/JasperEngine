@@ -185,6 +185,8 @@ namespace jasperengine::editor{
         std::string getDeviceModel() override;
         DeviceType getDeviceType() override;
         int getSystemMemorySize() override;
+        std::string getHostOperatingSystemVersion() override;
+        int getHostMemorySize() override;
         bool isEditor() override;
         // Run In Background off: only the focus loss and the hidden window that send_input or the
         // Game view's App State menu simulate. The editor's own window loses the focus to every

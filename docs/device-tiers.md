@@ -231,14 +231,18 @@ game's Target Frame Rate. It limits only: Play is never faster than this compute
 
 **Graphics Features** in the same menu: Web / Old Phone plays without what OpenGL ES 3.0 and WebGL 2 leave
 to an extension: drawing and blending into float textures, linear filtering of 32-bit float ones, MSAA on float
-targets, and 2D textures over 4096 pixels. What asks for them (`SystemRender::getFeatures`: fog and clouds,
-titles, fluids, HTML UI effects, Order Independent transparency, vertex animations) falls back as it does on
-such a device. Shaders, speed, precision and driver faults stay this computer's. No Build Profile or platform
-turns it on: most browsers and phones have these features.
+targets, and render targets and vertex animations over 4096 pixels. What asks for them
+(`SystemRender::getFeatures`: fog and clouds, titles, fluids, HTML UI effects, Order Independent transparency,
+vertex animations) falls back as it does on such a device. Shaders, speed, precision and driver faults stay this
+computer's. So does the size of a texture: one over 4096 pixels keeps it in Play, while such a device draws it from
+its first smaller mip, and not at all without mips. What the editor saves during Play (a title's bake, a thumbnail,
+a build) never takes the simulated features. No Build Profile or platform turns it on: most browsers and phones
+have these features.
 
 Scripts see the simulated platform too: `Engine.platform` in Lua is the simulated one (C++ scripts read
 `Device::getQualityPlatform()`; `Engine::getPlatform()` is always the machine's), and with a phone chosen in
-the **Device** menu the operating system, the memory and the model are the phone's and Simulate Touch turns on.
+the **Device** menu the operating system, the memory and the model are the phone's and Simulate Touch turns on, until
+No Device gives it back as it was. The tier detection and the GPU quirks' rules keep reading this computer.
 
 Beside the menu, a label says what that changes: `Full quality` with nothing simulated, or for example
 `As Android: 14 differences`. It opens **Window > General > Device Preview**.

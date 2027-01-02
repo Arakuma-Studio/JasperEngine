@@ -400,7 +400,7 @@ bool SokolTexture::createTexture(
         return false;
     }
 
-    const RenderFeatures& features = SystemRender::getFeatures();
+    const RenderFeatures& features = SystemRender::getDeviceFeatures();
     const int sizeLimit = type == TextureType::TEXTURE_CUBE ? features.maxTextureSizeCube : features.maxTextureSize2D;
     if (sizeLimit > 0 && (width > sizeLimit || height > sizeLimit)){
         Log::error("Texture '%s': size %i x %i is not supported (the device's limit is %i)", label.c_str(), width, height, sizeLimit);

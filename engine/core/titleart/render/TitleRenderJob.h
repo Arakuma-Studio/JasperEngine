@@ -219,6 +219,7 @@ namespace jasperengine::titleart {
         std::shared_ptr<TitleJobState> renderState;
         std::vector<std::shared_ptr<void>> held;
         bool blocked = false;
+        bool deviceFeatures = false;    // RendererLimits::deviceFeatures
         TitleStepCosts* costModel = nullptr;
 
         NodeCost& costOf(const std::string& layerId);

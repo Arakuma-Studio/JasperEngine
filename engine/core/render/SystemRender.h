@@ -175,7 +175,8 @@ namespace jasperengine{
         // such a device; the driver, its speed and its shader precision stay this one's
         static void simulateBasicFeatures(bool on);
         static bool isSimulatingBasicFeatures();
-        // this device's own, whatever is simulated: for the editor's tools
+        // this device's own, whatever is simulated: for the editor's tools, and for the size of a texture,
+        // which the pool also gives to what is drawn and baked after Play
         static const RenderFeatures& getDeviceFeatures();
         static RenderFeatures withoutOptionalFeatures(const RenderFeatures& features);
         // whether the swapchain's depth buffer has a stencil plane: every platform asks for one,
@@ -346,6 +347,18 @@ namespace jasperengine{
         // cleanupFunc runs after a later frame's queue, never now: a cleanup that has to try again
         static void scheduleCleanupLater(void (*cleanupFunc)(void* cleanupData), void* cleanupData);
         static void addQueueCommand(void (*custom_cb)(void* custom_data), void* custom_data);
+    };
+
+    // Until it ends, getFeatures answers this thread with the device's own, whatever is simulated: a render the
+    // editor saves (a title's bake) during Play. All of a render's work is inside one, or none of it
+    class JASPERENGINE_API DeviceFeaturesScope {
+    public:
+        explicit DeviceFeaturesScope(bool on = true);
+        ~DeviceFeaturesScope();
+        DeviceFeaturesScope(const DeviceFeaturesScope&) = delete;
+        DeviceFeaturesScope& operator=(const DeviceFeaturesScope&) = delete;
+    private:
+        bool on;
     };
 }
 

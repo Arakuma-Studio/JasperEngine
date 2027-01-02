@@ -68,7 +68,7 @@ namespace {
 namespace {
     // the largest side this device takes (0: unknown)
     int sizeLimit(int numFaces){
-        const RenderFeatures& features = SystemRender::getFeatures();
+        const RenderFeatures& features = SystemRender::getDeviceFeatures();
         return numFaces == 6 ? features.maxTextureSizeCube : features.maxTextureSize2D;
     }
 

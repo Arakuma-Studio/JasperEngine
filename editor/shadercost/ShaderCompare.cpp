@@ -985,7 +985,7 @@ struct ShaderComparison::Impl {
             return false;
         }
         if (!floatTargets) {
-            if (!SystemRender::getFeatures().renderRGBA16F) {
+            if (!SystemRender::getDeviceFeatures().renderRGBA16F) {
                 fail("This computer's graphics cannot draw the preview: compare with view scene.");
                 return false;
             }

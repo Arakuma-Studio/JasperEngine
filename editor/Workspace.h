@@ -15,6 +15,7 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -71,6 +72,7 @@ public:
     const SpriteNormalsWindowSettings& getSpriteNormalsSettings() const { return spriteNormalsSettings; }
 
     bool isSimulateTouch() const { return simulateTouch; }
+    const std::optional<bool>& getTouchBeforeDevice() const { return touchBeforeDevice; }
     // the Game view's Input Scheme ("auto", "keyboard_mouse", "gamepad", "touch")
     const std::string& getInputScheme() const { return inputScheme; }
     // the Game view's "Add custom..." resolutions
@@ -104,6 +106,7 @@ private:
     SpriteNormalsWindowSettings spriteNormalsSettings;
 
     bool simulateTouch = false;
+    std::optional<bool> touchBeforeDevice;
     std::string inputScheme = "auto";
     std::vector<GameResolution> customResolutions;
     std::vector<ScriptBreakpoint> breakpoints;

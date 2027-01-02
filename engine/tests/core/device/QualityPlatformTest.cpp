@@ -26,6 +26,7 @@
 #include "render/LightingTiers.h"
 #include "render/OrderIndependentTransparency.h"
 #include "render/SystemRender.h"
+#include "render/TextureRender.h"
 #include "render/shadow/ShadowTiers.h"
 #include "subsystem/RenderSystem.h"
 #include "subsystem/TerrainWorldRuntime.h"
@@ -352,6 +353,21 @@ TEST_F(QualityPlatformGpu, BasicGraphicsLeaveOutTheOptionalFeatures){
     EXPECT_EQ(basic.msaaRGBA8, device.msaaRGBA8);
     EXPECT_EQ(basic.originTopLeft, device.originTopLeft);
     EXPECT_TRUE(SystemRender::getDeviceFeatures().renderRGBA16F) << "the editor's own tools";
+    {
+        const DeviceFeaturesScope saved;
+        EXPECT_TRUE(SystemRender::getFeatures().renderRGBA16F) << "a render the editor saves";
+    }
+    EXPECT_FALSE(SystemRender::getFeatures().renderRGBA16F);
+    // the pool gives a texture to what is drawn and baked after Play too: never smaller than the device's
+    if (device.maxTextureSize2D >= 8192){
+        const std::vector<uint8_t> big(8192 * 4, 200), half(4096 * 4, 200);
+        const TextureLevel levels[] = {{8192, 1, big.data(), big.size()}, {4096, 1, half.data(), half.size()}};
+        TextureRender texture;
+        ASSERT_TRUE(texture.createTextureLevels("basic-graphics-8192", TextureType::TEXTURE_2D, GpuTextureFormat::RGBA8, 8192, 1, 1, levels,
+                                                TextureFilter::NEAREST, TextureFilter::NEAREST, TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE));
+        EXPECT_EQ(texture.getLevelCount(), 2) << "its first level is not left out";
+        texture.destroyTexture();
+    }
 
     Device::resetSession();
     EXPECT_TRUE(SystemRender::getFeatures().renderRGBA16F);

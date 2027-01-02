@@ -374,6 +374,10 @@ namespace jasperengine {
         virtual DeviceType getDeviceType();
         // physical memory in MiB, 0 when unknown
         virtual int getSystemMemorySize();
+        // The same two of the machine itself, whatever phone the editor's Game view simulates: what the
+        // tier detection and the GPU quirks' rules read
+        virtual std::string getHostOperatingSystemVersion();
+        virtual int getHostMemorySize();
         // the GPU's name where the render device's own is masked (the web: WebGL's unmasked
         // renderer, WEBGL_debug_renderer_info); "" elsewhere, where Device reads the device name
         virtual std::string getGpuRendererName();

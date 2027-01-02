@@ -141,6 +141,7 @@ void Workspace::clear() {
     physicsPlacementSettings = PhysicsPlacementSettings();
     spriteNormalsSettings = SpriteNormalsWindowSettings();
     simulateTouch = false;
+    touchBeforeDevice.reset();
     inputScheme = "auto";
     customResolutions.clear();
     breakpoints.clear();
@@ -213,6 +214,7 @@ void Workspace::load(const fs::path& projectPath) {
     readSection("touch simulation", source, [&]() {
         if (!root["simulateTouch"]) return;
         simulateTouch = root["simulateTouch"].as<bool>();
+        if (root["touchBeforeDevice"]) touchBeforeDevice = root["touchBeforeDevice"].as<bool>();
     });
 
     readSection("the Game view's input scheme", source, [&]() {
@@ -358,6 +360,7 @@ bool Workspace::save(const Project* project) {
     root["physicsPlacement"] = Stream::encodePhysicsPlacementSettings(project->settings().getPhysicsPlacementSettings());
     root["spriteNormals"] = Stream::encodeSpriteNormalsSettings(project->settings().getSpriteNormalsSettings());
     root["simulateTouch"] = project->settings().isSimulateTouch();
+    if (const std::optional<bool>& before = project->settings().getTouchBeforeDevice()) root["touchBeforeDevice"] = *before;
     root["inputScheme"] = project->settings().getInputSchemeOverride();
     if (!project->settings().getCustomResolutions().empty()) {
         YAML::Node resolutions(YAML::NodeType::Sequence);

@@ -119,6 +119,36 @@ TEST_F(TitleArtRendererGpu, SolidShapeDrawsItsPixels) {
     EXPECT_STREQ(renderer->stats().path, SystemRender::getFeatures().renderRGBA16F && SystemRender::getFeatures().filterRGBA16F ? "rgba16f" : "rgba8");
 }
 
+// "Web / Old Phone" in the Game view: the game's titles take the 8-bit path, the editor's renderer, whose
+// images are saved, draws the same bytes as without it, begun before or while it is simulated
+TEST_F(TitleArtRendererGpu, AnEditorsRenderIgnoresTheSimulatedGraphics) {
+    struct EndSimulation { ~EndSimulation() { SystemRender::simulateBasicFeatures(false); } } endSimulation;
+    RendererLimits limits;
+    limits.deviceFeatures = true;
+    const RenderRequest request = titleArtRendererRequestOf(classicDoc(640, 360));
+    auto draw = [&](const RendererLimits& with, bool simulated, bool begunBefore, std::string& path) {
+        TitleArtRenderer renderer(with);
+        renderer.setContentProvider(std::make_shared<TestContent>());
+        SystemRender::simulateBasicFeatures(simulated && !begunBefore);
+        std::unique_ptr<TitleRenderJob> job = renderer.begin(request);
+        SystemRender::simulateBasicFeatures(simulated);
+        const ::testing::AssertionResult ran = runJob(*job);
+        EXPECT_TRUE(ran) << ran.message();
+        path = renderer.stats().path;
+        return ran ? readImage(job->image()).bytes : std::vector<uint8_t>();
+    };
+    std::string path;
+    const std::vector<uint8_t> plain = draw(limits, false, false, path);
+    ASSERT_EQ(path, "rgba16f") << "this device has what is left out";
+    ASSERT_FALSE(plain.empty());
+    EXPECT_TRUE(draw(limits, true, false, path) == plain) << path;
+    EXPECT_EQ(path, "rgba16f");
+    EXPECT_TRUE(draw(limits, true, true, path) == plain) << "begun before Play";
+    const std::vector<uint8_t> game = draw(RendererLimits(), true, false, path);
+    EXPECT_EQ(path, "rgba8") << "the game's title";
+    EXPECT_FALSE(game == plain);
+}
+
 TEST_F(TitleArtRendererGpu, JobMembers) {
     auto renderer = makeRenderer();
     auto doc = classicDoc(640, 360);

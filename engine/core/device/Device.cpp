@@ -170,7 +170,7 @@ void Device::detect(){
         System& system = System::instance();
         // the web's unmasked WebGL renderer (GL_RENDERER is the browser's generic one)
         profile.gpuName = system.getGpuRendererName();
-        profile.memoryMB = system.getSystemMemorySize();
+        profile.memoryMB = system.getHostMemorySize();
         profile.cores = system.getProcessorCount();
     }
     if (profile.gpuName.empty())

@@ -651,13 +651,18 @@ const editor::GameViewSettings& editor::GameWindow::getSettings() {
     return settings;
 }
 
+void editor::GameWindow::takeDeviceTouch(Project* project, bool phone) {
+    ProjectSettings& s = project->settings();
+    const std::optional<bool> before = s.getTouchBeforeDevice();
+    if (!phone && !before) return;
+    if (phone && !before) s.setTouchBeforeDevice(s.isSimulateTouch());
+    if (!phone) s.setTouchBeforeDevice(std::nullopt);
+    s.setSimulateTouch(phone || *before);
+    project->saveWorkspaceFile();
+}
+
 void editor::GameWindow::chooseDevice(const std::string& id) {
-    // a phone has a touch screen and a computer has none; Simulate Touch still changes it afterwards
-    if (settings.device.empty() != id.empty() && project->getPlaySessionSceneId() == NULL_PROJECT_SCENE &&
-        project->settings().isSimulateTouch() == id.empty()) {
-        project->settings().setSimulateTouch(!id.empty());
-        project->saveWorkspaceFile();
-    }
+    if (settings.device.empty() != id.empty() && project->getPlaySessionSceneId() == NULL_PROJECT_SCENE) takeDeviceTouch(project, !id.empty());
     settings.device = id;
 }
 
@@ -988,8 +993,9 @@ void editor::GameWindow::drawDevicePlatformItems() {
 
 static constexpr const char* BASIC_GRAPHICS_TOOLTIP =
     "Play without the graphics features that a browser or an old phone may not have: drawing into float textures, smooth 32-bit float "
-    "textures, MSAA on float targets, and textures over 4096 pixels. Fog, clouds, titles, fluids, effects and Order Independent "
-    "transparency then draw as they do there.\nIt doesn't imitate a driver: speed, precision and driver faults are this computer's.";
+    "textures, MSAA on float targets, and targets over 4096 pixels. Fog, clouds, titles, fluids, effects and Order Independent "
+    "transparency then draw as they do there.\nIt doesn't imitate a driver: speed, precision and driver faults are this computer's. "
+    "Textures over 4096 pixels keep their size here; there they are drawn smaller.";
 
 void editor::GameWindow::drawDeviceTierItems() {
     ImGui::TextDisabled("Device Tier");

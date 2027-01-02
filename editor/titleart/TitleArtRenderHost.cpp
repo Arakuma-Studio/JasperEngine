@@ -199,7 +199,11 @@ std::vector<titleart::ResolvedTitleAsset> EditorTitleAssetResolver::projectAsset
 // ==================================================================== host
 
 struct TitleArtRenderHost::Backend {
-    titleart::TitleArtRenderer renderer;
+    titleart::TitleArtRenderer renderer{[] {
+        titleart::RendererLimits limits;
+        limits.deviceFeatures = true;   // what it renders is saved: a bake, an export, a thumbnail
+        return limits;
+    }()};
 };
 
 TitleArtRenderHost::TitleArtRenderHost() = default;
