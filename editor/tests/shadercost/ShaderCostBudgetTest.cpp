@@ -409,12 +409,12 @@ namespace {
 
     using Codes = std::vector<std::string>;
 
-    // JASPER_MALIOC set to nothing, as it was afterwards
+    // JASPER_MALIOC set to nothing, or to a program; as it was afterwards
     struct NoMalioc {
         std::optional<std::string> before;
-        NoMalioc() {
+        explicit NoMalioc(const std::string& program = "") {
             if (const char* value = std::getenv("JASPER_MALIOC")) before = value;
-            setenv("JASPER_MALIOC", "", 1);
+            setenv("JASPER_MALIOC", program.c_str(), 1);
         }
         ~NoMalioc() {
             if (before) setenv("JASPER_MALIOC", before->c_str(), 1);
@@ -633,6 +633,53 @@ TEST_F(ShaderCostBudgetRunTest, BuildAction) {
     project.settings().setShaderCostGpus({});
     EXPECT_TRUE(build(BudgetAction::Fail, BuildPlatform::Android, warnings, error)) << "no limit: skipped";
     EXPECT_TRUE(warnings.empty());
+}
+
+// A build of a Build Profile is held to the limits with the variants it ships: the tiers and the GPUs are the
+// profile's (red before: the open project's tier was measured, so Fail stopped or passed a build for another's shaders)
+TEST_F(ShaderCostBudgetRunTest, ABuildProfilesOwnTiersAreMeasured) {
+    limit("Mali-G57", 8.0, 0.0);
+    const std::shared_ptr<Project> profile = Project::makeSettingsSnapshot(project);
+    DeviceSettings devices = profile->settings().getDeviceSettings();
+    devices.forcedTier[static_cast<size_t>(DevicePlatformGroup::Mobile)] = DeviceTier::Medium;
+    profile->settings().setDeviceSettings(devices);
+    profile->settings().setShaderCostGpus({{"Mali-G615", true, 8.0}});
+
+    BudgetRequest request;
+    request.scenes = {scene};
+    const auto measured = [&](Project* settings) {
+        request.settings = settings;
+        const BudgetReport report = runBudgets(&project, request, *service);
+        EXPECT_EQ(report.scenes.size(), 1u);
+        return report.mainGpu + " " + (report.scenes.empty() ? "" : report.scenes[0].tier + " " + report.scenes[0].problem);
+    };
+    EXPECT_EQ(measured(nullptr), "Mali-G57 low ");
+    EXPECT_EQ(measured(profile.get()), "Mali-G615 medium ");
+    EXPECT_FALSE(project.settings().getDeviceSettings().forcedTier[static_cast<size_t>(DevicePlatformGroup::Mobile)]) << "as it was";
+
+#ifndef _WIN32
+    // the export asks for its own: what it says of a game that plays as another device names the profile's tier
+    profile->settings().setShaderCostGpus(project.settings().getShaderCostGpus());
+    const fs::path program = dir.write("real/malioc", "#!/bin/sh\n"
+                                                      "case \"$1\" in\n"
+                                                      "--version) echo 'Mali Offline Compiler v2026.7.0 (Build 39474b)' ;;\n"
+                                                      "--list) echo '{\"schema\":{\"name\":\"list\",\"version\":0},\"cores\":[{\"core\":\"Mali-G57\",\"apis\":[\"OpenGL ES\"]}]}' ;;\n"
+                                                      "esac\n");
+    fs::permissions(program, fs::perms::owner_all);
+    const NoMalioc fake(program.string());
+    Device::setTier(DeviceTier::High);
+    for (const auto& [settings, tier] : {std::pair<Project*, std::string>{nullptr, "low"}, {profile.get(), "medium"}}) {
+        Exporter exporter;
+        std::vector<std::string> warnings;
+        std::string error;
+        EXPECT_TRUE(ExporterTestAccess::checkShaderBudgets(exporter, &project, BuildPlatform::Android, warnings, error, settings)) << error;
+        EXPECT_EQ(warnings.size(), 1u);
+        if (!warnings.empty()) {
+            EXPECT_TRUE(contains(warnings[0], "phones with this GPU are " + tier + " ones")) << warnings[0];
+        }
+    }
+    Device::resetTier();
+#endif
 }
 
 namespace {

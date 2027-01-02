@@ -5445,6 +5445,7 @@ bool editor::Exporter::checkShaderBudgets() {
     // a bundle built alone is no whole game: the player that mounts it is checked
     if (action == shadercost::BudgetAction::Off || (platform != "android" && platform != "web") || (bundleCook && bundleCook->bundleOnly)) return true;
     shadercost::BudgetRequest request;
+    request.settings = settings;
     request.gpus = shadercost::effectiveTargetGpus(settings->settings().getShaderCostGpus());
     if (!shadercost::hasLimits(request.gpus)) {
         Out::info("Shader budget skipped: no cycle limit is set (Project Settings > Quality > Shader Cost)");

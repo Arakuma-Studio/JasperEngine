@@ -109,11 +109,11 @@ namespace jasperengine::editor {
         }
 
         // a player build's cycle limits (Quality > Shader Cost > When Over Budget): "<code> <message>" of each warning, and
-        // the error of a build it stops
+        // the error of a build it stops. `settings`: a Build Profile's, none: the project's
         static bool checkShaderBudgets(Exporter& exporter, Project* project, BuildPlatform platform, std::vector<std::string>& warnings,
-                                       std::string& error) {
+                                       std::string& error, Project* settings = nullptr) {
             exporter.project = project;
-            exporter.settings = project;
+            exporter.settings = settings ? settings : project;
             exporter.config.mode = ExportMode::Player;
             exporter.config.platform = platform;
             exporter.resetResult();

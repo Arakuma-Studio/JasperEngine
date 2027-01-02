@@ -104,13 +104,14 @@ namespace jasperengine::editor::shadercost {
     // The colour variants of a GameObject, its extra pass included; a mesh that is not loaded gives the ones it will
     // load with. One that draws nothing itself gives its children's. `submesh` -1: all of them. Its shadow and depth passes are shared with other objects: not listed.
     ShaderTargets entityShaders(Project* project, SceneProject* sceneProject, Entity entity, int submesh = -1, const CostDevice& device = {});
-    // Every colour variant of a scene's GameObjects (foliage and splines included) and its full-screen passes, once each
-    ShaderTargets sceneShaders(Project* project, SceneProject* sceneProject, const CostDevice& device = {});
+    // Every colour variant of a scene's GameObjects (foliage and splines included) and its full-screen passes, once each.
+    // `settings`: whose quality settings decide them, a Build Profile's (Project::makeSettingsSnapshot); none: the project's
+    ShaderTargets sceneShaders(Project* project, SceneProject* sceneProject, const CostDevice& device = {}, const Project* settings = nullptr);
     // The shaders of the scenes a frame drew, the first the one asked for, with what each covers: 0 for one the frame did
     // not draw, and a shader the frame drew that no scene lists is added. The frame is the editor's own: what it drew
     // counts for the variant the phone draws in its place, and a pass only the phone has is uncounted
     ShaderTargets frameShaders(Project* project, const std::vector<SceneProject*>& scenes, const std::vector<FrameShader>& drawn, double framePixels,
-                               const CostDevice& device = {});
+                               const CostDevice& device = {}, const Project* settings = nullptr);
     // For a frame counted before its scene had loaded: a shader it did not draw may only be late, so its pixels are not
     // known, and the list says that it can change
     void countedWhileLoading(ShaderTargets& targets);

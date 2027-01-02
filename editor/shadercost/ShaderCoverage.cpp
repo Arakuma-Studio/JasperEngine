@@ -141,8 +141,8 @@ struct ShaderCoverageRun::Counting {
     }
 };
 
-ShaderCoverageRun::ShaderCoverageRun(Project* project, uint32_t sceneId, std::string gpu):
-    project(project), sceneId(sceneId), gpu(std::move(gpu)), stepText("Loading the scene"), started(std::chrono::steady_clock::now()), counting(std::make_unique<Counting>()) {}
+ShaderCoverageRun::ShaderCoverageRun(Project* project, uint32_t sceneId, std::string gpu, const Project* settings):
+    project(project), settings(settings), sceneId(sceneId), gpu(std::move(gpu)), stepText("Loading the scene"), started(std::chrono::steady_clock::now()), counting(std::make_unique<Counting>()) {}
 
 ShaderCoverageRun::~ShaderCoverageRun() {
     stop("Stopped.");
@@ -168,8 +168,9 @@ bool ShaderCoverageRun::advance() {
     if (!Engine::isViewLoaded()) return fail("There is no graphics device.");
     // a comparison draws the scene with another version of a shader: the frame after it is the scene's own
     if (ShaderSourceOverrides::count() > 0 && seconds < kCountSeconds) return false;
-    const int width = std::clamp(static_cast<int>(project->settings().getCanvasWidth()), 1, kLargestSide);
-    const int height = std::clamp(static_cast<int>(project->settings().getCanvasHeight()), 1, kLargestSide);
+    const ProjectSettings& canvas = (settings ? settings : project)->settings();
+    const int width = std::clamp(static_cast<int>(canvas.getCanvasWidth()), 1, kLargestSide);
+    const int height = std::clamp(static_cast<int>(canvas.getCanvasHeight()), 1, kLargestSide);
     const std::vector<Engine::ViewLayer> layers = frameLayers(project, scene, width, height);
     if (layers.empty()) return fail("The scene has no camera.");
     std::vector<SceneProject*> scenes{scene};
@@ -247,7 +248,7 @@ bool ShaderCoverageRun::advance() {
         entry.scene = static_cast<const Scene*>(shader.scene);
         drawn.push_back(std::move(entry));
     }
-    result = frameShaders(project, scenes, drawn, static_cast<double>(width) * height, gpu);
+    result = frameShaders(project, scenes, drawn, static_cast<double>(width) * height, gpu, settings);
     if (!loaded) countedWhileLoading(result);
     return true;
 }
@@ -256,7 +257,7 @@ void ShaderCoverageRun::stop(std::string why) {
     if (finished) return;
     end();
     SceneProject* scene = project->getScene(sceneId);
-    result = scene && scene->scene ? sceneShaders(project, scene, gpu) : ShaderTargets();
+    result = scene && scene->scene ? sceneShaders(project, scene, gpu, settings) : ShaderTargets();
     result.frameError = why;
 }
 
