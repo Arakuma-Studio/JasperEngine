@@ -323,7 +323,7 @@ async def test_set_properties_atomic(ed: Editor):
     read = (await ed.call("get_entity", scene=sid, entity=owner, components=["pixelperfectcamera"]))["components"]["pixelperfectcamera"]
     before = (await steps())["entries"]
     refused = await ed.call_raw("set_properties", {"scene": sid, "entity": owner, "values": {"transform": {"position": [5, 5, 5]}, "pixelperfectcamera": read}})
-    ed.check(refused.is_error and "pixelRatio" in refused.text and "baseWidth" in refused.text and "Leave them out of the call" in refused.text,
+    ed.check(refused.is_error and "pixelRatio" in refused.text and "baseWidth" in refused.text and "the editor computes them" in refused.text,
              refused.text[:400])
     ed.check((await value(ed, sid, owner, "transform", "position")) != [5, 5, 5], "nothing of the call is set")
     ed.check_eq((await steps())["entries"], before, "no undo step")

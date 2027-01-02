@@ -4950,8 +4950,7 @@ namespace {
             if (!field || !isReadOnlyField(*field) || !isComputed(change)) continue;
             names += (count++ ? ", " : "") + McpRefs::componentName(change.component) + "." + change.property;
         }
-        return names + (count == 1 ? " is read-only: the editor computes it. Leave it out" : " are read-only: the editor computes them. Leave them out") +
-               " of the call; nothing was set.";
+        return names + (count == 1 ? " is read-only: the editor computes it." : " are read-only: the editor computes them.");
     }
 
 }

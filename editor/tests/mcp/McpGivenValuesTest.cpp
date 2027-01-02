@@ -386,12 +386,12 @@ TEST_F(McpGivenValuesTest, AComputedValueIsRefusedAlsoAsRead) {
     const auto ratio = std::find_if(whole.begin(), whole.end(), [](const auto& item) { return item.first == "pixelRatio"; });
     ASSERT_NE(ratio, whole.end());
     const std::string one = refusal(camera, ComponentType::PixelPerfectCameraComponent, {*ratio});
-    EXPECT_NE(one.find(".pixelRatio is read-only: the editor computes it. Leave it out of the call"), std::string::npos) << one;
+    EXPECT_NE(one.find(".pixelRatio is read-only: the editor computes it."), std::string::npos) << one;
     const std::string all = refusal(camera, ComponentType::PixelPerfectCameraComponent, whole);
     for (const char* name : {"pixelRatio", "baseWidth", "baseHeight", "targetWidth", "targetHeight", "viewport", "cropped", "snappedPosition", "subpixelOffset"}) {
         EXPECT_NE(all.find(std::string(".") + name), std::string::npos) << name << " is not named: " << all;
     }
-    EXPECT_NE(all.find("Leave them out of the call"), std::string::npos) << all;
+    EXPECT_NE(all.find("are read-only: the editor computes them."), std::string::npos) << all;
     EXPECT_EQ(all.find("referenceWidth"), std::string::npos) << all;
     Values settable;
     for (const auto& item : whole) {
