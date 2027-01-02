@@ -14,6 +14,7 @@
 #include "settings/SettingsRegistry.h"
 
 #include <initializer_list>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -60,5 +61,8 @@ namespace jasperengine::editor::settingsui {
     void requestReveal(const std::string& key);
     // The page of a pending reveal ("" when none), for the windows' page lists
     std::string pendingRevealPage();
+    // Tests: where the last reveal's row was drawn in the height of its page's view (0 its top, 1 its
+    // bottom, outside both: scrolled out of it); none while it was not drawn
+    std::optional<float> revealedRowAt();
 
 }
