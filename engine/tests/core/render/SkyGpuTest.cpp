@@ -408,13 +408,25 @@ TEST_F(SkyGpu, TheSkyDoesNotLoadBeforeTheLightOfItsImage){
     ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return component.shader && component.shader->isCreated() && ShaderPool::getPendingShaderCount() == 0; }));
     GpuEnvironment::drawFrames(2);
     EXPECT_FALSE(renderSystem.isAllLoaded());
-    ASSERT_TRUE(faces.finish());
-    // (what the update does next)
-    const uint32_t answers = Texture::getLoadingAnswerCount();
-    sky.load();
-    EXPECT_NE(Texture::getLoadingAnswerCount(), answers) << "a recording takes a frame that shows no sky yet";
-    EXPECT_FALSE(component.loaded && !component.envMapsLoaded) << "the sky shows without its light";
-    EXPECT_FALSE(renderSystem.isAllLoaded() && !component.envMapsLoaded) << "the scene counts as loaded without the sky's light";
+    // after the update asked for the image, in the same frame
+    bool ready = false;
+    struct AtDraw {
+        ~AtDraw(){ Engine::onDraw.remove("SkyGpu"); }
+    } atDraw;
+    Engine::onDraw.add("SkyGpu", [&](){
+        if (ready)
+            return;
+        ready = faces.finish();
+        ASSERT_FALSE(faces.lights(component)) << "the image was ready before the frame asked for it";
+        // (what the update does next)
+        const uint32_t answers = Texture::getLoadingAnswerCount();
+        sky.load();
+        EXPECT_NE(Texture::getLoadingAnswerCount(), answers) << "a recording takes a frame that shows no sky yet";
+        EXPECT_FALSE(component.loaded && !component.envMapsLoaded) << "the sky shows without its light";
+        EXPECT_FALSE(renderSystem.isAllLoaded() && !component.envMapsLoaded) << "the scene counts as loaded without the sky's light";
+    });
+    GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(ready);
     GpuEnvironment::drawFrames(1);
     EXPECT_TRUE(faces.lights(component)) << "the light waits for a second read of the faces";
     ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return faces.lights(component) && renderSystem.isAllLoaded() && TextureDataPool::getLoadingCount() == 0; }));
