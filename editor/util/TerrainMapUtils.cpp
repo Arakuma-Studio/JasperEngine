@@ -28,6 +28,7 @@
 #include <cstring>
 #include <exception>
 #include <map>
+#include <mutex>
 #include <set>
 #include <system_error>
 
@@ -36,6 +37,34 @@ using namespace jasperengine::editor;
 
 namespace {
     std::atomic<uint64_t> editTextureCounter{1};
+
+    // (a step is freed on another thread, and the last ones at exit in any order: never destroyed)
+    struct HeldFiles{
+        std::mutex mutex;
+        std::multiset<std::string> names;
+    };
+    HeldFiles& heldFiles(){
+        static HeldFiles* held = new HeldFiles();
+        return *held;
+    }
+}
+
+editor::TerrainMapFileHold::TerrainMapFileHold(const std::string& path): filename(fs::path(path).filename().string()){
+    HeldFiles& held = heldFiles();
+    std::lock_guard<std::mutex> lock(held.mutex);
+    held.names.insert(filename);
+}
+
+editor::TerrainMapFileHold::~TerrainMapFileHold(){
+    HeldFiles& held = heldFiles();
+    std::lock_guard<std::mutex> lock(held.mutex);
+    held.names.erase(held.names.find(filename));
+}
+
+bool editor::TerrainMapFileHold::holds(const std::string& filename){
+    HeldFiles& held = heldFiles();
+    std::lock_guard<std::mutex> lock(held.mutex);
+    return held.names.count(filename) > 0;
 }
 
 Texture* editor::TerrainMapUtils::findTexture(TerrainComponent& terrain, const TerrainMapRef& ref){
@@ -246,6 +275,20 @@ std::string editor::TerrainMapUtils::makeEditableTextureId(uint32_t sceneId, Ent
     return "__terrain_edit_" + std::to_string(sceneId) + "_" + std::to_string(entity) + "_" + makeMapSuffix(ref) + "_" + std::to_string(editTextureCounter.fetch_add(1));
 }
 
+static void forEachTerrainMap(SceneProject& sceneProject, const std::function<void(Entity, const editor::TerrainMapRef&, Texture&)>& visit);
+
+// A name a terrain or an undo step still uses though its file is not there now (being synchronized, say):
+// a new map under it would be taken for the old one
+static bool isMapFileNamed(Project& project, const std::string& filename){
+    bool named = editor::TerrainMapFileHold::holds(filename);
+    for (SceneProject* sceneProject : project.getScenesAndPrefabStages()){
+        forEachTerrainMap(*sceneProject, [&](Entity, const editor::TerrainMapRef&, Texture& texture){
+            named = named || fs::path(texture.getPath(0)).filename().string() == filename;
+        });
+    }
+    return named;
+}
+
 std::string editor::TerrainMapUtils::makeEditableTexturePath(Project* project, uint32_t sceneId, Entity entity, const TerrainMapRef& ref){
     fs::path baseDir = project ? project->getTerrainMapsDir() : fs::path("terrain_maps");
 
@@ -258,7 +301,7 @@ std::string editor::TerrainMapUtils::makeEditableTexturePath(Project* project, u
         }
 
         std::error_code ec;
-        if (!fs::exists(candidatePath, ec)){
+        if (!fs::exists(candidatePath, ec) && !isMapFileNamed(*project, candidatePath.filename().string())){
             std::error_code ec2;
             fs::path relPath = fs::relative(candidatePath, project->getAssetsPath(), ec2);
             return (!ec2 && !relPath.empty()) ? relPath.generic_string() : candidatePath.generic_string();
@@ -459,8 +502,8 @@ bool editor::TerrainMapUtils::readAssignedImage(Project* project, Texture& textu
         return false;
     }
     if (readable){
-        int width = 0, height = 0, channels = 0;
-        if (!stbi_info(FileUtils::pathToUtf8(project->resolveAssetPath(path)).c_str(), &width, &height, &channels) ||
+        int width = 0, height = 0;
+        if (!assignedImageSize(project, texture, width, height) ||
             (width == texture.getData().getWidth() && height == texture.getData().getHeight())){
             return false;
         }
@@ -468,12 +511,34 @@ bool editor::TerrainMapUtils::readAssignedImage(Project* project, Texture& textu
     return readSourceImage(project, path, data);
 }
 
+bool editor::TerrainMapUtils::hasMap(const Texture& texture){
+    return !texture.empty() || !texture.getPath(0).empty();
+}
+
+bool editor::TerrainMapUtils::isUnread(const Texture& texture){
+    return texture.empty() && !texture.getPath(0).empty();
+}
+
+void editor::TerrainMapUtils::readAgain(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref){
+    Texture* texture = findTexture(sceneProject->scene->getComponent<TerrainComponent>(entity), ref);
+    if (!texture){
+        return;
+    }
+    texture->retryLoad();
+    refresh(sceneProject, entity, ref);
+    sceneProject->needUpdateRender = true;
+}
+
+bool editor::TerrainMapUtils::assignedImageSize(Project* project, const Texture& texture, int& width, int& height){
+    const std::string path = texture.getPath(0);
+    int channels = 0;
+    return project && !path.empty() && !isEditableTexturePath(path) &&
+           stbi_info(FileUtils::pathToUtf8(project->resolveAssetPath(path)).c_str(), &width, &height, &channels);
+}
+
 bool editor::TerrainMapUtils::loadNow(Texture& texture){
-    const bool wasAsync = Engine::isAsyncLoading();
-    Engine::setAsyncLoading(false);
-    const bool loaded = hasLoadedData(texture);
-    Engine::setAsyncLoading(wasAsync);
-    return loaded;
+    const Engine::LoadInCallScope inCall;
+    return hasLoadedData(texture);
 }
 
 void editor::TerrainMapUtils::setOwnedTextureData(Texture& texture, const std::string& id, int width, int height, ColorFormat format, int channels, const std::vector<unsigned char>& pixels){
@@ -501,7 +566,7 @@ TerrainMapSnapshot editor::TerrainMapUtils::captureSnapshot(Project* project, Te
     snapshot.wrapU = texture.getWrapU();
     snapshot.wrapV = texture.getWrapV();
 
-    if (texture.empty() || texture.isFramebuffer()){
+    if (!hasMap(texture) || texture.isFramebuffer()){
         return snapshot;
     }
 
@@ -646,6 +711,9 @@ bool editor::TerrainMapUtils::ensureEditableMap(Project* project, SceneProject* 
     const int channels = expectedChannels(target);
     const ColorFormat format = expectedFormat(target);
 
+    if (isUnread(texture)){
+        return false;
+    }
     if (texture.empty()){
         const int safeResolution = std::max(2, resolution);
         std::vector<unsigned char> pixels = makeInitialMapPixels(target, safeResolution, safeResolution, heightMapStartAtMiddle);

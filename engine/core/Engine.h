@@ -389,6 +389,8 @@ namespace jasperengine {
         static float designAspect;
         
         static Rect viewRect;
+        // the canvas's top on the screen as drawn: with the sub-pixel shift, over the on-screen keyboard
+        static float drawnViewTop();
 
         static Scaling scalingMode;
         // S41: the project's Pixels Per Unit, the Pixel Perfect Camera's request, its layout and
@@ -524,6 +526,7 @@ namespace jasperengine {
         static double orientationPendingSince;
         static void refreshOrientation(double (*clockNow)());
         static std::atomic<bool> asyncLoading;
+        static std::atomic<bool> asyncLoadingOutsideGame;
         static bool frameRunning;
         static bool developmentBuild;
         static bool playAsRelease;
@@ -628,7 +631,8 @@ namespace jasperengine {
         // a new device tier, thermal step or memory drop: the pacing, texture quality and upload
         // budget again (once a frame, one compare when nothing changed)
         static void applyQualityChanges();
-        // desktop builds: JASPERENGINE_SIMULATE_SAFE_AREA as the platform's insets
+        // desktop builds: JASPERENGINE_SIMULATE_SAFE_AREA as the platform's insets, and
+        // JASPERENGINE_SIMULATE_KEYBOARD as an on-screen keyboard
         static void applySimulatedSafeArea();
         
     public:
@@ -706,6 +710,9 @@ namespace jasperengine {
         static void setDesignAspect(float aspect);
         
         static Rect getViewRect();
+        // the same where the image is drawn, over the on-screen keyboard (Screen's Keyboard Avoidance):
+        // pointer positions go through this one
+        static Rect getDrawnViewRect();
         // Input::dragThreshold in canvas units on this screen (Screen.dpi); 0 without a threshold or
         // where the system does not tell the dpi
         static float getTouchDragDistance();
@@ -1060,8 +1067,22 @@ namespace jasperengine {
         static void setSimulationHeld(bool held);
         static bool isSimulationHeld();
 
+        // Off: a model, texture, sound or clip loads in the call that needs it, and the frame waits.
+        // On: it loads on worker threads and shows some frames later
         static void setAsyncLoading(bool enable);
         static bool isAsyncLoading();
+        // The editor's Play: the game's own work (StrippedAssets::GameScope) loads as setAsyncLoading
+        // says, what the editor loads beside it always in the background. Default false.
+        static void setAsyncLoadingOutsideGame(bool enable);
+        static bool isAsyncLoadingOutsideGame();
+        // While one lives its thread loads in the call, whatever the two settings say; neither changes
+        class JASPERENGINE_API LoadInCallScope {
+        public:
+            LoadInCallScope();
+            ~LoadInCallScope();
+            LoadInCallScope(const LoadInCallScope&) = delete;
+            LoadInCallScope& operator=(const LoadInCallScope&) = delete;
+        };
 
         // At a frame's start: the shaders and pipelines created off the render thread that are
         // ready, and a step of the shader warm-up list
@@ -1340,6 +1361,8 @@ namespace jasperengine {
         // the focused text field (a document's or a component InputField) and the traits it asks of
         // the soft keyboard; keyboardOpen: the keyboard is shown for it (Game view, inspect_ui)
         static bool getTextEntryFocus(TextEntryTraits& traits, bool& keyboardOpen);
+        // where that field and its caret's line are, canvas units; false without one
+        static bool getTextEntryArea(Rect& field, Rect& caret);
         // a document text field has focus: platforms route IME composition to it
         static bool wantsTextComposition();
         // the caret area of the focused document text field, canvas coordinates; converted
@@ -1421,6 +1444,8 @@ namespace jasperengine {
         // Screen.safeArea changed (a rotation, the platform's insets, Screen.setExtraInsets): once
         // per change, after onCanvasChanged and onOrientationChanged
         static FunctionSubscribe<void()> onSafeAreaChanged;
+        // Screen.keyboardArea changed: the on-screen keyboard opened, closed or changed its size
+        static FunctionSubscribe<void()> onKeyboardAreaChanged;
         // The stack loaded by SceneManager is ready, before its loading scene closes.
         static FunctionSubscribe<void()> onSceneLoaded;
         static FunctionSubscribe<void(int,float,float)> onTouchStart;

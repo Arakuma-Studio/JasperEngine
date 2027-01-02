@@ -19,11 +19,14 @@
 #include "render/shadow/ShadowTiers.h"
 #include "settings/SettingsRegistry.h"
 #include "support/EditorTestSupport.h"
+#include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectShaders.h"
 #include "organisation/AssetLabels.h"
 #include "util/AssetDatabase.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -148,7 +151,8 @@ namespace {
                                            mcp::Json{{"name", "Firebase/Analytics"}},
                                            mcp::Json{{"url", "https://github.com/example/pkg"}, {"version", "1.0.0"}, {"products", {"Pkg"}}},
                                            mcp::Json{{"platform", "all"}, {"category", "total"}, {"limit_mb", 100}},
-                                           mcp::Json{{"name", "_ProfileTint"}, {"type", "float"}, {"default", 1.0}}})
+                                           mcp::Json{{"name", "_ProfileTint"}, {"type", "float"}, {"default", 1.0}},
+                                           mcp::Json{{"platform", "web"}, {"tier", "low"}}})
                 values.push_back(mcp::Json::array({entry}));
         } else if (row.type == "object" && current.is_object()) {
             // each member changed in turn, through the member's own type
@@ -501,7 +505,7 @@ TEST(BuildProfileResolve, EveryOverridableKeyLeavesTheProjectFilesAlone) {
     // what the editor's own engine runs with (Saved Data: the store the game view's Play writes)
     const savegame::SaveSettings saveSettingsBefore = savegame::settings();
     static const std::set<std::string> owned = {"player.product_name", "player.start_scene", "player.target_platforms",
-                                                "player.development_build"};
+                                                "player.development_build", "quality.platform_defaults"};
 
     size_t overridable = 0, applied = 0;
     std::vector<std::string> notChanged;
@@ -642,10 +646,12 @@ TEST(BuildProfileValidate, RefusesKeysOfOtherCategories) {
     profile.platform = BuildPlatform::Android;
     profile.overrides["physics.max_bodies"] = 1000;
     profile.overrides["ios.icon"] = "art/icon.png";
+    profile.overrides["quality.platform_defaults"] = "equal";
     const std::vector<std::string> findings = validateProfile(project, profile);
-    ASSERT_EQ(findings.size(), 2u);
+    ASSERT_EQ(findings.size(), 3u);
     std::string all;
     for (const std::string& finding : findings) all += finding + "\n";
+    EXPECT_NE(all.find("quality.platform_defaults is the project's"), std::string::npos) << all;
     EXPECT_NE(all.find("ios.icon is an iOS key; this profile builds for Android: use android.* or player.* keys"), std::string::npos) << all;
     EXPECT_NE(all.find("physics.max_bodies is a physics setting, which a Build Profile cannot change: overrides take player, graphics, quality, android keys"),
               std::string::npos) << all;
@@ -755,6 +761,58 @@ TEST(BuildProfileCompile, GameConfigHasTheSceneListAndTheProfilesSettings) {
     EXPECT_EQ(game.startScene, menu);
     EXPECT_NE(game.canvasWidth, 320u);
     EXPECT_NE(game.lightMode, LightMode::TILED);
+    editor::test::closeProject(project);
+}
+
+// What a build leaves out and how it is made follow the profile's settings too (red before: the open project's were read)
+TEST(BuildProfileCompile, TheExportFollowsTheProfilesPlayerSettings) {
+    editor::test::ensureEngine();
+    jasperengine::test::TestTempDir dir("build-profile-export"), out("build-profile-export-out");
+    Project project;
+    openProjectWithIcon(dir, project);
+    project.settings().setBuildMethod("prebuilt");
+    const std::shared_ptr<Project> snapshot = Project::makeSettingsSnapshot(project);
+    snapshot->settings().setBuildMethod("compile");
+    AssetStrippingSettings stripping;
+    stripping.exclude = {"art/icon.png"};
+    snapshot->settings().setAssetStripping(stripping);
+
+    EXPECT_FALSE(ExporterTestAccess::compiles(&project, &project));
+    EXPECT_TRUE(ExporterTestAccess::compiles(&project, snapshot.get()));
+
+    // the engine modules the profile's switches keep, none of which the empty project needs
+    struct Switch {
+        const char* name;
+        const char* module;
+        void (*set)(ProjectSettings&);
+    };
+    const auto ships = [&](Project* settings, const std::string& module) {
+        Exporter exporter;
+        const std::vector<std::string> modules = ExporterTestAccess::compiledModules(exporter, &project, out / "modules", ExportMode::Desktop, settings);
+        return std::find(modules.begin(), modules.end(), module) != modules.end();
+    };
+    for (const Switch& own : {Switch{"Strip Engine Code", "video", [](ProjectSettings& s) { s.setStripEngineCode(false); }},
+                              Switch{"Protect Content", "bundles", [](ProjectSettings& s) { s.setProtectContent(true); }},
+                              Switch{"Development Build", "htmlui", [](ProjectSettings& s) { s.setDevelopmentBuild(true); }}}) {
+        EXPECT_FALSE(ships(&project, own.module)) << own.name;
+        const std::shared_ptr<Project> switched = Project::makeSettingsSnapshot(project);
+        own.set(switched->settings());
+        EXPECT_TRUE(ships(switched.get(), own.module)) << own.name;
+    }
+
+    // Runtime Shader Compilation ships an include file with the shaders' sources, not with the assets
+    std::ofstream(dir.path() / "art" / "shared.glsl") << "// shared\n";
+    project.shaders().setRuntimeShadersEnabled(false);
+    snapshot->shaders().setRuntimeShadersEnabled(true);
+    const auto shipsAssets = [&](Project* settings, const std::string& name) {
+        Exporter exporter;
+        std::string error;
+        EXPECT_TRUE(ExporterTestAccess::copyAssets(exporter, &project, out / name, error, {}, settings)) << error;
+        const fs::path art = out / name / "project" / "assets" / "art";
+        return std::pair(fs::exists(art / "icon.png"), fs::exists(art / "shared.glsl"));
+    };
+    EXPECT_EQ(shipsAssets(&project, "project-assets"), std::pair(true, true));
+    EXPECT_EQ(shipsAssets(snapshot.get(), "profile-assets"), std::pair(false, false));
     editor::test::closeProject(project);
 }
 

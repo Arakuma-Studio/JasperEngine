@@ -1597,7 +1597,7 @@ Let the game run `seconds` (wall clock), `game_seconds`, `frames` (steps a pause
 
 Group: `editor_ux` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Read (no args) or set the Game view toolbar (no undo): aspect (project = canvas size), resolution (game and screenshots use it), simulated device, language (editor only), input scheme at Play start. Options: jasper://docs/ui.
+Read (no args) or set the Game view (no undo): aspect (project: canvas size), resolution (game and screenshots use it), device, language, input scheme at Play start. See jasper://docs/ui.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1613,6 +1613,7 @@ Read (no args) or set the Game view toolbar (no undo): aspect (project = canvas 
 | `language` | string |  | en-XA..., or system. |
 | `maximize_on_play` | boolean |  |  |
 | `network` | `"online"` \| `"offline"` |  |  |
+| `on_screen_keyboard` | boolean |  |  |
 | `orientation` | `"portrait"` \| `"portrait_upside_down"` \| `"landscape_left"` \| `"landscape_right"` |  |  |
 | `physics_debug` | boolean |  |  |
 | `physics_debug_color` | `"body_type"` \| `"physics_material"` |  |  |
@@ -4893,9 +4894,11 @@ Read a mesh's vertex colors: stats per channel, palette, points (values at world
 
 Group: `device` (listed once `tool_groups` enables it, callable either way). Hints: read-only, idempotent
 
-GPU, driver, quirks, detected Device Tier and why, tier in effect (in the editor only if simulated), thermal, memory, overrides, upload queue; with a platform or tier simulated, what differs in the game and its settings. Tier table: quality.device_tiers.* in set_project_settings. jasper://docs/device
+GPU, quirks, thermal, memory, Device Tier and why; with a platform or tier simulated, what differs in the game and its settings. Tier table: quality.device_tiers.* in set_project_settings. jasper://docs/device
 
-No parameters.
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `test` | object |  | Another device: {gpu, platform, memory_mb, cores} |
 
 
 ### `set_device_simulation`
@@ -4904,7 +4907,7 @@ No parameters.
 
 Group: `device` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play (auto: the Forced Tier, else the simulated phone's), the platform whose quality defaults and tier table apply (auto: the phone's) and the thermal state (device: the machine's). Applies at once while playing.
+Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play (auto: the Forced Tier, else the simulated phone's), the platform whose quality defaults and tier table apply (auto: the phone's) and the thermal state (device: the machine's).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

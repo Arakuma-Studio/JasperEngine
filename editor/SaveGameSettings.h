@@ -62,4 +62,13 @@ namespace jasperengine::editor {
         });
     }
 
+    // The end of a webSaveFolder whose game has a place of its own in the site's storage, data:// included. The game
+    // and the others of the site know it by that (engine/platform/emscripten/user_data.js)
+    inline constexpr const char* WEB_OWN_PLACE_END = "._web";
+
+    inline bool isWebOwnPlace(const std::string& webSaveFolder) {
+        const std::string end = WEB_OWN_PLACE_END;
+        return webSaveFolder.size() > end.size() && webSaveFolder.compare(webSaveFolder.size() - end.size(), end.size(), end) == 0;
+    }
+
 }

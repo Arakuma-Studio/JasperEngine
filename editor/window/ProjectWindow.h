@@ -6,6 +6,7 @@
 #include "window/FolderHistory.h"
 #include "Project.h"
 #include "window/CodeEditor.h"
+#include "util/EmbeddedIcon.h"
 #include "util/EntityPayload.h"
 #include "render/preview/ModelRender.h"
 #include "render/preview/PrefabRender.h"
@@ -184,18 +185,18 @@ namespace jasperengine::editor {
         // walking the entire directory on every completed request.
         std::unordered_map<fs::path, size_t> fileIndex;
 
-        Texture folderIcon;
-        Texture fileIcon;
-        Texture sceneIcon;
-        Texture entityIcon;
-        Texture sourceIcon;
-        Texture headerIcon;
-        Texture luaIcon;
-        Texture audioIcon;
-        Texture fontIcon;
-        Texture htmlIcon;
-        Texture cssIcon;
-        Texture lutIcon;
+        EmbeddedIcon folderIcon;
+        EmbeddedIcon fileIcon;
+        EmbeddedIcon sceneIcon;
+        EmbeddedIcon entityIcon;
+        EmbeddedIcon sourceIcon;
+        EmbeddedIcon headerIcon;
+        EmbeddedIcon luaIcon;
+        EmbeddedIcon audioIcon;
+        EmbeddedIcon fontIcon;
+        EmbeddedIcon htmlIcon;
+        EmbeddedIcon cssIcon;
+        EmbeddedIcon lutIcon;
         // drawn by the editor (PoseThumbnails), not a bundled image
         Texture poseAnimationIcon;
         std::vector<uint8_t> poseAnimationIconPixels;

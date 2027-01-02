@@ -3,12 +3,14 @@ name: 2D Pixel Art
 canvasWidth: 320
 canvasHeight: 180
 scalingMode: integer
+uiKeyboardAvoidance: true
 textureStrategy: none
 vsync: true
+platformDefaults: equal
 foliageQuality:
-  desktop: high
-  mobile: low
-  web: low
+  desktop: medium
+  mobile: medium
+  web: medium
 pixelArt:
   enabled: true
 dragThreshold: 1.3
@@ -36,12 +38,12 @@ htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true
 graphics:
   terrainQuality:
-    macos: high
-    ios: low
+    macos: medium
+    ios: medium
     web: medium
-    android: low
-    linux: high
-    windows: high
+    android: medium
+    linux: medium
+    windows: medium
   compressTerrainLayers: true
   defaultFilterMode: point
 windowMode: windowed
@@ -59,7 +61,14 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 3366174709
+web:
+  transparentCanvas: false
+  oneStepPerWheelNotch: true
+  maxPixelRatio: 2
+  canvasAntialiasing: false
+startSceneId: 2722866007
+loading:
+  asyncLoading: true
 saveLocation: user_folder
 texture:
   platforms:
@@ -76,4 +85,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: b0687ed682650b8a4ce835e606e2f52d
+    filepathGuid: 1b52f8d00f05bf9f819cce1f15fce53a

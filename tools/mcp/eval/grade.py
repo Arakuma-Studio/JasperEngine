@@ -96,6 +96,31 @@ def parse_stream(lines) -> Trace:
     return trace
 
 
+CASE_KEYS = {"id", "kind", "what_happened", "text_at_issue", "source", "prompt", "history", "mocks", "playing", "shell", "files",
+             "groups_enabled", "max_turns", "checks"}
+MOCK_KEYS = {"tool", "args", "result", "after", "after_error", "once"}
+RESULT_KEYS = {"recorded", "text", "structured", "is_error", "real"}
+CHECK_KEYS = {"calls", "must_not_call", "order", "sequence", "max_calls", "min_calls", "last_call", "shell_must", "shell_must_not",
+              "reply_must", "reply_must_not", "edits_must_not", "max_errors", "file_must", "file_must_not", "any_of"}
+
+
+def unknown_keys(case: dict) -> list[str]:
+    """The keys of a case nothing reads: a mock or a check under a wrong name is lost without a word."""
+    def extra(where: str, given: dict, known: set) -> list[str]:
+        return [f"{case.get('id')}: {where} has no key {key!r} (known: {', '.join(sorted(known))})" for key in given if key not in known]
+
+    def checks(where: str, given: dict) -> list[str]:
+        found = extra(where, given, CHECK_KEYS)
+        for alternative in given.get("any_of") or []:
+            found += checks(where + ".any_of", alternative)
+        return found
+
+    found = extra("a case", case, CASE_KEYS) + checks("checks", case.get("checks") or {})
+    for mock in case.get("mocks") or []:
+        found += extra("a mock", mock, MOCK_KEYS) + extra("a mock's result", mock.get("result") or {}, RESULT_KEYS)
+    return found
+
+
 def args_match(expected, actual) -> bool:
     """Partial match: expected dict keys recursively; a string starting with "re:" is a regex (on a number, its text)."""
     if isinstance(expected, dict):

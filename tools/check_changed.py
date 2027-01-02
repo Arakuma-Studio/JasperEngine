@@ -29,7 +29,9 @@ unit and MCP tests that can see it; the full gate is CI's (the merge queue and t
 3. Unit tests, exactly: Ninja's dependency database of the test trees (`ninja -t deps`) maps every
    changed file (a changed Foo.cpp through its Foo.h too) to the test translation units that
    include it; their gtest suites run (--gtest_filter), in the core and the editor binary. A
-   changed test file always runs. A change the database cannot see (CMake, no tree yet) runs all;
+   changed test file always runs. The shared test main and the test files it includes (TEST_MAIN) run
+   every test; another test source without a suite, which no suite includes, runs the binaries that
+   compile it whole. A change the database cannot see (CMake, no tree yet) runs all;
    a shader runs the core tests' *Gpu suites, and one of engine/shaderlib the check of the list
    generated from it (SHADER_LIST_TEST).
 4. MCP tests, from a coverage map (tools/mcp/coverage_map.py: which source files, headers included,
@@ -170,7 +172,7 @@ CI_SUITE_GUARD_TRIGGERS = ("tools/mcp/tests/test_*.py", "tools/mcp/run_tests.py"
 # an engine source changes (any can hold an event or walk one): every event must stay cleared at Stop.
 # The lint reads every engine source but the vendored libraries, the tests and the IDE projects
 EVENT_CLEARS_LINT = "tools/check_event_clears.py"
-EVENT_CLEARS_SKIPPED = ("engine/libs/", "engine/tests/", "engine/workspaces/")
+EVENT_CLEARS_SKIPPED = ("engine/libs/", "engine/tests/", "engine/workspaces/", "editor/tests/", "editor/libs/")
 # render code changes: no string literal names a GPU vendor or renderer (a workaround is a GPU quirk)
 GPU_VENDOR_LINT = "tools/check_gpu_vendor_branches.py"
 GPU_VENDOR_TRIGGERS = ("engine/renders/*", "engine/core/render/*", "engine/shaderlib/*", "engine/core/device/gpu_tiers.json",
@@ -194,7 +196,7 @@ AREA_LINTS = {
         lambda f: _scans(f, ("engine/core/",), (".cpp", ".h", ".hpp", ".cc", ".mm"))
         or f == "tools/content_reads_allowlist.txt", ()),
     "tools/check_stream_keys.py": (lambda f: match(f, ("editor/Stream*.cpp", "editor/reflect/components/*")), None),
-    EVENT_CLEARS_LINT: (lambda f: f.startswith("engine/") and f.endswith(CXX) and not f.startswith(EVENT_CLEARS_SKIPPED), ()),
+    EVENT_CLEARS_LINT: (lambda f: f.startswith(("engine/", "editor/")) and f.endswith(CXX) and not f.startswith(EVENT_CLEARS_SKIPPED), ()),
     # every job an engine or editor source queues has a name of its own
     "tools/check_job_names.py": (
         lambda f: _scans(f, ("editor/", "engine/"), (".cpp", ".h", ".hpp", ".cc", ".mm", ".inl"))
@@ -240,6 +242,8 @@ DEPS_DUMPS = ("core-tests", "editor-tests", "htmlui-tests")
 EDITOR_INPUTS = ("libs/*", "docs/mcp/guide/*", "docs/unity-glossary.md", "tools/lua_api/*")
 # each test tree's own test sources (a new one no dependency database has yet runs in its tree)
 TEST_DIRS = {"core": "engine/tests/", "editor": "editor/tests/", "htmlui": "engine/tests/htmlui/"}
+# main() of every test binary: it, and the listeners and helpers it includes, run around every test
+TEST_MAIN = "engine/tests/support/TestMain.cpp"
 # the Lua API tools/lua_api generates at build time (CMakeLists.txt, "The engine's Lua API"): from
 # the binding sources, their stub fragments, every engine/core header and its own scripts. The
 # headers below embed it as data; the units that include one, or the header of the source that
@@ -524,6 +528,7 @@ class Plan:
     unit_all: bool = False
     unit_core: list[str] = field(default_factory=list)       # gtest suites, and single tests ("Suite.Test")
     unit_editor: list[str] = field(default_factory=list)
+    unit_whole: list[str] = field(default_factory=list)      # core, editor: this binary whole, the other by its suites
     unit_htmlui: list[str] = field(default_factory=list)
     htmlui_all: bool = False
     self_tests: list[str] = field(default_factory=list)      # tools' own Python tests
@@ -544,6 +549,9 @@ class Plan:
     def widen(self, notes: list[str], note: str) -> None:
         notes.append(note)
         self.fallbacks.append(note)
+
+    def whole(self, binary: str) -> bool:
+        return self.htmlui_all if binary == "htmlui" else self.unit_all or binary in self.unit_whole
 
     def add_build(self, name: str, why: str) -> None:
         if name not in self.builds:
@@ -804,10 +812,109 @@ def dumped_deps(directory: Path, name: str, plan: Plan) -> str | None:
     return text
 
 
-def select_tree(changes: Changes, plan: Plan, name: str, text: str, tree: Path) -> None:
-    """The suites of one test tree (core, editor, htmlui) that see the change, from its `ninja -t deps`."""
+def unit_suites(unit: str) -> list[str] | None:
+    """A test source's suites; None when the checkout does not have it."""
+    try:
+        return gtest_suites((ROOT / unit).read_text(errors="replace"))
+    except OSError:
+        return None
+
+
+def main_source(files: list[str], trees: dict[str, dict[str, list[str]]]) -> str | None:
+    """The changed file that every test binary runs around each test: TestMain.cpp, or a test file it
+    includes (its .cpp too). Not the engine headers it includes: those select as for any test source."""
+    included = {p for deps in trees.values() for paths in deps.values() if paths and paths[0] == TEST_MAIN
+                for p in paths if p.startswith(("engine/tests/", "editor/tests/"))}
+    return next((f for f in files if f == TEST_MAIN or included.intersection(siblings(f))), None)
+
+
+def select_helpers(changes: Changes, plan: Plan, trees: dict[str, dict[str, list[str]]], covered: set[str]) -> None:
+    """A changed file that only test sources without a suite see (a helper's .cpp whose header no suite
+    includes, a program a test starts), so that no tree has a suite for it: an engine or editor file goes by
+    the suites of its nearest consumers past those helpers; else the test binaries the helpers are in run
+    whole. covered: the files select_tree found suites for through their consumers."""
+    tests = {name: {paths[0]: set(paths) for paths in deps.values() if paths and is_test_source(paths[0])
+                    and not paths[0].startswith(CRASH_TEST_SOURCES)}   # (those: plan.unit_ctest)
+             for name, deps in trees.items()}
+    helpers = {u for units in tests.values() for u in units if unit_suites(u) == []}
+    known = {p for deps in trees.values() for paths in deps.values() for p in paths}
+    suited = [f for f in changes.files if is_test_source(f) and unit_suites(f)]
+    for f in _code(changes.files):
+        if not f.endswith(CXX) or f in covered or f in changes.deleted or f in suited:
+            continue
+        if is_test_source(f) and f not in known:
+            new_helper(f, suited, changes, plan, trees)
+            continue
+        seen = set(siblings(f))
+        sees = {name: {u for u, paths in units.items() if seen & paths} for name, units in tests.items()}
+        if any(unit_suites(u) for units in sees.values() for u in units):
+            continue
+        if not is_test_source(f) and not f.startswith(VENDORED):
+            sees = {name: units or set(nearest_consumers(f, trees[name])[0]) for name, units in sees.items()}
+            if not any(helpers & units for units in sees.values()):
+                continue
+            past = {name: nearest_consumers(f, {o: paths for o, paths in deps.items() if paths and paths[0] not in helpers})
+                    for name, deps in trees.items()}
+            found = {name: consumer_suites(plan, name, f, *near, {}) for name, near in past.items()}
+            for name, suites in found.items():
+                names = getattr(plan, f"unit_{name}")
+                names[:] = sorted({*names, *suites})
+            if any(found.values()):
+                continue
+        binaries = [name for name, units in sees.items() if helpers & units and any(f in paths for paths in trees[name].values())]
+        if binaries:
+            run_whole(plan, binaries, f"{f} changed, and no suite includes it or its header")
+
+
+def consumer_suites(plan: Plan, name: str, f: str, near: list[str], via: dict[str, str], steps: int,
+                    why: dict[str, str]) -> list[str]:
+    """The suites of the units nearest_consumers found for f and why does not have yet (it gets them), with
+    their reasons and the plan's note."""
+    suites = set()
+    for unit in near:
+        if unit in why:
+            continue
+        why[unit] = via[unit]
+        found = unit_suites(unit) or []
+        suites.update(found)
+        plan.add_suites(name, found, "dependency", f"{unit} includes {via[unit]}, the nearest consumer of {f} "
+                        f"({steps} include step{'s' if steps > 1 else ''})")
+    if near:
+        plan.unit_notes.append(f"{name}: no test unit includes {f}: {len(near)} that include its nearest consumers "
+                               f"({steps} include step{'s' if steps > 1 else ''})")
+    return sorted(suites)
+
+
+def new_helper(f: str, suited: list[str], changes: Changes, plan: Plan, trees: dict[str, dict[str, list[str]]]) -> None:
+    """A test source without a suite that no tree's database knows. One this change adds runs in the
+    suites it adds or changes, when one includes its header; else the binaries of its directory run whole."""
+    text = (ROOT / f).read_text(errors="replace") if (ROOT / f).is_file() else ""
+    added = f in changes.untracked or [h[:2] for h in changes.hunks.get(f, [])] == [[0, 0]]
+    if not added or re.search(r"^\s*int\s+main\s*\(", text, re.M):
+        plan.unit_notes.append(f"{f}: no test binary of these trees compiles it: no suite runs for it")
+        return
+    headers = tuple(h.rsplit("/", 1)[-1] for h in siblings(f)[1:])
+    if any(f'{h}"' in (ROOT / s).read_text(errors="replace") for s in suited for h in headers):
+        return
+    shared = f.startswith(TEST_MAIN.rsplit("/", 1)[0] + "/")
+    own = "htmlui" if f.startswith(TEST_DIRS["htmlui"]) else "editor" if f.startswith(TEST_DIRS["editor"]) else "core"
+    run_whole(plan, [n for n in trees if shared or n == own], f"{f} is new, and no changed suite includes its header")
+
+
+def run_whole(plan: Plan, binaries: list[str], why: str) -> None:
+    what = {"core": "every core unit test", "editor": "every editor unit test", "htmlui": "every HTML UI test"}
+    binaries = [name for name in binaries if not plan.whole(name)]
+    if not binaries:
+        return
+    plan.htmlui_all |= "htmlui" in binaries
+    plan.unit_whole += [name for name in binaries if name != "htmlui"]
+    plan.widen(plan.unit_notes, f"{why}: " + ", ".join(what[n] for n in binaries))
+
+
+def select_tree(changes: Changes, plan: Plan, name: str, deps: dict[str, list[str]], covered: set[str]) -> None:
+    """The suites of one test tree (core, editor, htmlui) that see the change, from its parsed `ninja -t deps`.
+    covered gets the changed files whose consumers' suites stand for them."""
     cxx = _code(changes.files)
-    deps = parse_ninja_deps(text, tree)
     known = {p for paths in deps.values() for p in paths}
     why = {}
     units, suites = select_units(cxx, deps, why=why)
@@ -820,13 +927,17 @@ def select_tree(changes: Changes, plan: Plan, name: str, text: str, tree: Path) 
             suites = sorted(set(suites) | set(gtest_suites((ROOT / f).read_text(errors="replace"))))
     # a vendored library's file: the library's consumers stand for it (PR #1257's libs/vorbis patch selected
     # nothing, though the editor's audio cook runs that encoder under ASan)
-    stand_ins = []
+    stand_ins: dict[str, list[str]] = {}   # a consumer -> the changed files of the libraries it includes
     for library in sorted({vendored_library(f) for f in cxx if f.endswith(CXX) and f not in changes.deleted} - {""}):
         consumers = library_consumers(library, deps)
         others = [s for s in sorted(consumers) if not is_test_source(s)]
-        stand_ins += others
+        patched = [f for f in cxx if f.startswith(library)]
+        for s in others:
+            stand_ins.setdefault(s, []).extend(patched)
         through = {s: consumers[s] for s in consumers if is_test_source(s)}
         select_units(others, deps, why=through)
+        if any(unit_suites(unit) for unit in through):
+            covered.update(patched)
         for unit in sorted(set(through) - set(why)):
             why[unit] = through[unit]
             units.append(unit)
@@ -843,19 +954,10 @@ def select_tree(changes: Changes, plan: Plan, name: str, text: str, tree: Path) 
                 or reached.intersection(siblings(f)):
             continue
         near, via, steps = nearest_consumers(f, deps)
-        for unit in near:
-            if unit in why:
-                continue
-            why[unit] = via[unit]
-            source = (ROOT / unit).read_text(errors="replace") if (ROOT / unit).is_file() else ""
-            found = gtest_suites(source)
-            suites = sorted(set(suites) | set(found))
-            plan.add_suites(name, found, "dependency", f"{unit} includes {via[unit]}, the nearest consumer of {f} "
-                            f"({steps} include step{'s' if steps > 1 else ''})")
-        if near:
-            units += [u for u in near if u not in units]
-            plan.unit_notes.append(f"{name}: no test unit includes {f}: {len(near)} that include its nearest consumers "
-                                   f"({steps} include step{'s' if steps > 1 else ''})")
+        if any(unit_suites(unit) for unit in near):
+            covered.update([f, *stand_ins.get(f, [])])
+        suites = sorted(set(suites) | set(consumer_suites(plan, name, f, near, via, steps, why)))
+        units += [u for u in near if u not in units]
     # the Lua API data: a data dependency no include shows (LUA_API_DATA_HEADERS)
     inputs = [f for f in changes.files if lua_api_input(f)]
     for gen in sorted({p for paths in deps.values() for p in paths
@@ -887,6 +989,24 @@ def select_tree(changes: Changes, plan: Plan, name: str, text: str, tree: Path) 
 
 def plan_units(changes: Changes, plan: Plan, deps_core: str | None, deps_editor: str | None,
                deps_htmlui: str | None = None) -> None:
+    trees = {name: parse_ninja_deps(text, tree) for name, text, tree, build in (
+        ("core", deps_core, CORE_TREE, "unit-tests"), ("editor", deps_editor, EDITOR_TEST_TREE, "unit-tests"),
+        ("htmlui", deps_htmlui, HTMLUI_TREE, "htmlui-tests")) if text is not None and build in plan.builds}
+    covered: set[str] = set()
+    shared = main_source(changes.files, trees)
+    if shared:
+        plan.unit_all = plan.htmlui_all = True
+        for build in ("unit-tests", "htmlui-tests"):   # (the root CMake's change, which builds everything, leaves out the second)
+            plan.add_build(build, f"{shared} changed")
+        plan.widen(plan.unit_notes, f"{shared} changed (the main() of every test binary, or what it includes): "
+                                    "every unit test, every HTML UI test")
+        return
+    select_suites(changes, plan, trees, covered)
+    select_helpers(changes, plan, trees, covered)
+
+
+def select_suites(changes: Changes, plan: Plan, trees: dict[str, dict[str, list[str]]], covered: set[str]) -> None:
+    """The suites of the three test trees that see the change; a whole binary where no database can say."""
     cxx = _code(changes.files)
     source_only = set(changes.source_only_cmake)
     if "htmlui-tests" in plan.builds:
@@ -894,11 +1014,11 @@ def plan_units(changes: Changes, plan: Plan, deps_core: str | None, deps_editor:
         unseen = [f for f in cxx if f.startswith("engine/") and f.endswith(("CMakeLists.txt", ".cmake"))
                   and f not in source_only] + \
             [f for f in changes.files if f.startswith("engine/tests/htmlui/") and not f.endswith(CXX)]
-        if deps_htmlui is None or unseen:
+        if "htmlui" not in trees or unseen:
             plan.htmlui_all = True
             plan.widen(plan.unit_notes, f"HTML UI tests: all ({unseen[0] + ' changed' if unseen else 'no dependency database of their tree yet'})")
         else:
-            select_tree(changes, plan, "htmlui", deps_htmlui, HTMLUI_TREE)
+            select_tree(changes, plan, "htmlui", trees["htmlui"], covered)
     if plan.unit_all or "unit-tests" not in plan.builds:
         return
     unseen = [f for f in cxx if f.endswith(("CMakeLists.txt", ".cmake")) and f not in source_only]
@@ -906,12 +1026,12 @@ def plan_units(changes: Changes, plan: Plan, deps_core: str | None, deps_editor:
         plan.unit_all = True
         plan.widen(plan.unit_notes, f"{unseen[0]} changed (CMake): every unit test")
         return
-    if deps_core is None or deps_editor is None:
+    if "core" not in trees or "editor" not in trees:
         plan.unit_all = True
         plan.widen(plan.unit_notes, "no dependency database of the test trees yet (their first build): every unit test")
         return
-    for name, text, tree in (("core", deps_core, CORE_TREE), ("editor", deps_editor, EDITOR_TEST_TREE)):
-        select_tree(changes, plan, name, text, tree)
+    for name in ("core", "editor"):
+        select_tree(changes, plan, name, trees[name], covered)
     # the crash ctests run in the core job: with the crash diagnostics' own gtest suites, so it runs
     if plan.unit_ctest:
         diag = sorted({s for p in sorted((ROOT / CRASH_GTESTS).glob("*Test.cpp")) for s in gtest_suites(p.read_text(errors="replace"))})
@@ -928,8 +1048,9 @@ def plan_units(changes: Changes, plan: Plan, deps_core: str | None, deps_editor:
     if [f for f in changes.files if f.startswith("engine/shaderlib/")] and SHADER_LIST_TEST.split(".")[0] not in plan.unit_core:
         plan.unit_core = sorted([*plan.unit_core, SHADER_LIST_TEST])
         plan.add_suites("core", [SHADER_LIST_TEST], "policy", "the shader library changed: the list generated from it")
+    compiled = {p for name in ("core", "editor") for paths in trees[name].values() for p in paths}
     new = [f for f in cxx if f.endswith(CXX) and not f.startswith(("engine/tests/", "editor/tests/"))
-           and f not in changes.deleted and not any(f in p for p in (deps_core, deps_editor))]
+           and f not in changes.deleted and f not in compiled]
     if new:
         plan.unit_notes.append(f"{len(new)} changed source(s) no test tree compiles or includes (e.g. {new[0]}): "
                                "their behaviour is the MCP tests' to cover")
@@ -1500,7 +1621,7 @@ def run_steps(runner: Runner, plan: Plan, changes: Changes, args, finish_plan=No
     for lint in plan.lints if not red else ():
         if (ROOT / lint.split()[0]).is_file():   # (a checkout without it: an older branch's, --root)
             runner.run(f"lint {lint}", [sys.executable, "-I", *lint.split()], kind="lint")
-    unit_selected = plan.unit_all or plan.unit_core or plan.unit_editor
+    unit_selected = plan.unit_all or plan.unit_whole or plan.unit_core or plan.unit_editor
     # 2. builds (the unit test trees first: their dependency database picks the suites)
     if "unit-tests" in plan.builds and (not red or unit_selected):
         runner.run("build the unit tests", ["tools/build.sh", "unit-tests"], dict(build_env, RUN="0"), "build")
@@ -1550,7 +1671,10 @@ def run_steps(runner: Runner, plan: Plan, changes: Changes, args, finish_plan=No
             runner.run("unit tests (all)", ["tools/build.sh", "unit-tests"], dict(build_env, **ctest), "unit", unit_build)
         else:
             for suite, names in (("core", plan.unit_core), ("editor", plan.unit_editor)):
-                if names:
+                if plan.whole(suite):
+                    runner.run(f"unit tests ({suite}: all)", ["tools/build.sh", "unit-tests"],
+                               dict(build_env, UNIT_SUITE=suite, **(ctest if suite == "core" else {})), "unit", unit_build)
+                elif names:
                     runner.run(f"unit tests ({suite}: {len(names)} suite(s){', the crash ctests' if ctest and suite == 'core' else ''})",
                                ["tools/build.sh", "unit-tests"],
                                dict(build_env, UNIT_SUITE=suite, UNIT_TEST_ARGS=f"--gtest_filter={suite_filter(names)}",
@@ -1618,8 +1742,9 @@ def describe(changes: Changes, plan: Plan, cmap_info: str) -> str:
     lines.append("builds: " + (", ".join(f"{b} ({plan.reasons[b]})" for b in plan.builds) or "none (nothing buildable changed)"))
     if plan.unit_all:
         lines.append("unit tests: all (" + "; ".join(plan.unit_notes) + ")" if plan.unit_notes else "unit tests: all")
-    elif plan.unit_core or plan.unit_editor:
-        lines.append(f"unit tests: core suites {plan.unit_core or '-'}; editor suites {plan.unit_editor or '-'}")
+    elif plan.unit_whole or plan.unit_core or plan.unit_editor:
+        lines.append("unit tests: " + "; ".join(f"{b} " + ("all" if plan.whole(b) else f"suites {names or '-'}")
+                                                for b, names in (("core", plan.unit_core), ("editor", plan.unit_editor))))
     else:
         lines.append("unit tests: none see the change")
     lines += [f"  {n}" for n in plan.unit_notes if not plan.unit_all]
@@ -1671,7 +1796,7 @@ def use_root(root: Path) -> None:
 def unit_ctest(plan: Plan) -> str:
     """The CTest label the core unit tests run with (tools/build.sh UNIT_CTEST): the crash ctests when
     they are selected or every unit test runs, else none."""
-    return CRASH_CTEST_LABEL if "unit-tests" in plan.builds and (plan.unit_all or plan.unit_ctest) else ""
+    return CRASH_CTEST_LABEL if "unit-tests" in plan.builds and (plan.whole("core") or plan.unit_ctest) else ""
 
 
 def plan_document(changes: Changes, plan: Plan, cmap_info: str, deps_from: Path | None) -> dict:
@@ -1679,8 +1804,8 @@ def plan_document(changes: Changes, plan: Plan, cmap_info: str, deps_from: Path 
     def suites(all_: bool, names: list[str]) -> str | list[str]:
         return "all" if all_ else sorted(names)
     unit_built = "unit-tests" in plan.builds
-    unit = {"core": suites(plan.unit_all, plan.unit_core) if unit_built else [],
-            "editor": suites(plan.unit_all, plan.unit_editor) if unit_built else [],
+    unit = {"core": suites(plan.whole("core"), plan.unit_core) if unit_built else [],
+            "editor": suites(plan.whole("editor"), plan.unit_editor) if unit_built else [],
             "htmlui": suites(plan.htmlui_all, plan.unit_htmlui) if "htmlui-tests" in plan.builds else []}
     selected = [{"file": f, "reason": plan.mcp_reasons[f], "kind": plan.mcp_kinds.get(f, "dependency")} for f in plan.mcp_files]
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(ROOT), capture_output=True, text=True, errors="replace")

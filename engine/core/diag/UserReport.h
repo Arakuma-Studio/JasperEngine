@@ -15,6 +15,7 @@
 #include "Export.h"
 #include "diag/CrashHandler.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -75,6 +76,10 @@ namespace jasperengine::diag::userreport {
     using Done = std::function<void(const std::optional<crash::ReportInfo>& report, const std::string& error)>;
     // The same, its files written on the I/O job channel; done runs on the main thread after
     JASPERENGINE_API void createAsync(const Options& options, Done done);
+    // Waits for the files of every createAsync, `limit` at most, and logs how many it gave up: the
+    // engine's shutdown cancels the jobs that did not start (main thread). A report is listed only once
+    // its last file is there, so a cut one is none
+    JASPERENGINE_API void finishWrites(std::chrono::milliseconds limit);
     // An empty string when the options are fine
     JASPERENGINE_API std::string validate(const Options& options);
 

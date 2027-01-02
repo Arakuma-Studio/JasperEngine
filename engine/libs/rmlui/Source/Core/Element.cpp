@@ -117,7 +117,7 @@ Element::Element(const String& tag) :
 	local_stacking_context(false), local_stacking_context_forced(false), stacking_context_dirty(false), computed_values_are_default_initialized(true),
 	visible(true), offset_fixed(false), absolute_offset_dirty(true), rounded_main_padding_size_dirty(true), dirty_definition(false),
 	dirty_child_definitions(false), dirty_definition_self(false), dirty_pseudo_elements(false), pseudo_element_type(PseudoElementTypeOfTag(tag)), has_pseudo_elements(false), dirty_animation(false), dirty_transition(false),
-	dirty_transform(false), dirty_perspective(false), animation_displayed(true), animations_running(false), display_contents(false), fixed_containing_block(false), absolute_containing_block(false), line_clamp_hidden(false), draws_line_clamp_ellipsis(false), layout_boundary(false), layout_boundary_dirty(false), tag(tag),
+	dirty_transform(false), dirty_perspective(false), animation_displayed(true), animations_running(false), display_contents(false), fixed_containing_block(false), absolute_containing_block(false), line_clamp_hidden(false), draws_line_clamp_ellipsis(false), layout_boundary(false), layout_boundary_dirty(false), event_nesting_reported(false), tag(tag),
 	relative_offset_base(0, 0), relative_offset_position(0, 0), absolute_offset(0, 0), scroll_offset(0, 0)
 {
 	RMLUI_ASSERT(tag == StringUtilities::ToLower(tag));
@@ -1591,8 +1591,13 @@ void Element::SendScrollEvent()
 	scroll_event_due = true;
 	if (sending_scroll_event)
 		return;
-	const ObserverPtr<Element> self = GetObserverPtr();
 	Context* const context = GetContext();
+	if (context && context->scroll_event_holds > 0)
+	{
+		context->SendScrollEventNextUpdate(this);
+		return;
+	}
+	const ObserverPtr<Element> self = GetObserverPtr();
 	sending_scroll_event = true;
 	for (int i = 0; scroll_event_due && i < MaxEvents; i++)
 	{
@@ -1951,7 +1956,11 @@ void Element::ScrollIntoView(const ScrollIntoViewOptions options)
 				scrollable_box_y ? GetScrollOffsetDelta(options.vertical, delta_scroll_offset_start.y, delta_scroll_offset_end.y) : 0.f,
 			};
 
+			// (a listener of the scroll event may destroy the two, or take them out of the document)
+			const ObserverPtr<Element> self = GetObserverPtr(), scrolled = scroll_parent->GetObserverPtr();
 			scroll_parent->ScrollTo(old_scroll_offset + scroll_delta, scroll_behavior);
+			if (!self || !scrolled || !scroll_parent->Contains(this))
+				return;
 
 			// Currently, only a single scrollable parent can be smooth scrolled at a time, so any other parents must be instant scrolled.
 			scroll_behavior = ScrollBehavior::Instant;

@@ -381,6 +381,13 @@ const float M_PI = 3.141592653589793;
     #include "includes/material_channel_view.glsl"
 #endif
 
+// Every light's shadow is read before the material: a lookup takes most of a mobile GPU's registers, and
+// with the material and the running sums alive beside it they go to memory. Not where the normal comes
+// with the surface (a painted terrain, a voxel material), nor with a tile's 32 lights
+#if defined(USE_PUNCTUAL) && defined(USE_SHADOWS) && !defined(HAS_TERRAIN_PBR) && !defined(HAS_VOXEL) && !defined(LIGHTS_TILED)
+    #define LIT_SHADOWS_FIRST
+#endif
+
 void main() {
     #ifdef USE_FOLIAGE_DITHER
         foliageDitherDiscard();
@@ -498,6 +505,36 @@ void main() {
     #ifndef MATERIAL_UNLIT
         NormalInfo normalInfo = getNormalInfo();
         vec3 n = normalInfo.n;
+
+        #ifdef LIT_SHADOWS_FIRST
+            // the receiver plane's derivatives in uniform control flow: the lookup runs in a
+            // per-fragment branch, where they are undefined
+            vec3 shadowDpdx = dFdx(v_position);
+            vec3 shadowDpdy = dFdy(v_position);
+            #ifdef LIGHTS_BAKED
+                // S105 R33: the receiver's shadow masks, once for every light
+                bakedLightingBegin();
+            #endif
+            float litShadows[LIGHT_CAPACITY];
+            for (int i = 0; i < LIGHT_CAPACITY; ++i){
+                if (i < pixelLightCount()){
+                    // (the light loop reads the entries of the object's lights alone)
+                    litShadows[i] = 1.0;
+                    Light light = getLightData(i);
+                    // a surface facing away from the light (n is the shading normal, flipped on a
+                    // double-sided back face) only needs it for foliage transmission: its direct
+                    // terms below are scaled by NdotL = 0
+                    bool wanted = clampedDot(n, normalize(getLightVector(light, v_position))) > 0.0 || pbrParams.foliageTransmission > 0.0;
+                    #ifdef USE_AREA_LIGHTS
+                        // (an Area Light's shape reaches past its centre's horizon: getAreaLight's test)
+                        wanted = wanted || light.innerConeCos >= 1.5;
+                    #endif
+                    if (light.intensity > 0.0 && wanted){
+                        litShadows[i] = lightShadowD(i, v_position, n, shadowDpdx, shadowDpdy);
+                    }
+                }
+            }
+        #endif
 
         MaterialInfo materialInfo = {0.0, vec3(0.0), 0.0, vec3(0.0), vec3(0.0), 0.0, vec3(0.0), vec3(0.0)};
         materialInfo.baseColor = baseColor.rgb;
@@ -801,13 +838,22 @@ void main() {
 
         // Apply light sources: the object's pixel lights
         #ifdef USE_PUNCTUAL
-            #ifdef USE_SHADOWS
+            // One running sum where nothing after the loop takes the diffuse light alone: a second
+            // one stays alive across every light, and a Mali GPU then moves values to memory.
+            #if defined(USE_SHADOWS) || defined(USE_AREA_LIGHTS) || defined(PBR_EXT_LOBES)
+                #define LIGHT_LOOP_SPECULAR f_specular
+            #else
+                #define LIGHT_LOOP_SPECULAR f_diffuse
+                f_diffuse += f_specular;
+                f_specular = vec3(0.0);
+            #endif
+            #if defined(USE_SHADOWS) && !defined(LIT_SHADOWS_FIRST)
                 // the receiver plane's derivatives in uniform control flow: the shadow lookup
                 // below runs in a per-fragment branch, where they are undefined
                 vec3 shadowDpdx = dFdx(v_position);
                 vec3 shadowDpdy = dFdy(v_position);
             #endif
-            #ifdef LIGHTS_BAKED
+            #if defined(LIGHTS_BAKED) && !defined(LIT_SHADOWS_FIRST)
                 // S105 R33: the receiver's shadow masks, once for every light
                 bakedLightingBegin();
             #endif
@@ -822,7 +868,9 @@ void main() {
                         AreaLight area;
                         if (getAreaLight(i, light, v_position, area)){
                             float areaShadow = 1.0;
-                            #ifdef USE_SHADOWS
+                            #ifdef LIT_SHADOWS_FIRST
+                                areaShadow = litShadows[i];
+                            #elif defined(USE_SHADOWS)
                                 areaShadow = lightShadowD(i, v_position, n, shadowDpdx, shadowDpdy);
                             #endif
                             areaLightShade(area, materialInfo, v_position, n, v, areaShadow, f_diffuse, f_specular);
@@ -840,10 +888,10 @@ void main() {
                     float VdotH = clampedDot(v, h);
 
                     float shadow = 1.0;
-                    #ifdef USE_SHADOWS
-                        // a surface facing away from the light (n is the shading normal, flipped
-                        // on a double-sided back face) only needs it for foliage transmission:
-                        // its direct terms below are scaled by NdotL = 0
+                    #ifdef LIT_SHADOWS_FIRST
+                        shadow = litShadows[i];
+                    #elif defined(USE_SHADOWS)
+                        // only where it is needed, as above
                         if (NdotL > 0.0 || pbrParams.foliageTransmission > 0.0){
                             shadow = lightShadowD(i, v_position, n, shadowDpdx, shadowDpdy);
                         }
@@ -873,10 +921,10 @@ void main() {
                             pbrExtDirect(materialInfo, shadow * intensity, pointToLight, n, v, l, h, NdotL, NdotV, NdotH, VdotH, f_diffuse, f_specular);
                         #elif defined(USE_LIT_QUALITY)
                             f_diffuse += shadow * intensity * NdotL *  BRDF_lambertian(materialInfo.f0, materialInfo.f90, materialInfo.albedoColor, VdotH);
-                            f_specular += shadow * intensity * NdotL * BRDF_specularGGX(materialInfo.f0, materialInfo.f90, materialInfo.alphaRoughness, VdotH, NdotL, NdotV, NdotH) * litEnergyCompensation;
+                            LIGHT_LOOP_SPECULAR += shadow * intensity * NdotL * BRDF_specularGGX(materialInfo.f0, materialInfo.f90, materialInfo.alphaRoughness, VdotH, NdotL, NdotV, NdotH) * litEnergyCompensation;
                         #else
                         f_diffuse += shadow * intensity * NdotL *  BRDF_lambertian(materialInfo.f0, materialInfo.f90, materialInfo.albedoColor, VdotH);
-                        f_specular += shadow * intensity * NdotL * BRDF_specularGGX(materialInfo.f0, materialInfo.f90, materialInfo.alphaRoughness, VdotH, NdotL, NdotV, NdotH);
+                        LIGHT_LOOP_SPECULAR += shadow * intensity * NdotL * BRDF_specularGGX(materialInfo.f0, materialInfo.f90, materialInfo.alphaRoughness, VdotH, NdotL, NdotV, NdotH);
                         #endif
                     }
                 }

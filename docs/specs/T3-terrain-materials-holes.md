@@ -271,8 +271,16 @@ layers stay raw there, TF:577-579). Each costs nothing when off.
     (`replacedTerrainSources`). One that a script names or builds a path to, or Always Include matches, ships as well.
   - Terrains that share a slice cook at the size of the largest of them: a slice has one size, and the player takes an
     array of equal slices only.
-  - A terrain whose layer count is not a multiple of 3, or with a layer without a color map, ships its sources; a note of
-    the build names it.
+  - Any number of layers cooks. The colours come in threes, so what no layer has a map for (the rest of the last blend
+    map, a layer with a Tint alone) is one white slice of that array. A terrain with a map that cannot be read ships its
+    sources; a note of the build names it.
+  - The array is read and decoded on a Background job (`DetailArrayLoad`), with Async Loading off as well. The terrain is
+    not drawn until it is uploaded and counts as not loaded, for the loading scene, a screenshot and a recording too;
+    its heights and its collision are there from the first frame. At a scene's start, objects that are not on screen yet
+    wait with its first terrains, so none shows without its ground. Without a loading scene the game runs until its
+    terrain shows; a loading scene (Project Settings > Loading) covers that. A terrain on screen whose layers change, an
+    explicit `load()`, and a web build without threads make the array in the call. A Terrain World has one array for all
+    its tiles: none waits for it when it streams in.
   - The editor stays on the raw path, except the Game view when it simulates a family (S14's provider).
   - Runtime array shrink for Low skips the top levels of the cooked or raw chain, and changing tier rebuilds the array on
     a Background job with the old one drawing meanwhile.

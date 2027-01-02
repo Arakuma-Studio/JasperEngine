@@ -31,7 +31,8 @@ namespace jasperengine {
     struct DeviceDetection {
         bool detected = false;
         DeviceTier tier = DeviceTier::High;
-        // "device", "name", "family", "vendor" (a database rule) or "heuristic"
+        // "project" (the project's own rule), "device", "name", "family", "vendor" (a database rule) or
+        // "heuristic"
         std::string kind;
         // the rule that matched, or the heuristic's input
         std::string rule;
@@ -63,8 +64,14 @@ namespace jasperengine {
     public:
         // ---- detection (R1, R2)
 
-        // the tier of a device: the database's rule, else the platform's heuristic; never fails
-        static DeviceDetection detectTier(const DeviceSpecs& profile, const GpuTierDatabase& database);
+        // the tier of a device: the project's first rule that holds, else the database's, else the
+        // platform's heuristic; never fails
+        static DeviceDetection detectTier(const DeviceSpecs& profile, const GpuTierDatabase& database,
+                                          const DeviceDetectionSettings& settings = DeviceDetectionSettings());
+        // what a device a person describes would report, for a try of the rules
+        static DeviceSpecs specsOf(const std::string& gpuName, DeviceRulePlatform platform, int memoryMB, int cores);
+        // the GPU database's name of a Platform: "android", "apple", "pc" or "web"
+        static const char* databasePlatform(int platform);
         // the running device (the render device must exist), logged with its reason
         static void detect();
         static void setDetection(const DeviceDetection& detection);
@@ -138,6 +145,8 @@ namespace jasperengine {
     private:
         friend class DeviceQualityScope;
         static void applyTier();
+        // the running device's tier again, when the project's rules changed
+        static void applyDetectionSettings(const DeviceDetectionSettings& settings);
     };
 
     // The quality values another device resolves to, read from the engine's own getters while it lives

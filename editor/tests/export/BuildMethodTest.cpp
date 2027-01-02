@@ -882,6 +882,29 @@ TEST(AndroidMinSdk, AStoredLevelBelowTheFloorLoadsUnchangedAndBuildsAtTheFloor) 
     EXPECT_EQ(project.settings().getAndroidProjectSettings().minSdk, 26u);
 }
 
+// Project Settings > UI > Keyboard Avoidance: a project from before it plays as it did; a choice, either one, is saved
+// (what its phone build says until then: ScreenShapes.APhonesBuildTellsOfACoveredFieldUntilTheProjectChooses)
+TEST(KeyboardAvoidanceExport, AProjectFromBeforeItStoresOnlyAChoice) {
+    TestTempDir dir("keyboard-avoidance");
+    fs::create_directories(dir / "old" / "assets");
+    std::ofstream(dir / "old" / "project.yaml") << "name: Old\nassetsDir: assets\n";
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "old", false));
+    EXPECT_FALSE(project.settings().isUIKeyboardAvoidance());
+    EXPECT_FALSE(Stream::encodeProject(&project)["uiKeyboardAvoidance"].IsDefined()) << "nothing written for it";
+
+    const SettingRow* row = SettingsRegistry::get().find("ui.keyboard_avoidance");
+    ASSERT_NE(row, nullptr);
+    SettingsContext ctx;
+    ctx.projectPtr = &project;
+    std::string error;
+    ASSERT_TRUE(row->set(ctx, mcp::Json(false), true, error)) << error;
+    EXPECT_FALSE(Stream::encodeProject(&project)["uiKeyboardAvoidance"].as<bool>(true));
+    ASSERT_TRUE(row->set(ctx, mcp::Json(true), true, error)) << error;
+    EXPECT_TRUE(Stream::encodeProject(&project)["uiKeyboardAvoidance"].as<bool>(false));
+}
+
 // what Google Play refuses, said by a release build (red before: both built without a word): a target
 // API level below Play's minimum, a 32-bit ABI without its 64-bit one; a development build is quiet
 TEST(AndroidPackage, ReleaseWarnsWhatGooglePlayRefuses) {

@@ -27,8 +27,12 @@
 #include "subsystem/UIDocumentSystem.h"
 #include "subsystem/UISystem.h"
 #include "util/CanvasScaler.h"
+#include "util/FileUtils.h"
+#include "util/ProjectChecks.h"
+#include "window/DeviceProfiles.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <unordered_set>
 
@@ -70,6 +74,7 @@ namespace {
     struct View {
         Bounds screen;
         Bounds safe;
+        float keyboardTop = 0;   // of a phone's on-screen keyboard
     };
 
     struct Box {
@@ -80,6 +85,7 @@ namespace {
         // a background is meant to be cut, an area has nothing to read
         bool decoration = false;
         bool cut = false;
+        bool textField = false;
     };
 
     struct Layout {
@@ -147,11 +153,13 @@ namespace {
             const CanvasScalerResult scale = CanvasScaler::compute(scene->getEffectiveCanvasScaler(), view.getWidth(), view.getHeight(),
                                                                    (float)canvasWidth, (float)canvasHeight, dpi, scene->getCanvasScale());
             const Rect safe = Screen::getDeviceSafeArea();
+            const float keyboard = (float)height * (1.0f - profileKeyboardHeight(height > width ? ScreenOrientation::Portrait : ScreenOrientation::LandscapeLeft));
             const auto viewOf = [&](float w, float h) {
                 View out;
                 out.screen = {0.0f, 0.0f, w, h};
                 const float sx = canvasWidth > 0 ? w / (float)canvasWidth : 1.0f, sy = canvasHeight > 0 ? h / (float)canvasHeight : 1.0f;
                 out.safe = {safe.getX() * sx, safe.getY() * sy, (safe.getX() + safe.getWidth()) * sx, (safe.getY() + safe.getHeight()) * sy};
+                out.keyboardTop = view.getHeight() > 0.0f ? (keyboard - view.getY()) / view.getHeight() * h : h;
                 return out;
             };
             Layout layout;
@@ -187,6 +195,7 @@ namespace {
                     box.text = shortened(item.text);
                     box.bounds = {item.rect.x, item.rect.y, item.rect.x + item.rect.width, item.rect.y + item.rect.height};
                     box.cut = item.cut;
+                    box.textField = item.textField;
                     layout.boxes.push_back(std::move(box));
                 }
             }
@@ -241,6 +250,7 @@ namespace {
                 Box box;
                 box.entity = entity;
                 box.decoration = decoration;
+                box.textField = scene->findComponent<InputFieldComponent>(entity) != nullptr;
                 if (text) box.text = shortened(text->text);
                 bool first = true;
                 for (const Vector2& corner : {Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)}) {
@@ -295,6 +305,20 @@ namespace {
         const std::string name = sceneProject.scene->getEntityName(problem.entity);
         if (problem.element.empty()) return quoted(name);
         return problem.element + (problem.text.empty() ? "" : " " + quoted(problem.text)) + " of " + quoted(name);
+    }
+
+    // an Input Field, or a UI Document whose page writes an <input> (a slider's too) or a <textarea>
+    bool hasTextField(Project* project, Scene& scene) {
+        if (scene.getComponentArray<InputFieldComponent>()->size() > 0) return true;
+        auto components = scene.getComponentArray<UIDocumentComponent>();
+        for (size_t i = 0; i < components->size(); i++) {
+            const std::string& filename = components->getComponentFromIndex(i).filename;
+            std::string page;
+            if (filename.empty() || !ProjectChecks::readFile(project->getAssetsPath() / FileUtils::pathFromUtf8(filename), page)) continue;
+            std::transform(page.begin(), page.end(), page.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+            if (page.find("<input") != std::string::npos || page.find("<textarea") != std::string::npos) return true;
+        }
+        return false;
     }
 
 }
@@ -385,6 +409,32 @@ std::vector<Problem> check(Project* project, SceneProject* sceneProject, bool cu
         problems.push_back(std::move(problem));
     }
     return problems;
+}
+
+std::string fieldUnderKeyboard(Project* project, SceneProject* sceneProject) {
+    if (!project || !sceneProject || !sceneProject->scene || project->isAnyScenePlaying()) return "";
+    const int projectWidth = (int)project->settings().getCanvasWidth(), projectHeight = (int)project->settings().getCanvasHeight();
+    if (projectWidth <= 0 || projectHeight <= 0) return "";
+    // most scenes have no text field: no layout for them
+    if (!hasTextField(project, *sceneProject->scene)) return "";
+    SceneLayout scene(project, sceneProject);
+    if (scene.empty()) return "";
+    Screen::ScreenPreview screen;
+    const Shape& phone = kShapes[0];
+    const bool portrait = projectHeight > projectWidth;
+    Layout layout = scene.measure(screen, portrait ? phone.height : phone.width, portrait ? phone.width : phone.height, phone.dpi, EdgeInsets());
+    scene.layOut(layout);
+    for (const Box& box : layout.boxes) {
+        const View& view = box.element.empty() ? layout.native : layout.document;
+        const Bounds& at = box.bounds;
+        if (!box.textField || box.cut || at.top >= view.screen.bottom || at.left >= view.screen.right || at.right <= 0.0f) continue;
+        if (at.bottom - view.keyboardTop <= std::max(kMinUnits, kMinShare * at.height())) continue;
+        Problem field;
+        field.entity = box.entity;
+        field.element = box.element;
+        return nameOf(*sceneProject, field) + " in scene \"" + sceneProject->name + "\"";
+    }
+    return "";
 }
 
 std::string describe(const Problem& problem) {

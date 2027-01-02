@@ -1,0 +1,23 @@
+{
+  "description": "pixel-perfect-keyboard.json at a device pixel ratio of 1: the same shares.",
+  "project": "pixel-perfect",
+  "isolated": true,
+  "chrome_flags": [
+    "--force-device-scale-factor=1"
+  ],
+  "init_script": "(() => { const v = new EventTarget(); v.scale = 1; v.offsetTop = v.offsetLeft = v.pageTop = v.pageLeft = 0; v.open = false; Object.defineProperty(v, 'width', { get: () => innerWidth }); Object.defineProperty(v, 'height', { get: () => { const c = document.querySelector('canvas'); if (!v.open || !c) return innerHeight; const r = c.getBoundingClientRect(); return r.bottom - 0.4 * r.height; } }); Object.defineProperty(window, 'visualViewport', { value: v, configurable: true }); })()",
+  "console": [
+    {
+      "text": "[gate] keyboard pixel_perfect from 60 % over 40 %",
+      "level": "log"
+    },
+    {
+      "text": "[gate] keyboard canvas from 60 % over 40 %",
+      "level": "log"
+    }
+  ],
+  "eval_before_input": "new Promise((done) => { const c = document.querySelector('canvas'); const ratio = () => (c.width / c.getBoundingClientRect().width).toFixed(2); const before = ratio(); document.getElementById('jasper-ime').focus(); visualViewport.open = true; visualViewport.dispatchEvent(new Event('resize')); setTimeout(() => done('canvas pixels per css pixel ' + before + ', then ' + ratio()), 5000); })",
+  "eval_before_input_expect": [
+    "canvas pixels per css pixel 1.00, then 1.00"
+  ]
+}

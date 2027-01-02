@@ -354,7 +354,7 @@ const char* sourceName(ShaderSource source) {
 
 ShaderKey phoneVariant(ShaderKey key) {
     if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH) return key;
-    key.properties &= ~(ShaderPool::getVertexColorViewMask() | ShaderPool::getMaterialChannelViewMask());
+    key.properties &= ~ShaderPool::getEditorViewMask();
     if (!ShadowTiers::cooksHighFilters(static_cast<int>(ShaderBackend::GLES3))) key.properties &= ~ShaderPool::getShadowsHQProperty();
     return key;
 }

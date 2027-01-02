@@ -162,7 +162,8 @@ like agents.
   of one point for *Time To Stationary* seconds, so a resting physics body's jitter still counts as
   stationary; while it moves it is avoided.
 - **Budget**: each fixed tick a surface rebuilds at most **Project Settings > Navigation > Carve
-  Tiles Per Tick** tile-cache tiles (Auto: 4 on desktop, 2 on Android, iOS and the web). The count,
+  Tiles Per Tick** tile-cache tiles (Auto: 2; 4 on desktop when
+  [Platform Defaults](device-tiers.md#platform-defaults) is Per Platform). The count,
   not the machine's speed, decides on which tick a cut lands, so replays are identical. A safety
   ceiling of 4 ms of wall clock stops a tick early (after at least one tile). Requests wait in a
   queue of their own, so many obstacles appearing at once are all cut, a few tiles a tick.

@@ -17,6 +17,7 @@
 
 #include "../../../libs/rmlui/Source/Core/DataModel.h"
 #include "../../../libs/rmlui/Source/Core/DataView.h"
+#include "../../../libs/rmlui/Source/Core/ElementReleaseDeferral.h"
 
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
@@ -1170,7 +1171,11 @@ void ItemsViewElement::scrollToIndex(int index, Align align){
     }
     target = std::max(0.0f, target);
     // the sizer is already as tall as every row: the scroll range covers the target
+    // (a listener of the scroll event may remove the view)
+    const Rml::ElementReleaseDeferral deferral(GetContext());
     SetScrollTop(scrollForSizer(target));
+    if (!GetContext())
+        return;
     lastScrollTop = GetScrollTop();
     windowDirty = true;
     updateWindow(VirtualizationCoordinator::Reason::ScrollChanged, false);
@@ -1400,6 +1405,7 @@ void ItemsViewElement::setActiveIndex(int index){
     if (count <= 0)
         return;
     active = std::clamp(index, 0, count - 1);
+    const Rml::ElementReleaseDeferral deferral(GetContext());
     scrollToIndex(active, Align::Nearest);
     focusActiveRow();
 }

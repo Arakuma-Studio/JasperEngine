@@ -254,6 +254,10 @@ TEST(GameConfig, CarriesWhatTheGeneratedInitSet) {
     // a source export's native plugins go per target: none here
     EXPECT_TRUE(game.nativePlatformOnly.empty());
     EXPECT_EQ(game.uiDefaultFont, "fonts/Title.ttf") << "Project Settings > UI > Default Font";
+    EXPECT_FALSE(game.uiKeyboardAvoidance) << "a project from before Keyboard Avoidance plays as it did";
+    project.settings().setUIKeyboardAvoidance(true);
+    EXPECT_TRUE(throughJson(editor::cook::makeGameConfig(project, target)).uiKeyboardAvoidance);
+    project.settings().setUIKeyboardAvoidance(std::nullopt);
     project.settings().setUIDefaultFont("");
     EXPECT_FALSE(editor::cook::makeGameConfig(project, target).toJson().contains("ui")) << "no Default Font: the config it had";
 }

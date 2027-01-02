@@ -221,6 +221,13 @@ std::string GpuTierDatabase::vendorOf(const std::string& normalized, uint32_t ve
     return std::string();
 }
 
+std::vector<std::string> GpuTierDatabase::getVendorNames() const{
+    std::vector<std::string> names;
+    for (const Vendor& vendor : vendors)
+        names.push_back(vendor.name);
+    return names;
+}
+
 uint32_t GpuTierDatabase::vendorIdOf(const std::string& vendor) const{
     for (const Vendor& entry : vendors)
         if (entry.name == vendor)
