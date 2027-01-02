@@ -2660,7 +2660,9 @@ uint32_t editor::ProjectCook::getTerrainTiersOf(const EntityRegistry& registry){
 }
 
 uint32_t editor::ProjectCook::getShippedTerrainTiers() const{
-    if (facade().shaders().scriptsMention("setTerrainQuality") || facade().shaders().scriptsMention("terrainQuality")){
+    // TerrainQualitySetting: a C++ script that sets a Terrain's quality or, with TerrainQualitySettings, the game's
+    if (facade().shaders().scriptsMention("setTerrainQuality") || facade().shaders().scriptsMention("terrainQuality") ||
+        facade().shaders().scriptsMention("TerrainQualitySetting")){
         return terraincore::TERRAIN_ALL_TIERS;
     }
     std::optional<uint32_t> running;

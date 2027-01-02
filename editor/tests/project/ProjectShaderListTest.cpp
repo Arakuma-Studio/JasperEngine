@@ -282,6 +282,20 @@ TEST_F(ProjectShaderList, AClosedTerrainFollowsTheShippedTiers) {
     EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high", "medium", "low"}));
 
     project.settings().setShipAllTerrainTiers(false);
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"low"}));
+    // a C++ script gives one Terrain or the whole game a Quality: which one, and when, only the game knows
+    for (const char* line : {"land.quality = TerrainQualitySetting::HIGH;\n",
+                             "terraincore::TerrainQualitySettings::setGlobalOverride(terraincore::TerrainQuality::HIGH);\n"}) {
+        SCOPED_TRACE(line);
+        projectShaderListWriteText(dir.path() / "scripts" / "Land.cpp", "int lives = 3;\n");
+        project.shaders().refreshClosedSceneShaderKeys();
+        EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"low"}));
+        projectShaderListWriteText(dir.path() / "scripts" / "Land.cpp", line);
+        project.shaders().refreshClosedSceneShaderKeys();
+        EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high", "medium", "low"}));
+    }
+
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         project.settings().setTerrainQualityTier(platform, original[platform]);
     }
