@@ -3,10 +3,13 @@
 
 #include "AssetMeta.h"
 
+#include "asset/AssetFileWrite.h"
+
 #include "yaml-cpp/yaml.h"
 
 #include <algorithm>
 #include <iterator>
+#include <sstream>
 
 using namespace jasperengine;
 
@@ -61,6 +64,57 @@ namespace {
 
 }
 
+std::string editor::AssetMeta::contentOf(const std::string& text) {
+    const size_t first = text.find_first_not_of(" \t\r\n", text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0);
+    if (first == std::string::npos) return std::string();
+    const size_t before = text.find_last_of('\n', first);
+    return text.substr(before == std::string::npos ? first : before + 1);
+}
+
+std::string editor::AssetMeta::damageOf(const std::string& text) {
+    AssetMeta meta;
+    std::string error;
+    const bool lacksGuid = text.find("guid:") == std::string::npos;
+    if (parse(lacksGuid ? "guid: 00000000000000000000000000000001\n" + contentOf(text) : text, meta, &error)) {
+        return std::string();
+    }
+    return error.empty() ? "not a meta file" : error;
+}
+
+std::string editor::AssetMeta::damageOfFile(const std::filesystem::path& metaFile, std::string* text) {
+    std::error_code ec;
+    if (!std::filesystem::exists(metaFile, ec) && !ec) {
+        return std::string();
+    }
+    std::string bytes;
+    if (!assetio::readFile(metaFile, bytes)) {
+        return "it can't be opened";
+    }
+    const std::string damage = damageOf(bytes);
+    if (text) *text = std::move(bytes);
+    return damage;
+}
+
+std::string editor::AssetMeta::damageMessage(const std::string& metaFile, const std::string& damage) {
+    return metaFile + " can't be read (" + damage + "). It is left as it is. Fix it (or its merge conflict), or delete it to start fresh.";
+}
+
+std::vector<Guid> editor::AssetMeta::guidsNamedIn(const std::string& text) {
+    std::vector<Guid> guids;
+    std::istringstream lines(text);
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (line.compare(0, 5, "guid:") != 0) continue;
+        std::string value = line.substr(5);
+        value = value.substr(0, value.find('#'));
+        value.erase(std::remove_if(value.begin(), value.end(), [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '"' || c == '\''; }),
+                    value.end());
+        const Guid guid = Guid::parse(value);
+        if (!guid.isNull() && std::find(guids.begin(), guids.end(), guid) == guids.end()) guids.push_back(guid);
+    }
+    return guids;
+}
+
 bool editor::AssetMeta::isKnown(const std::string& name) {
     return std::find(std::begin(knownOrder), std::end(knownOrder), name) != std::end(knownOrder);
 }
@@ -81,6 +135,11 @@ bool editor::AssetMeta::parse(const std::string& input, AssetMeta& meta, std::st
         begin = end == std::string::npos ? text.size() : end + 1;
         if (!line.empty() && line.back() == '\r') {
             line.pop_back();
+        }
+        if (line.compare(0, 8, "<<<<<<< ") == 0) {
+            // (a conflict between two flow values can still be YAML)
+            if (error) *error = "an unresolved merge conflict";
+            return false;
         }
         std::string key;
         if (topLevelKey(line, key)) {

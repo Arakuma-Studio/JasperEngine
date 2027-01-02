@@ -120,7 +120,8 @@ namespace jasperengine::editor {
     public:
         // what a project ships: its scenes and prefabs as the export loaded them, the .lua files and
         // HTML UI documents the export copies (Exporter::shipsProjectFile), its C++ scripts and settings
-        static ModuleScan collect(Project* project);
+        // (`settings`: the build's, a Build Profile's own; by default the project's)
+        static ModuleScan collect(Project* project, const Project* settings = nullptr);
         // Documents that can run Lua in script tags or event attributes. The shader
         // collector and the module scan must both see their switches.
         static bool isScriptDocument(const std::string& path);

@@ -26,6 +26,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace StrippedAssetsTest_cpp {
@@ -178,6 +179,28 @@ TEST(StrippedAssets, OnlyTheGameLoadsInTheCallInPlay) {
         EXPECT_FALSE(Engine::isAsyncLoading());
         Engine::setAsyncLoading(true);
         EXPECT_TRUE(Engine::isAsyncLoading()) << "what a script sets counts";
+    }
+    Engine::setAsyncLoadingOutsideGame(false);
+    Engine::setAsyncLoading(wasAsync);
+}
+
+// What must load now does in Play too, and leaves the game's setting as it was
+TEST(StrippedAssets, LoadingInTheCallChangesNoSetting) {
+    const bool wasAsync = Engine::isAsyncLoading();
+    for (const bool setting : {false, true}) {
+        Engine::setAsyncLoading(setting);
+        Engine::setAsyncLoadingOutsideGame(true);
+        {
+            const Engine::LoadInCallScope outer;
+            { const Engine::LoadInCallScope inner; }
+            EXPECT_FALSE(Engine::isAsyncLoading());
+            bool other = false;
+            std::thread([&other] { other = Engine::isAsyncLoading(); }).join();
+            EXPECT_TRUE(other) << "another thread's loads stay in the background";
+        }
+        EXPECT_TRUE(Engine::isAsyncLoading());
+        StrippedAssets::GameScope game;
+        EXPECT_EQ(Engine::isAsyncLoading(), setting);
     }
     Engine::setAsyncLoadingOutsideGame(false);
     Engine::setAsyncLoading(wasAsync);

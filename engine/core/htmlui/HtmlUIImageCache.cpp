@@ -6,6 +6,7 @@
 #include "HtmlUIClock.h"
 #include "HtmlUIDependencies.h"
 #include "compat/VirtualFiles.h"
+#include "device/Device.h"
 #include "effects/EffectRuntime.h"
 
 #include "Engine.h"
@@ -37,6 +38,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <optional>
 #include <span>
 
@@ -52,6 +54,33 @@ namespace {
 
     std::atomic<int> budgetMiBSetting{-1};
     std::atomic<bool> synchronousForTesting{false};
+    std::atomic<size_t> decodeLimitForTesting{0};
+
+    std::mutex decodeHookMutex;
+    std::function<void()> decodeHookFn;
+    std::function<void()> decodeHook(){
+        std::lock_guard<std::mutex> lock(decodeHookMutex);
+        return decodeHookFn;
+    }
+
+    // decoded pixels and their premultiplied copy, both held while a decode runs
+    size_t decodeBytes(int width, int height){
+        return (size_t)width * (size_t)height * 8;
+    }
+
+    // two screens of a phone: what the decodes running at once may hold, on a device with the memory for it
+    constexpr size_t decodeLimitBytes = 40 * imageCacheMiB;
+    constexpr int decodeMemoryMB = 3072;
+
+    // Images decode beside each other where the device says it has the memory, until it runs short of it. The
+    // browser tells the device's memory, not what a page may take of it
+    bool decodesTogether(){
+#if defined(__EMSCRIPTEN__)
+        return false;
+#else
+        return Device::getDetection().profile.memoryMB >= decodeMemoryMB && Device::getLowMemoryCount() == 0;
+#endif
+    }
 
     // premultiplied RGBA8 of a whole file, row 0 at the top
     struct DecodedImage {
@@ -290,9 +319,16 @@ bool HtmlUIImageRegion::parse(const std::string& input, HtmlUIImageRegion& out, 
 // ---------------------------------------------------------------- entries
 
 struct HtmlUIImageCache::Source {
+    // where the job leaves its pixels
+    struct Result {
+        std::shared_ptr<const DecodedImage> image;
+    };
+
     std::string path;
-    jobs::Task<std::shared_ptr<const DecodedImage>> task;
-    std::shared_ptr<const DecodedImage> pixels;   // once taken from the task (or decoded at once)
+    jobs::Task<void> task;
+    std::shared_ptr<Result> made;
+    bool together = false;                        // its job waits for others, or is beside them
+    std::shared_ptr<const DecodedImage> pixels;   // once taken from the job (or decoded at once)
     uint64_t usedAt = 0;
 
     // the decode, waited for when `wait`; nullptr while it runs
@@ -300,18 +336,21 @@ struct HtmlUIImageCache::Source {
         if (!pixels){
             if (!task.isValid())
                 return nullptr;
-            if (wait)
+            // (one still queued is decoded here: waiting for its job would decode those before it first)
+            if (wait && together && task.cancel())
+                made->image = decodeImageFile(path);
+            else if (wait)
                 task.wait();
             if (!task.isReady())
                 return nullptr;
-            try{
-                pixels = task.get();
-            }catch(...){
+            pixels = std::move(made->image);
+            if (!pixels){
                 auto failed = std::make_shared<DecodedImage>();
                 failed->error = "the decode of image '" + path + "' was cancelled";
                 pixels = failed;
             }
-            task = jobs::Task<std::shared_ptr<const DecodedImage>>();
+            task = jobs::Task<void>();
+            made.reset();
         }
         return pixels.get();
     }
@@ -501,6 +540,65 @@ void HtmlUIImageCache::setSynchronousForTesting(bool synchronous){
     synchronousForTesting = synchronous;
 }
 
+void HtmlUIImageCache::setDecodeLimitForTesting(size_t bytes){
+    decodeLimitForTesting = bytes;
+}
+
+void HtmlUIImageCache::setDecodeHookForTesting(std::function<void()> hook){
+    std::lock_guard<std::mutex> lock(decodeHookMutex);
+    decodeHookFn = std::move(hook);
+}
+
+// Images decode one after another (as many at once as there are Heavy slots) or, where decodesTogether, beside
+// each other while together they hold at most decodeLimitBytes: never fewer than the Heavy slots would take, and
+// one slot of the Background lane stays for other work. Such a decode waits for every earlier one it does not fit
+// beside, so the queue holds no more of them than may run: other jobs, queued behind them, get their turn after
+// one image, not after all.
+void HtmlUIImageCache::decodeOnJob(Source& source, int width, int height){
+    source.made = std::make_shared<Source::Result>();
+    source.together = decodesTogether();
+    jobs::SubmitOptions options{jobs::Lane::Background, jobs::GateClass::Heavy, "htmlui-image-decode", jobs::Tag::Asset};
+    if (!source.together){
+        source.task = jobs::submit([path = source.path, made = source.made](){
+            if (const std::function<void()> hook = decodeHook())
+                hook();
+            made->image = decodeImageFile(path);
+        }, options);
+        return;
+    }
+
+    decodes.erase(std::remove_if(decodes.begin(), decodes.end(), [](const Decode& decode){ return decode.task.isReady(); }), decodes.end());
+    const jobs::BackgroundGate& gate = jobs::system().getGate();
+    const size_t most = (size_t)std::max(1, gate.maxBackground() - 1);
+    const size_t heavy = (size_t)gate.heavyMax();
+    const size_t limit = decodeLimitForTesting.load() ? decodeLimitForTesting.load() : decodeLimitBytes;
+    const size_t bytes = decodeBytes(width, height);
+    size_t together = bytes;
+    size_t first = decodes.size();
+    for (size_t running = 1; first > 0 && running < most; running++){
+        together += decodes[first - 1].bytes;
+        if (together > limit && running >= heavy)
+            break;
+        first--;
+    }
+    std::vector<jobs::TaskRef> before;
+    for (size_t i = 0; i < first; i++)
+        before.push_back(decodes[i].task);
+
+    options.gate = jobs::GateClass::Default;
+    options.deps = jobs::DepPolicy::Always;
+    // (weakly: a decode nobody waits for anymore never begins)
+    source.task = jobs::submit([path = source.path, result = std::weak_ptr<Source::Result>(source.made)](){
+        const std::shared_ptr<Source::Result> wanted = result.lock();
+        if (!wanted)
+            return;
+        if (const std::function<void()> hook = decodeHook())
+            hook();
+        wanted->image = decodeImageFile(path);
+    }, options, before);
+    decodes.push_back({source.task, bytes});
+}
+
 bool HtmlUIImageCache::decodesSynchronously(){
     // the rule of distance glyphs (RmlFontEngine): a frame's pixels depend on the frames before it
     // only, not on the background lane's timing; without workers nothing would run before the pump
@@ -559,9 +657,7 @@ std::shared_ptr<HtmlUIImageCache::Reference> HtmlUIImageCache::acquire(const Req
         if (info)
             info->decoded = true;
         if (!sync && probeImageSize(request.path, fileWidth, fileHeight)){
-            const std::string path = request.path;
-            source->task = jobs::submit([path](){ return decodeImageFile(path); },
-                                        jobs::SubmitOptions{jobs::Lane::Background, jobs::GateClass::Heavy, "htmlui-image-decode", jobs::Tag::Asset});
+            decodeOnJob(*source, fileWidth, fileHeight);
         }else{
             // decoding="sync", a deterministic clock, no worker threads, or a file only a decode can size
             source->pixels = decodeImageFile(request.path);
@@ -764,13 +860,15 @@ void HtmlUIImageCache::releaseGpuResources(){
         if (!entry->source){
             auto source = std::make_shared<Source>();
             source->path = entry->path;
-            const std::string path = entry->path;
             counters.decodes++;
-            if (decodesSynchronously())
-                source->pixels = decodeImageFile(path);
-            else
-                source->task = jobs::submit([path](){ return decodeImageFile(path); },
-                                            jobs::SubmitOptions{jobs::Lane::Background, jobs::GateClass::Heavy, "htmlui-image-decode", jobs::Tag::Asset});
+            // (a region's file, or one whose header does not say, counts as the image it is known by)
+            int width = entry->width, height = entry->height;
+            if (decodesSynchronously()){
+                source->pixels = decodeImageFile(entry->path);
+            }else{
+                probeImageSize(entry->path, width, height);
+                decodeOnJob(*source, width, height);
+            }
             entry->source = source;
         }
         entries[entry->key] = entry;
