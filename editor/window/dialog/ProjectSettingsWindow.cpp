@@ -1518,6 +1518,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_deviceSettings = project->settings().getDeviceSettings();
     m_navigation = project->settings().getNavigationSettings();
     m_titleArt = project->settings().getTitleArtSettings();
+    m_platformValues.reset();
     syncPlatformDefaults();
     m_localization = project->settings().getLocalizationSettings();
     m_dialogue = project->settings().getDialogueSettings();
@@ -1616,27 +1617,37 @@ void ProjectSettingsWindow::show() {
         m_globalsEdit.cancel();
 }
 
+// Reads the rows Platform Defaults moves again. One edited here and not applied yet keeps its edit, as OK writes it
 void ProjectSettingsWindow::syncPlatformDefaults() {
-    const PlatformDefaultValues values = PlatformDefaultValues::of(*m_project);
-    m_platformDefaults = values.mode;
+    const auto now = std::make_shared<const PlatformDefaultValues>(PlatformDefaultValues::of(*m_project));
+    const std::shared_ptr<const PlatformDefaultValues> was = m_platformValues;
+    const auto read = [&was](auto& row, const auto& before, const auto& value) {
+        if (!was || row == before) row = value;
+    };
+    const PlatformDefaultValues& before = was ? *was : *now;
     for (int i = 0; i < 3; i++) {
-        m_atmosphereQuality[i] = (int)values.atmosphereQuality[i];
-        m_foliageQuality[i] = (int)values.foliageQuality[i];
+        read(m_atmosphereQuality[i], (int)before.atmosphereQuality[i], (int)now->atmosphereQuality[i]);
+        read(m_foliageQuality[i], (int)before.foliageQuality[i], (int)now->foliageQuality[i]);
     }
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
-        m_shadowTiers[platform] = static_cast<int>(values.shadowTiers[platform]);
+        read(m_shadowTiers[platform], (int)before.shadowTiers[platform], (int)now->shadowTiers[platform]);
     }
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
-        m_terrainTiers[platform] = static_cast<int>(values.terrainQuality[platform]);
+        read(m_terrainTiers[platform], (int)before.terrainQuality[platform], (int)now->terrainQuality[platform]);
     }
-    m_mobilePbrTierIndex = findMobilePbrTierIndex(values.mobilePbrTier);
-    m_titleArt.realtime3DQuality = values.realtime3DQuality;
-    m_titleArt.effectsQuality = values.titleEffects;
+    read(m_mobilePbrTierIndex, findMobilePbrTierIndex(before.mobilePbrTier), findMobilePbrTierIndex(now->mobilePbrTier));
+    for (const char* platform : {"windows", "linux", "macos", "ios", "android", "web"}) {
+        if (std::string* tier = m_titleArt.realtime3DQuality.find(platform)) read(*tier, before.realtime3DQuality.of(platform), now->realtime3DQuality.of(platform));
+    }
+    for (const char* group : {"desktop", "mobile", "web"}) {
+        if (bool* full = m_titleArt.effectsQuality.find(group)) read(*full, before.titleEffects.of(group), now->titleEffects.of(group));
+    }
+    m_platformValues = now;
 }
 
 void ProjectSettingsWindow::drawSettings() {
     // undone, or set by an agent, while the dialog is open: OK must not write the old values back
-    if (m_project->settings().getPlatformDefaults() != m_platformDefaults) syncPlatformDefaults();
+    if (m_project->settings().getPlatformDefaults() != m_platformValues->mode) syncPlatformDefaults();
     // the Input page's Listen takes Escape: it must not close the dialog in the frame it ends
     const bool listening = m_inputListen.action >= 0;
     const ImGuiStyle& style = ImGui::GetStyle();
