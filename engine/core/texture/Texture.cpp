@@ -870,6 +870,10 @@ uint32_t Texture::getLoadingAnswerCount(){
     return loadingAnswerCount;
 }
 
+void Texture::countLoadingAnswer(){
+    loadingAnswerCount++;
+}
+
 uint32_t Texture::getBudgetWaitCount(){
     return budgetWaitCount;
 }

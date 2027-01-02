@@ -3395,6 +3395,15 @@ void RenderSystem::releaseSkyEnvironment(SkyboxComponent& sky){
     sky.envMapsLoaded = false;
 }
 
+bool RenderSystem::leaveSkyImageToLight(const SkyboxComponent& sky) const{
+    // (an image that is on the GPU already is drawn: nothing uploads it)
+    if (skyLightWaitFrame != SystemRender::getFrameCount() || sky.texture.isReady())
+        return false;
+    // the frame shows the sky without it, also when it is there by now
+    Texture::countLoadingAnswer();
+    return true;
+}
+
 RenderSystem::CubeCopyState RenderSystem::cubeFaceCopyState(const Texture& texture, const std::string& id, uint32_t generation){
     CubeCopyAsk& ask = cubeCopyAsks[id];
     if (ask.reported && ask.generation == generation)
@@ -3422,6 +3431,7 @@ RenderSystem::CubeCopyState RenderSystem::cubeFaceCopyState(const Texture& textu
 // generates (or regenerates) the IBL environment maps from the sky texture,
 // must run while the texture pixels are still on CPU (before the sky GPU upload)
 void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky){
+    skyLightWaitFrame = NO_FRAME;
     if (!sky.needUpdateEnvironment)
         return;
 
@@ -3471,6 +3481,7 @@ void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky){
     TextureLoadResult texResult = sky.texture.load();
 
     if (texResult.state == ResourceLoadState::Loading){
+        skyLightWaitFrame = SystemRender::getFrameCount();
         return; // try again next frame
     }
 
@@ -18627,6 +18638,8 @@ bool RenderSystem::loadSky(Entity entity, SkyboxComponent& sky, uint16_t pipelin
                            sky.shaderGlobalBindings, sky.globalsVersionSeen);
     sky.needUpdateShaderUniforms = false;
 
+    if (leaveSkyImageToLight(sky))
+        return false;
     if (TextureRender* textureRender = sky.texture.getRender(&emptyCubeWhite)){
         if (!textureRender->isCreated()){
             return false;
@@ -18673,7 +18686,7 @@ bool RenderSystem::loadSky(Entity entity, SkyboxComponent& sky, uint16_t pipelin
 bool RenderSystem::drawSky(SkyboxComponent& sky, PipelineType pipType, const Matrix4& viewProjection){
     if (sky.loaded){
 
-        if (sky.needUpdateTexture || sky.texture.isFramebufferOutdated()){
+        if ((sky.needUpdateTexture && !leaveSkyImageToLight(sky)) || sky.texture.isFramebufferOutdated()){
             ShaderData& shaderData = sky.shader.get()->shaderData;
             if (TextureRender* textureRender = sky.texture.getRender(&emptyCubeWhite)){
                 if (textureRender->isCreated()){
@@ -20311,6 +20324,14 @@ std::vector<std::string> RenderSystem::describeNotLoadedState(size_t limit) cons
 #endif
 
 void RenderSystem::forEachLoad(const std::function<void(bool, Entity, const char*)>& visit) const{
+    // the first light of the sky, as the last update found it: not while updates stand still, which would make it. Not a
+    // changed sky's: the light before shows until the new one is there
+    auto skyArray = scene->getComponentArray<SkyboxComponent>();
+    if (skyArray->size() > 0){
+        const bool waits = skyLightWaitFrame != NO_FRAME && SystemRender::getFrameCount() - skyLightWaitFrame <= 1;
+        visit(!waits || skyArray->getComponentFromIndex(0).envMapsLoaded, skyArray->getEntity(0), "sky light");
+    }
+
 #if JASPERENGINE_VOXEL
     // R20: a volume is not loaded until its first LOD set is on screen
     if (std::shared_ptr<VoxelSystem> voxels = scene->findSystem<VoxelSystem>()){
@@ -20401,7 +20422,6 @@ void RenderSystem::forEachLoad(const std::function<void(bool, Entity, const char
 
     // Check the SkyboxComponent: only the first is drawn (and loaded), so another one would
     // keep the scene from ever counting as loaded
-    auto skyArray = scene->getComponentArray<SkyboxComponent>();
     if (skyArray->size() > 0) {
         const SkyboxComponent& sky = skyArray->getComponentFromIndex(0);
         visit(sky.loaded || (!sky.loadCalled && isShaderUnavailable(sky.shader, ShaderType::SKYBOX, sky.shaderProperties, sky.customShaderId)),
