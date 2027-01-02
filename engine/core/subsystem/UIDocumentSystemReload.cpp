@@ -19,6 +19,8 @@
 #include "object/ui/HtmlUIScriptInternal.h"
 #include "htmlui/effects/EffectRegistry.h"
 
+#include "../../libs/rmlui/Source/Core/ElementReleaseDeferral.h"
+
 #include <RmlUi/Core/Animation.h>
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
@@ -205,10 +207,8 @@ namespace {
         for (const auto& pair : snapshot.elements){
             if (pair.second.scrollLeft == 0.0f && pair.second.scrollTop == 0.0f)
                 continue;
-            if (Rml::Element* element = document->GetElementById(pair.first)){
-                element->SetScrollLeft(pair.second.scrollLeft);
-                element->SetScrollTop(pair.second.scrollTop);
-            }
+            if (Rml::Element* element = document->GetElementById(pair.first))
+                element->SetScrollOffset(Rml::Vector2f(pair.second.scrollLeft, pair.second.scrollTop));
         }
 
         if (!snapshot.focusedId.empty()){
@@ -588,10 +588,29 @@ void UIDocumentSystem::reloadDocument(Entity entity, bool preserveState, UIReloa
     updateSafeAreaProperties();
 
     // 3. restore: values, then layout, then scroll and focus
-    restoreValues(newDocument, snapshot);
+    auto isCurrent = [&]{
+        auto current = documents.find(entity);
+        return current != documents.end() && current->second == newDocument;
+    };
+    // (their change, scroll and focus events call the listeners that moved above, which may destroy the document)
+    {
+        const Rml::ElementReleaseDeferral deferral(newContext->getRmlContext());
+        restoreValues(newDocument, snapshot);
+    }
+    if (!isCurrent())
+        return;
     newContext->update();
-    restoreScrollAndFocus(newDocument, snapshot);
+    if (!isCurrent())
+        return;
+    {
+        const Rml::ElementReleaseDeferral deferral(newContext->getRmlContext());
+        restoreScrollAndFocus(newDocument, snapshot);
+    }
+    if (!isCurrent())
+        return;
     newContext->update();
+    if (!isCurrent())
+        return;
 
     // 5. notify: onUnload then onLoad, fired at the end of the next update
     scriptDocumentLoaded(entity);

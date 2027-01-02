@@ -362,6 +362,11 @@ void editor::GameWindow::syncSafeArea() {
         }
     }
 
+    // the device's on-screen keyboard, while a text field of the running game has the focus
+    const bool playing = project->getPlaySessionSceneId() != NULL_PROJECT_SCENE;
+    Screen::setSimulatedKeyboardHeight(playing && device && settings.onScreenKeyboard
+        ? (int)std::lround((float)renderHeight * profileKeyboardHeight(orientation)) : 0);
+
     // edit mode: the editor scenes lay UI out for the canvas a Play at this size has
     if (project->getPlaySessionSceneId() == NULL_PROJECT_SCENE) {
         Screen::setEditorReference((int)project->settings().getCanvasWidth(), (int)project->settings().getCanvasHeight(), renderWidth, renderHeight,
@@ -931,6 +936,8 @@ void editor::GameWindow::drawDeviceTierChoices() {
     automatic.deviceTier = -1;
     const DeviceSimulation resolved = gameViewSimulation(automatic, Platform::getSimulation().device, project->settings().getDeviceSettings());
     simulationItem((std::string("Auto (") + (resolved.tier ? DeviceNames::tierLabel(*resolved.tier) : "None") + ")##tier").c_str(), settings.deviceTier, -1);
+    if (const std::string note = gameViewTierNote(automatic, Platform::getSimulation().device, project->settings().getDeviceSettings()); !note.empty())
+        ImGui::SetItemTooltip("%s", note.c_str());
     for (int t = 0; t < DEVICE_TIER_COUNT; t++)
         simulationItem((std::string(DeviceNames::tierLabel((DeviceTier)t)) + "##tier").c_str(), settings.deviceTier, t);
 }
@@ -1289,6 +1296,14 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
         saveSettings();
     });
 
+    addToggle(ICON_FA_KEYBOARD "##GameOnScreenKeyboard", "On-screen Keyboard", settings.onScreenKeyboard,
+              device ? "On-screen Keyboard: opens over the game while one of its text fields has the focus (Screen.keyboardArea)"
+                     : "On-screen Keyboard: a simulated device's, while a text field of the game has the focus (pick a device first)",
+              device ? 62 : 13, device != nullptr, [this] {
+        settings.onScreenKeyboard = !settings.onScreenKeyboard;
+        saveSettings();
+    });
+
     // ---- the aspect or the fixed resolution
     std::string sizeLabel = aspectName(settings.aspect);
     if (device) {
@@ -1369,11 +1384,13 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
     if (settings.devicePlatform >= 0) tierLabel += std::string(" | ") + DeviceNames::platformLabel(*tierSimulation.platform);
     if (tierSimulation.thermal) tierLabel += std::string(" | ") + DeviceNames::thermalLabel(*tierSimulation.thermal);
     const DeviceDetection& detection = Device::getDetection();
+    const std::string tierNote = getDeviceTierNote();
     addCombo("##GameDeviceTierCombo", "Device Tier", "Tier: ", tierLabel, Theme::dpi(named ? 260.0f : 130.0f), tierSimulation.tier || tierSimulation.thermal ? 59 : 31, true,
              "Device simulation in Play: the Device Tier whose overrides apply (Project Settings > Quality > Device "
              "Tiers), the platform whose quality the game takes (shadows, lights, fog, foliage, terrain, materials, HTML UI "
              "edges and its tier table) and the thermal state the game sees. Auto applies the project's Forced Tier of the "
-             "platform, else the simulated phone's, else none; this machine detects " + (detection.detected ? detection.reason : std::string("nothing yet")) + ".",
+             "platform, else the simulated phone's, else none; this machine detects " + (detection.detected ? detection.reason : std::string("nothing yet")) + "." +
+             (tierNote.empty() ? "" : "\n" + tierNote),
              [this] { drawDeviceTierItems(); });
 
     // what that changes in the game, counted, before the menu is ever opened; it opens Device Preview
@@ -1684,6 +1701,10 @@ DeviceSimulation editor::GameWindow::getDeviceSimulation() const {
     return gameViewSimulation(settings, Platform::getSimulation().device, project->settings().getDeviceSettings());
 }
 
+std::string editor::GameWindow::getDeviceTierNote() const {
+    return gameViewTierNote(settings, Platform::getSimulation().device, project->settings().getDeviceSettings());
+}
+
 void editor::GameWindow::drawDevicePopups() {
     if (customDeviceOpen) {
         ImGui::OpenPopup("Custom Device##GameCustomDevice");
@@ -1968,8 +1989,14 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
             const ImGuiPlatformIO& platformIO = ImGui::GetPlatformIO();
             const bool nearest = pixelPerfect && platformIO.DrawCallback_SetSamplerNearest && platformIO.DrawCallback_SetSamplerLinear;
             if (nearest) drawList->AddCallback(platformIO.DrawCallback_SetSamplerNearest, nullptr);
-            drawList->AddImage(texture, imageMin, imageMax);
+            // Keyboard Avoidance draws the game higher, as its window does in a build
+            const float shiftY = running && height > 0 ? Screen::getKeyboardShift() * imageSize.y / (float)height : 0.0f;
+            drawList->PushClipRect(imageMin, imageMax, true);
+            drawList->AddImage(texture, ImVec2(imageMin.x, imageMin.y - shiftY), ImVec2(imageMax.x, imageMax.y - shiftY));
             if (nearest) drawList->AddCallback(platformIO.DrawCallback_SetSamplerLinear, nullptr);
+            if (const Rect keyboard = Screen::getKeyboardAreaPixels(); running && height > 0 && keyboard.getHeight() > 0.0f)
+                drawKeyboard(drawList, ImVec2(imageMin.x, imageMin.y + keyboard.getY() * imageSize.y / (float)height), imageMax);
+            drawList->PopClipRect();
             // the simulated device's screen over it (input is unaffected)
             const DeviceProfile* device = Platform::getSimulation().device;
             if (device && (settings.deviceOverlay || settings.safeAreaOutline)) {

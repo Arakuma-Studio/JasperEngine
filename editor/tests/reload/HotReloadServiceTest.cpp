@@ -569,6 +569,51 @@ TEST_F(HotReloadServiceTests, ASaveOfASceneChangedOnDiskWaitsForTheAnswer) {
     service.stopWatching();
 }
 
+// what MCP results ask at every call (McpServer): no watcher runs here
+TEST_F(HotReloadServiceTests, AChangedSceneFileIsKnownWithoutTheWatcher) {
+    const uint32_t id = project.getSelectedSceneId();
+    ASSERT_TRUE(project.saveSceneNow(id, project.getScene(id)->filepath.empty() ? fs::path("scenes/Main.scene") : fs::path()));
+    const fs::path file = project.getProjectPath() / project.getScene(id)->filepath;
+    const auto text = [&file]() {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    fs::file_time_type time = fs::last_write_time(file);
+    const auto later = [&]() { fs::last_write_time(file, time += std::chrono::seconds(5)); };
+    const std::string ours = text();
+    ASSERT_FALSE(ours.empty());
+    EXPECT_FALSE(service.sceneFileChanged(id)) << "the editor's own save";
+
+    hotReloadServiceWriteText(file, ours + "\n# edited outside\n");
+    EXPECT_TRUE(service.sceneFileChanged(id));
+    EXPECT_TRUE(service.sceneFileChanged(id)) << "until it is answered";
+    EXPECT_FALSE(service.hasExternalChange(id)) << "a question shows no bar";
+
+    hotReloadServiceWriteText(file, ours);
+    later();
+    EXPECT_FALSE(service.sceneFileChanged(id)) << "put back: only its time is another";
+
+    // the file is not read while its size and time are the known ones
+    const fs::file_time_type known = fs::last_write_time(file);
+    std::string sameSize = ours;
+    sameSize.back() = sameSize.back() == '#' ? '-' : '#';
+    hotReloadServiceWriteText(file, sameSize);
+    fs::last_write_time(file, known);
+    EXPECT_FALSE(service.sceneFileChanged(id));
+    later();
+    EXPECT_TRUE(service.sceneFileChanged(id));
+
+    service.keepMine(id);
+    EXPECT_FALSE(service.sceneFileChanged(id)) << "Keep Mine";
+    project.getScene(id)->isModified = true;
+    ASSERT_TRUE(project.saveSceneNow(id));
+    EXPECT_FALSE(service.sceneFileChanged(id)) << "a save over it";
+
+    fs::remove(file);
+    EXPECT_FALSE(service.sceneFileChanged(id)) << "no file, nothing newer to take";
+    EXPECT_FALSE(service.sceneFileChanged(NULL_PROJECT_SCENE));
+}
+
 TEST_F(HotReloadServiceTests, EditorWritesFanOutButDoNotTouchScenes) {
     SceneProject* scene = project.getSelectedScene();
     ASSERT_NE(scene, nullptr);

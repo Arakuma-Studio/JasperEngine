@@ -8,17 +8,18 @@
 
 using namespace jasperengine;
 
-MemorySink::MemorySink(size_t maxBytes, size_t maxEntries) {
-    arena.resize(std::max<size_t>(maxBytes, 4096));
-    slots.resize(std::max<size_t>(maxEntries, 1));
+MemorySink::MemorySink(size_t maxBytes, size_t maxEntries)
+    : arenaBytes(std::max<size_t>(maxBytes, 4096)), maxEntries(std::max<size_t>(maxEntries, 1)) {
+    arena.reset(new char[arenaBytes]);
+    slots.reset(new Slot[this->maxEntries]);
 }
 
 void MemorySink::dropOldest() {
     const Slot& oldest = slots[first];
     const size_t bytes = oldest.skipped + oldest.textLength + oldest.fileLength + oldest.functionLength + oldest.threadNameLength;
     arenaUsed -= bytes;
-    arenaHead = arenaUsed == 0 ? 0 : (oldest.offset + bytes - oldest.skipped) % arena.size();
-    first = (first + 1) % slots.size();
+    arenaHead = arenaUsed == 0 ? 0 : (oldest.offset + bytes - oldest.skipped) % arenaBytes;
+    first = (first + 1) % maxEntries;
     count--;
     if (count == 0) {
         arenaHead = arenaTail = arenaUsed = 0;
@@ -28,7 +29,7 @@ void MemorySink::dropOldest() {
 void MemorySink::write(const LogRecord& record) {
     std::lock_guard<std::mutex> lock(mutex);
     std::string_view text = record.text;
-    const size_t capacity = arena.size();
+    const size_t capacity = arenaBytes;
     const size_t extra = record.file.size() + record.function.size() + record.threadName.size();
     // a text bigger than the whole arena keeps its start
     if (text.size() + extra > capacity) {
@@ -36,7 +37,7 @@ void MemorySink::write(const LogRecord& record) {
     }
     const size_t bytes = text.size() + extra;
 
-    if (count == slots.size()) dropOldest();
+    if (count == maxEntries) dropOldest();
     // contiguous room at the tail, else at the start (the end left unused)
     size_t offset = 0;
     size_t skipped = 0;
@@ -63,7 +64,7 @@ void MemorySink::write(const LogRecord& record) {
         dropOldest();
     }
 
-    char* at = arena.data() + offset;
+    char* at = arena.get() + offset;
     std::memcpy(at, text.data(), text.size());
     at += text.size();
     if (!record.file.empty()) std::memcpy(at, record.file.data(), record.file.size());
@@ -72,7 +73,7 @@ void MemorySink::write(const LogRecord& record) {
     at += record.function.size();
     if (!record.threadName.empty()) std::memcpy(at, record.threadName.data(), record.threadName.size());
 
-    Slot& slot = slots[(first + count) % slots.size()];
+    Slot& slot = slots[(first + count) % maxEntries];
     slot.id = record.id;
     slot.wallTime = record.wallTime;
     slot.frame = record.frame;
@@ -100,7 +101,7 @@ MemorySink::Entry MemorySink::toEntry(const Slot& slot) const {
     entry.wallTime = slot.wallTime;
     entry.frame = slot.frame;
     entry.line = slot.line;
-    const char* at = arena.data() + slot.offset;
+    const char* at = arena.get() + slot.offset;
     entry.text.assign(at, slot.textLength);
     at += slot.textLength;
     entry.file.assign(at, slot.fileLength);
@@ -119,13 +120,13 @@ std::vector<MemorySink::Entry> MemorySink::since(uint64_t afterId, size_t max, c
     size_t high = count;
     while (low < high) {
         const size_t middle = (low + high) / 2;
-        if (slots[(first + middle) % slots.size()].id <= afterId) low = middle + 1;
+        if (slots[(first + middle) % maxEntries].id <= afterId) low = middle + 1;
         else high = middle;
     }
     for (size_t i = low; i < count; i++) {
-        const Slot& slot = slots[(first + i) % slots.size()];
+        const Slot& slot = slots[(first + i) % maxEntries];
         if (filter) {
-            const char* at = arena.data() + slot.offset;
+            const char* at = arena.get() + slot.offset;
             const View view{slot.id, static_cast<LogLevel>(slot.level), &Logger::categoryAt(slot.category), slot.flags,
                             std::string_view(at + slot.textLength, slot.fileLength), std::string_view(at, slot.textLength)};
             if (!filter(view)) continue;
@@ -138,7 +139,7 @@ std::vector<MemorySink::Entry> MemorySink::since(uint64_t afterId, size_t max, c
 
 uint64_t MemorySink::lastId() const {
     std::lock_guard<std::mutex> lock(mutex);
-    return count ? slots[(first + count - 1) % slots.size()].id : 0;
+    return count ? slots[(first + count - 1) % maxEntries].id : 0;
 }
 
 size_t MemorySink::size() const {

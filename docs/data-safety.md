@@ -37,6 +37,9 @@ goes wrong, and the rules code that writes files or adds serialized data follows
   voxel volume without them is read again at once. Until the answer it is not written, by a save of the scene or by
   the write that follows a paint stroke, and the scene is not saved. Reload reads the file and drops the edits
   and their undo steps. Play runs from memory, as above.
+- **A file that is there but cannot be read is not written over** (no permission, a disk error, a lock of another
+  program): it may still hold the work. A scene, a prefab and `project.yaml` ask as above, a material's save fails
+  and names the file. An auto-saved copy that cannot be read moves to `.jasperengine/backup/stale/`.
 - **The editor's GUID waits for the file.** A new `.material`, `.prefab`, `.scene` or clip of another
   program may still be being written, and replacing it then takes the rest of its bytes. Its GUID is in
   memory at once and goes into the file when that kept still for 2 s (S04, deviation 20). A build stops,
@@ -67,6 +70,11 @@ goes wrong, and the rules code that writes files or adds serialized data follows
 - **Interrupted saves are kept.** When a project opens, temporary files left by a session that
   crashed between writing and renaming are moved to `.jasperengine/backup/orphans/` (they can
   hold the newest copy of a document) and deleted after 7 days.
+- **A version control revert keeps the files it replaces** until its undo step is gone
+  (`.jasperengine/vcs-backup/`). A revert that fails on one file puts the others back (what was staged
+  may not be staged any more). When a file cannot be put back, by that or by Undo, or the revert got no
+  undo step, the message names the files and the folder with their old bytes, `before`. The editor never
+  deletes that folder, also not when the project closes: delete it when you have your files.
 
 ## Scene files and identity
 

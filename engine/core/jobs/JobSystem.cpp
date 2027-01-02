@@ -137,9 +137,40 @@ namespace{
         static std::mutex* mutex = new std::mutex();
         return *mutex;
     }
-    std::vector<std::function<void()>>& mainQueue(){
-        static std::vector<std::function<void()>>* queue = new std::vector<std::function<void()>>();
+    struct MainQueueEntry {
+        std::function<void()> fn;
+        MainPost kind;
+    };
+    std::vector<MainQueueEntry>& mainQueue(){
+        static std::vector<MainQueueEntry>* queue = new std::vector<MainQueueEntry>();
         return *queue;
+    }
+    // what the running drains took from the queue (main thread): a callback may drain again, and may end the game
+    struct MainQueueDrain {
+        std::vector<MainQueueEntry> entries;
+        MainQueueDrain* outer = nullptr;
+    };
+    MainQueueDrain* innermostDrain = nullptr;
+
+    void dropEntries(bool all){
+        std::vector<std::function<void()>> dropped;
+        {
+            std::lock_guard<std::mutex> lock(mainQueueMutex());
+            const auto take = [&](std::vector<MainQueueEntry>& entries){
+                for (MainQueueEntry& entry : entries){
+                    if ((all || entry.kind == MainPost::Game) && entry.fn){
+                        dropped.push_back(std::move(entry.fn));
+                        entry.fn = nullptr;
+                    }
+                }
+            };
+            auto& queue = mainQueue();
+            take(queue);
+            for (MainQueueDrain* drain = innermostDrain; drain; drain = drain->outer)
+                take(drain->entries);
+            queue.erase(std::remove_if(queue.begin(), queue.end(), [](const MainQueueEntry& entry){ return !entry.fn; }), queue.end());
+        }
+        // destroyed here, outside the lock: what a function captured may post again
     }
 
     int defaultReserve(){
@@ -2087,20 +2118,36 @@ Stats stats(int windowFrames){
     return system().stats(windowFrames);
 }
 
-void postToMain(std::function<void()> fn){
+void postToMain(std::function<void()> fn, MainPost kind){
     if (!fn)
         return;
     std::lock_guard<std::mutex> lock(mainQueueMutex());
-    mainQueue().push_back(std::move(fn));
+    mainQueue().push_back({std::move(fn), kind});
+}
+
+void dropGamePosts(){
+    dropEntries(false);
+}
+
+void clearMainQueue(){
+    dropEntries(true);
 }
 
 size_t drainMainQueue(){
-    std::vector<std::function<void()>> pending;
+    MainQueueDrain drain;
     {
         std::lock_guard<std::mutex> lock(mainQueueMutex());
-        pending.swap(mainQueue());
+        drain.entries.swap(mainQueue());
+        drain.outer = innermostDrain;
+        innermostDrain = &drain;
     }
-    for (auto& fn : pending){
+    size_t run = 0;
+    for (MainQueueEntry& entry : drain.entries){
+        const std::function<void()> fn = std::move(entry.fn);
+        entry.fn = nullptr;
+        if (!fn)
+            continue;
+        run++;
         try{
             fn();
         }catch(const std::exception& e){
@@ -2109,7 +2156,11 @@ size_t drainMainQueue(){
             Log::error("postToMain callback threw an exception");
         }
     }
-    return pending.size();
+    {
+        std::lock_guard<std::mutex> lock(mainQueueMutex());
+        innermostDrain = drain.outer;
+    }
+    return run;
 }
 
 size_t mainQueueSize(){

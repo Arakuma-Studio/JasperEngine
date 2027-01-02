@@ -3,12 +3,14 @@ name: Empty
 canvasWidth: 1280
 canvasHeight: 720
 scalingMode: expand
+uiKeyboardAvoidance: true
 textureStrategy: none
 vsync: true
+platformDefaults: equal
 foliageQuality:
-  desktop: high
-  mobile: low
-  web: low
+  desktop: medium
+  mobile: medium
+  web: medium
 dragThreshold: 1.3
 linuxTouch: touches
 htmlUiMsaaSamples: 0
@@ -17,12 +19,12 @@ htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true
 graphics:
   terrainQuality:
-    macos: high
-    ios: low
+    macos: medium
+    ios: medium
     web: medium
-    android: low
-    linux: high
-    windows: high
+    android: medium
+    linux: medium
+    windows: medium
   compressTerrainLayers: true
 windowMode: windowed
 windowWidth: 1280
@@ -39,7 +41,9 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 2508074760
+startSceneId: 3541196235
+loading:
+  asyncLoading: true
 saveLocation: user_folder
 texture:
   platforms:
@@ -56,4 +60,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 7e7c85bda220b0fcb9cb1bfae8706748
+    filepathGuid: 5cf39651eb263c2f56ef58cfe51379bd

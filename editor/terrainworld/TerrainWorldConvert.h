@@ -45,7 +45,7 @@ namespace jasperengine::editor {
     // scaled source (a World translates only, R4), or options past the world's limits. Spacing keeps
     // the heightmap's sample density (the largest power of two at or under a texel); tile size is the
     // largest the platform takes, down to what the source needs, so a small Terrain is 2 x 2 tiles
-    bool planTerrainConversion(Scene* scene, Entity source, const TerrainConvertOptions& options, TerrainConvertPlan& plan, std::string& error);
+    bool planTerrainConversion(Project* project, Scene* scene, Entity source, const TerrainConvertOptions& options, TerrainConvertPlan& plan, std::string& error);
 
     // "<name>.terrainworld", or "<name> 1.terrainworld" and on when that is taken: an undone conversion
     // leaves its folder, so the next one picks another
@@ -59,8 +59,11 @@ namespace jasperengine::editor {
         std::string assetPath;
         int tiles = 0;
         std::string error;
+        bool left = false;          // part of a failed conversion could not be taken back: `error` names it
         bool cancelled = false;
-        NewWorldFolder folder;      // what it wrote, for a caller that undoes it (undoTerrainWorldCreate)
+        NewWorldFolder folder;      // what it wrote, for a caller that undoes it (undoTerrainWorldEdit)
+
+        std::string failure() const { return terrainWorldFailure(error, left); }
     };
 
     // In the call: the folder, then the GameObject and the source's deactivation as one undo step

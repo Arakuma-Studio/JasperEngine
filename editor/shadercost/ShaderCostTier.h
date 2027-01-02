@@ -5,8 +5,8 @@
 
 // The Device Tier whose variants Shader Cost measures (docs/specs/S108-shader-cost.md R22): what an object draws with on
 // a phone depends on it (tiles or object lists for the lights, shadow filters, volumetric fog...), so a cost is of one
-// tier. It is the main GPU's, never this computer's: gpu_tiers.json knows a phone by its GPU, and the project may force
-// one. While Play simulates a tier, that one is drawn and measured. A comparison on a phone (R48) measures at the tier
+// tier. It is the main GPU's, never this computer's: the project's rules and gpu_tiers.json know a phone by its GPU, and the
+// project may force one. While Play simulates a tier, that one is drawn and measured. A comparison on a phone (R48) measures at the tier
 // that phone plays at.
 
 #include "device/DeviceTypes.h"
@@ -30,7 +30,7 @@ namespace jasperengine::editor::shadercost {
 
     struct CostTier {
         enum class Source {
-            Gpu,         // gpu_tiers.json's for `gpu`
+            Gpu,         // the one a phone with `gpu` detects: a rule of the project's, else gpu_tiers.json's
             Forced,      // the project's Forced Tier for mobile
             Simulated,   // the running Play's
             Device       // what a game logged on the phone `gpu` is of
@@ -38,6 +38,7 @@ namespace jasperengine::editor::shadercost {
         DeviceTier tier = DeviceTier::Medium;
         Source source = Source::Gpu;
         std::string gpu;   // whose tier was asked for: a core as malioc names it, or as the phone's driver does (Device)
+        int unsureRule = 0;   // PhoneTier::unsureRule (Gpu)
 
         bool operator==(const CostTier&) const = default;
     };
@@ -54,8 +55,8 @@ namespace jasperengine::editor::shadercost {
         std::optional<DeviceTier> tier;
     };
 
-    // The tier an Android phone with this GPU gets, by the engine's own rules. A GPU gpu_tiers.json does not know gets
-    // the one of a phone of unknown memory. Any thread.
+    // The tier an Android phone with this GPU gets, by the project's rules and the engine's. A GPU neither knows gets the
+    // one of a phone of unknown memory. Any thread.
     DeviceTier gpuTier(const std::string& gpu, const DeviceSettings& settings);
     // The project's target GPUs, and the tier its settings give one of them. For sources that need nothing else of
     // ProjectSettings.h, whose users check_fanout.py limits. Main thread.

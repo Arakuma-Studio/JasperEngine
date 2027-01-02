@@ -51,7 +51,9 @@ std::vector<fs::path> editor::changedStepFiles(const std::vector<StepFile>& file
         same.push_back(&file);
         if (!first) continue;
         std::error_code ec;
-        if (file.changed == false || !fs::is_regular_file(file.path, ec)) continue;
+        if (file.changed == false) continue;
+        // (a link to nothing or to a folder is no file to compare, but one a command calls changed would be lost)
+        if (!fs::is_regular_file(file.path, ec) && !(file.changed && fs::is_symlink(file.path, ec))) continue;
         bool another = file.changed.has_value();
         if (!another) {
             std::ifstream in(file.path, std::ios::binary);

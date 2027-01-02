@@ -12,6 +12,10 @@
 // Screen.dpi are of the canvas's pixels in both views, so the logical size stays the same, and a
 // square of 72 points under Constant Physical Size is 96 CSS pixels wide at every ratio
 // (GATE=pixel-perfect-ratio-1 runs the same build at a ratio of 1). ?canvas_only keeps the first view.
+//
+// GATE=pixel-perfect-keyboard and pixel-perfect-keyboard-ratio-1 open an on-screen keyboard over
+// 40 % of the canvas: Screen.keyboardArea covers that share at both ratios, and still does once the
+// component is off and the canvas has its CSS size again.
 
 #include "JasperEngine.h"
 
@@ -73,6 +77,16 @@ JASPERENGINE_INIT void init(){
     Engine::setCanvasSize(320, 180);
     Engine::setScene(&scene);
     scene.setBackgroundColor(0.10f, 0.11f, 0.14f);
+    Engine::onUpdate.add("keyboardGate", [](){
+        static int frames = 0;
+        const Rect keyboard = Screen::getKeyboardAreaPixels();
+        if (!logged || keyboard.getHeight() <= 0.0f || ++frames > 10) return;
+        const float percent = 100.0f / System::instance().getScreenHeight();
+        if (frames == 1 || frames == 10)
+            Log::print("[gate] keyboard %s from %.0f %% over %.0f %%", frames == 1 ? "pixel_perfect" : "canvas",
+                       keyboard.getY() * percent, keyboard.getHeight() * percent);
+        if (frames == 1) PixelPerfectCamera(&scene, sceneCamera.getEntity()).setEnabled(false);
+    });
 
     sceneCamera.setType(CameraType::CAMERA_ORTHO);
     sceneCamera.activate();

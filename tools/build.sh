@@ -33,7 +33,8 @@
 # BUILD_TYPE overrides the CMake build type (default Release; Debug for web; RelWithDebInfo for
 # unit-tests; Debug for every sanitizer build). SKIP_ENGINE=1 builds only the editor for linux,
 # SKIP_EDITOR=1 only the engine sample project.
-# JASPERENGINE_DEBUG_INFO=lines (CI) gives every tree line tables only where it has debug information.
+# JASPERENGINE_DEBUG_INFO=lines (CI, and the default with SANITIZE) gives every tree line tables only
+# where it has debug information; full, the default otherwise, gives all of it.
 # JOBS caps build parallelism (default: as many compiles as the memory holds, tools/ci/build_jobs.py)
 # and, with CPUS (default: DOCKER_CPUS, else JOBS), the CPUs the container may use (docker --cpus),
 # which also caps what ignores JOBS: the Android gradle/ninja build and the test binaries. DOCKER_CPUS is the same cap under the name tools/smoke-test.sh
@@ -504,10 +505,15 @@ if [[ -n "${JASPERENGINE_PCH:-}" ]]; then
     OPTION_FLAGS="$OPTION_FLAGS -DJASPERENGINE_PCH=$JASPERENGINE_PCH"
 fi
 # JASPERENGINE_DEBUG_INFO=lines (CI, ci.yml): line tables only instead of full debug information
-# (engine/cmake/JasperDebugInfo.cmake), explicit in every tree so that unsetting it goes back to full
+# (engine/cmake/JasperDebugInfo.cmake), explicit in every tree so that unsetting it goes back to full.
+# Unset with SANITIZE, the tree forgets an earlier value and takes that file's default for a sanitizer build
 DEBUG_INFO="${JASPERENGINE_DEBUG_INFO:-full}"
 [[ "$DEBUG_INFO" =~ ^(full|lines)$ ]] || { echo "build.sh: JASPERENGINE_DEBUG_INFO is full or lines, got '$DEBUG_INFO'" >&2; exit 2; }
-OPTION_FLAGS="$OPTION_FLAGS -DJASPERENGINE_DEBUG_INFO=$DEBUG_INFO"
+if [[ -z "${JASPERENGINE_DEBUG_INFO:-}" && -n "$SANITIZE_LIST" ]]; then
+    OPTION_FLAGS="$OPTION_FLAGS -UJASPERENGINE_DEBUG_INFO"
+else
+    OPTION_FLAGS="$OPTION_FLAGS -DJASPERENGINE_DEBUG_INFO=$DEBUG_INFO"
+fi
 # Optional linker override (engine/cmake/JasperLinker.cmake): only for non-shipped linux targets
 # (Emscripten/Android reject it, and shipped Linux GCC Release builds use -flto=auto which ld.lld cannot link).
 LINKER_FLAGS=""

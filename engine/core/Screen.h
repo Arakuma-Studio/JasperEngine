@@ -86,6 +86,17 @@ namespace jasperengine {
         static bool warnedEmptySafeArea;
         static bool warnedExtraInsets;
 
+        // the on-screen keyboard: what the platform gave (view pixels), its canvas rect the game was
+        // told last, how far the image is moved up for the field being typed in
+        static Rect keyboardPixels;
+        static Rect keyboardArea;
+        static bool keyboardEventPending;
+        static bool keyboardAvoidance;
+        static float keyboardShift;
+        static int simulatedKeyboardHeight;
+        static Rect computeKeyboardArea();
+        static void refreshKeyboardArea();
+
         static SafeAreaInput currentSafeAreaInput();
         static const SafeAreaResult& currentSafeArea();
 
@@ -213,6 +224,36 @@ namespace jasperengine {
         };
         // editor Play start and stop: no extras, no editor reference, the next value a baseline
         static void resetSafeAreaState();
+
+        // ---- on-screen keyboard: the part of the screen it covers (Android, iOS, the web where the
+        // browser says it), and the image moved up so the field being typed in stays over it
+
+        // Platforms (engine thread): the covered rect in view pixels, top-left origin; empty when the
+        // keyboard is hidden, or floats (it covers no edge the game could move away from)
+        static void setPlatformKeyboardArea(const Rect& pixels);
+        // canvas units, clipped to the canvas; (0, 0, 0, 0) without a keyboard. Where the keyboard is on
+        // the canvas as laid out: Keyboard Avoidance's move does not change it, so UI placed over it holds
+        static Rect getKeyboardArea();
+        // the same in view pixels, as the platform gave it
+        static Rect getKeyboardAreaPixels();
+        // Project Settings > UI > Keyboard Avoidance: while the keyboard covers the focused text field,
+        // the whole image is drawn higher, by no more than the keyboard's height. Layouts, the safe area
+        // and the canvas stay as they are; input maps through the move
+        static void setKeyboardAvoidance(bool enabled);
+        static bool isKeyboardAvoidance();
+        // whole view pixels the image is drawn higher now
+        static float getKeyboardShift();
+        // Engine, each frame: Engine::onKeyboardAreaChanged if a change waits, then the move towards
+        // what the focused field needs (it waits while a finger or a mouse button is down)
+        static void updateKeyboard(double seconds);
+        // A keyboard of that height (view pixels, 0 none) shows while a text field has the focus: the
+        // editor's Game view, and a desktop build's JASPERENGINE_SIMULATE_KEYBOARD
+        static void setSimulatedKeyboardHeight(int pixels);
+        // how far up the image goes (pure, for tests): the field's and its caret line's top and bottom
+        // and the keyboard's top, in view pixels. The whole field shows where it fits over the keyboard,
+        // else its top, else the caret's line
+        static float computeKeyboardShift(float fieldTop, float fieldBottom, float caretBottom, float keyboardTop,
+                                          float screenHeight, float margin);
 
         // The computation itself (pure, for tests): see the safe-area spec 6.1
         static SafeAreaResult computeSafeArea(const SafeAreaInput& input);

@@ -237,6 +237,10 @@ WriteResult editor::EditorTerrainStore::createMap(MapId map, MapFormat newFormat
     if (format(map).exists){
         return WriteResult{false, "map already exists", 0};
     }
+    const Texture* unread = terrainMapTexture(component(), map);
+    if (unread && TerrainMapUtils::isUnread(*unread)){
+        return WriteResult{false, "the map " + unread->getPath(0) + " could not be read", 0};
+    }
     if (newFormat.bounds.empty() || newFormat.channels <= 0){
         return WriteResult{false, "empty map", 0};
     }

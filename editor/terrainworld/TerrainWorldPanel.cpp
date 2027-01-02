@@ -178,7 +178,7 @@ void ConvertTerrainWorldDialog::show() {
     options.tileQuads = tileQuads;
     TerrainConvertPlan plan;
     std::string why;
-    const bool possible = planTerrainConversion(scene, source, options, plan, why);
+    const bool possible = planTerrainConversion(project, scene, source, options, plan, why);
     const float width = ImGui::GetFontSize() * 12.0f;
     char text[128];
     std::snprintf(text, sizeof(text), "%s", name.c_str());
@@ -209,7 +209,7 @@ void ConvertTerrainWorldDialog::show() {
             running = false;
             cancel = nullptr;
             if (result.entity == NULL_ENTITY) {
-                error = result.error;
+                error = result.failure();
                 return;
             }
             isOpen = false;

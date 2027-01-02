@@ -39,14 +39,14 @@ TEST_F(TerrainBrushWindowTest, EyedroppersReadHeightSlopeAndTheStrongestLayer) {
     giveFileMap(TerrainMapRef(TerrainMapTarget::BlendMap, 0), 33, ColorFormat::RGBA, 4,
                 [](size_t i) { return (i % 4) == 1 || (i % 4) == 3 ? 255 : 0; });
     settleFiles();
-    const TerrainPickValues values = TerrainEditWindow::pickValues(scene->scene, terrainEntity, 0.0f, 0.0f);
+    const TerrainPickValues values = TerrainEditWindow::pickValues(project.get(), scene->id, scene->scene, terrainEntity, 0.0f, 0.0f);
     EXPECT_NEAR(values.height, static_cast<float>(0x4040) / 65535.0f, 1e-3f) << "the fixture's flat height, 0-1";
     EXPECT_NEAR(values.slope, 0.0f, 0.5f) << "flat ground";
     EXPECT_EQ(values.layer, 1) << "the layer that weighs most here";
 
     giveFileMap(TerrainMapRef(TerrainMapTarget::BlendMap, 0), 33, ColorFormat::RGBA, 4, [](size_t i) { return (i % 4) == 3 ? 255 : 0; });
     settleFiles();
-    EXPECT_EQ(TerrainEditWindow::pickValues(scene->scene, terrainEntity, 0.0f, 0.0f).layer, -1) << "the base, where no layer weighs";
+    EXPECT_EQ(TerrainEditWindow::pickValues(project.get(), scene->id, scene->scene, terrainEntity, 0.0f, 0.0f).layer, -1) << "the base, where no layer weighs";
 }
 
 // R59: Resize... resamples a map in place on the terrain, as one undo step

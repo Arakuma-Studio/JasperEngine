@@ -61,6 +61,8 @@ namespace jasperengine::editor {
         static std::string sha1(const std::string& bytes);
         // The SHA-1 of a file's bytes, empty when it cannot be read
         static std::string fileSha1(const std::filesystem::path& path);
+        // False, and `bytes` as it was, for a file that is not there and for one that cannot be read: a caller that
+        // would write over the file tells them apart, as the second still holds the user's work
         static bool readBytes(const std::filesystem::path& path, std::string& bytes);
         // Whether the file still is the document an edit was made from: `text` byte for byte, or
         // once `canonical` read and wrote it again ("" for text it cannot read)

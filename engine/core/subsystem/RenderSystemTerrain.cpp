@@ -178,13 +178,17 @@ uint64_t RenderSystem::getTerrainDefineBits(const MeshShaderEnvironment& environ
 // Read here rather than through Texture, which would upload a 2D image per layer on top of the array.
 // Rebuilt when the set of source files changes, when a file of it does (invalidateTerrainDetailArray:
 // the editor's file pick-up), and when the tier changes its largest size.
-RenderSystem::TerrainDetailArray* RenderSystem::getTerrainDetailArray(Entity entity, TerrainComponent& terrainComponent){
+// Its files are read and decoded on a job, which takes a phone seconds; the terrain is not drawn till then,
+// as any mesh whose textures load, with Async Loading off too: #1365. One already on screen waits for its new
+// array instead, so that no frame misses it; without threads a job would stop a frame just the same.
+bool RenderSystem::prepareTerrainDetailArray(Entity entity, const TerrainComponent& terrainComponent, TerrainDetailArray*& array){
+    array = NULL;
     const terraincore::DetailPlan plan = terraincore::planDetailArray(terrainComponent);
     // Only a terrain with no layer goes without: layers with no map at all still draw their Tint over
     // white slices, as they do beside a layer that has maps
     if (plan.colorSlices == 0){
         destroyTerrainDetailArray(entity);
-        return NULL;
+        return true;
     }
 
     // One sampler covers every slice, so the first assigned layer sets it for all of them
@@ -212,14 +216,29 @@ RenderSystem::TerrainDetailArray* RenderSystem::getTerrainDetailArray(Entity ent
         const TerrainDetailArray& cached = it->second;
         if (cached.sliceKeys == plan.sliceKeys && cached.minFilter == minFilter && cached.magFilter == sampled->getMagFilter() &&
             cached.wrapU == sampled->getWrapU() && cached.wrapV == sampled->getWrapV() && cached.maxSize == maxSize){
-            // A set that could not be built is remembered, not retried every frame
-            return cached.failed ? NULL : &it->second;
+            if (!cached.load){
+                // A set that could not be built is remembered, not retried every frame
+                array = cached.failed ? NULL : &it->second;
+                return true;
+            }
+        }else{
+            destroyTerrainDetailArray(entity);
+            it = terrainDetailArrays.end();
         }
-        destroyTerrainDetailArray(entity);
     }
 
-    auto remember = [&](bool failed) -> TerrainDetailArray& {
-        TerrainDetailArray& entry = terrainDetailArrays[entity];
+    terraincore::DetailBuildOptions options;
+    options.mipmapped = minFilter == TextureFilter::LINEAR_MIPMAP_LINEAR || minFilter == TextureFilter::LINEAR_MIPMAP_NEAREST ||
+                        minFilter == TextureFilter::NEAREST_MIPMAP_LINEAR || minFilter == TextureFilter::NEAREST_MIPMAP_NEAREST;
+    options.maxSize = maxSize;
+    options.formats = SystemRender::getTextureFormatSupport();
+    const std::span<const TerrainSurfaceLayer> layers(terrainComponent.surfaceLayers.data(), layerCount);
+
+    const MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
+    const bool wait = !Texture::BudgetedUploads::active() || jobs::system().isSingleThreaded() || (mesh && mesh->loaded);
+    if (it == terrainDetailArrays.end()){
+        it = terrainDetailArrays.try_emplace(entity).first;
+        TerrainDetailArray& entry = it->second;
         entry.sliceKeys = plan.sliceKeys;
         entry.colorSlices = plan.colorSlices;
         std::copy_n(plan.normalSlice.begin(), entry.normalSlice.size(), entry.normalSlice.begin());
@@ -229,18 +248,27 @@ RenderSystem::TerrainDetailArray* RenderSystem::getTerrainDetailArray(Entity ent
         entry.wrapU = sampled->getWrapU();
         entry.wrapV = sampled->getWrapV();
         entry.maxSize = maxSize;
-        entry.failed = failed;
-        return entry;
-    };
+        if (!wait){
+            entry.load = std::make_shared<terraincore::DetailArrayLoad>(layers, plan, options);
+        }
+    }
 
-    terraincore::DetailBuildOptions options;
-    options.mipmapped = minFilter == TextureFilter::LINEAR_MIPMAP_LINEAR || minFilter == TextureFilter::LINEAR_MIPMAP_NEAREST ||
-                        minFilter == TextureFilter::NEAREST_MIPMAP_LINEAR || minFilter == TextureFilter::NEAREST_MIPMAP_NEAREST;
-    options.maxSize = maxSize;
+    TerrainDetailArray& detail = it->second;
     terraincore::DetailPixels pixels;
-    if (!terraincore::loadCookedDetailArray(plan, maxSize, pixels) && !terraincore::buildDetailPixels(terrainComponent, plan, options, pixels)){
-        remember(true);
-        return NULL;
+    if (detail.load){
+        if (!detail.load->isReady()){
+            if (!wait){
+                return false;
+            }
+            detail.load->wait();
+        }
+        detail.failed = !detail.load->take(pixels);
+        detail.load.reset();
+    }else{
+        detail.failed = !terraincore::makeDetailArray(layers, plan, options, pixels);
+    }
+    if (detail.failed){
+        return true;
     }
 
     std::vector<TextureLevel> levels(pixels.levels.size());
@@ -251,7 +279,6 @@ RenderSystem::TerrainDetailArray* RenderSystem::getTerrainDetailArray(Entity ent
         levels[level].size = pixels.levels[level].size();
     }
 
-    TerrainDetailArray& detail = remember(false);
     detail.format = pixels.format;
     detail.bytes = 0;
     for (const std::vector<uint8_t>& level : pixels.levels){
@@ -261,7 +288,7 @@ RenderSystem::TerrainDetailArray* RenderSystem::getTerrainDetailArray(Entity ent
             pixels.format, pixels.width, pixels.height, pixels.slices, levels,
             minFilter, sampled->getMagFilter(), sampled->getWrapU(), sampled->getWrapV())){
         detail.failed = true;
-        return NULL;
+        return true;
     }
     // sokol copied the levels, or the queue holds them until it runs
     if (Engine::isAsyncThread()){
@@ -269,7 +296,8 @@ RenderSystem::TerrainDetailArray* RenderSystem::getTerrainDetailArray(Entity ent
         SystemRender::scheduleCleanup([](void* buffers){ delete static_cast<std::vector<std::vector<uint8_t>>*>(buffers); }, keep);
     }
 
-    return &detail;
+    array = &detail;
+    return true;
 }
 
 namespace jasperengine{ namespace {
@@ -282,6 +310,31 @@ namespace jasperengine{ namespace {
     }
 
 } }
+
+// The terrains that are not on screen at the scene's start. What they wait for decides whether the rest may show
+void RenderSystem::findFirstTerrains(){
+    groundPending = false;
+    firstTerrains.clear();
+    if (groundWaited)
+        return;
+    // an object on screen: the scene runs, be it that a terrain of it can never load. One added now holds nothing back
+    auto meshes = scene->getComponentArray<MeshComponent>();
+    for (size_t i = 0; i < meshes->size(); i++){
+        if (meshes->getComponentFromIndex(i).loaded && !scene->findComponent<TerrainComponent>(meshes->getEntity(i))){
+            groundWaited = true;
+            return;
+        }
+    }
+    auto terrains = scene->getComponentArray<TerrainComponent>();
+    for (size_t i = 0; i < terrains->size(); i++){
+        const Entity entity = terrains->getEntity(i);
+        const MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
+        if (mesh && !mesh->loaded && !mesh->loadFailed && scene->findComponent<Transform>(entity))
+            firstTerrains.push_back(entity);
+    }
+    // (a scene with nothing on screen yet has not begun: one built by a script may still make its terrain)
+    groundWaited = terrains->size() > 0 && firstTerrains.empty();
+}
 
 // Factors change without rebuilding the array, so the block is filled at draw time. T3 R33: the arrays
 // hold 9 entries or 12 and the features' parameters end the block (terrain_fs.glsl). It is packed from
@@ -542,7 +595,7 @@ bool RenderSystem::terrainDrawsOffscreenShadows(const TerrainComponent& terrainC
 
 bool RenderSystem::getTerrainDetailInfo(Entity entity, GpuTextureFormat& format, int& slices, uint64_t& bytes) const{
     auto it = terrainDetailArrays.find(entity);
-    if (it == terrainDetailArrays.end() || it->second.failed){
+    if (it == terrainDetailArrays.end() || it->second.failed || it->second.load){
         return false;
     }
     format = it->second.format;

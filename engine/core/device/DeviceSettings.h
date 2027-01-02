@@ -5,6 +5,7 @@
 #define DEVICESETTINGS_H
 
 #include "Export.h"
+#include "device/DeviceRules.h"
 #include "device/DeviceTypes.h"
 #include "render/RenderScale.h"
 
@@ -138,6 +139,10 @@ namespace jasperengine {
         // whatever its GPU (detection still runs and is logged); Device.setTier and --device-tier
         // still choose another. Empty: the detected tier
         std::array<std::optional<DeviceTier>, DEVICE_PLATFORM_GROUP_COUNT> forcedTier{};
+
+        // Project Settings > Quality > Device Detection: the project's own rules, and the thresholds of a
+        // GPU nothing else knows
+        DeviceDetectionSettings detection;
 
         // The defaults lower nothing: every cell is empty, the thermal response is off and a memory
         // warning drops no mip. What cuts quality on a weak, hot or full device is the project's own
