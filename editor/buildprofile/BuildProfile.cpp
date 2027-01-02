@@ -8,6 +8,7 @@
 #include "Out.h"
 #include "Project.h"
 #include "Workspace.h"
+#include "io/watch/SharedFileReader.h"
 #include "mcp/McpValues.h"
 #include "organisation/AssetLabels.h"
 #include "publish/StoreLimits.h"
@@ -20,9 +21,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
-#include <fstream>
 #include <mutex>
-#include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -284,16 +283,14 @@ bool BuildProfileFile::parse(const std::string& text, BuildProfile& out, std::st
 }
 
 bool BuildProfileFile::read(const fs::path& file, BuildProfile& out, std::string& error, bool* newer) {
-    std::ifstream stream(file, std::ios::binary);
-    if (!stream) {
+    std::string text;
+    if (!SharedFileReader::readAll(file, text)) {
         error = "cannot be read";
         if (newer) *newer = false;
         return false;
     }
-    std::ostringstream text;
-    text << stream.rdbuf();
     out.name = FileUtils::pathToUtf8(file.stem());
-    return parse(text.str(), out, error, newer);
+    return parse(text, out, error, newer);
 }
 
 std::string BuildProfileFile::encode(const BuildProfile& profile) {

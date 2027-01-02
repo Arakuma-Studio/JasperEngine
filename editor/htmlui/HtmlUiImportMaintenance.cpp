@@ -4,6 +4,7 @@
 #include "HtmlUiImportMaintenance.h"
 #include "util/FileUtils.h"
 #include "io/watch/FileWatcher.h"
+#include "io/watch/SharedFileReader.h"
 #include "util/SafeWrite.h"
 
 #include "ImportManifestWriter.h"
@@ -13,9 +14,7 @@
 #include "asset/ExcludedFolders.h"
 
 #include <algorithm>
-#include <fstream>
 #include <set>
-#include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor::htmlui;
@@ -54,7 +53,7 @@ std::vector<RemoteResourceState> jasperengine::editor::htmlui::remoteResourceSta
     return states;
 }
 
-std::vector<std::string> jasperengine::editor::htmlui::findProjectDocuments(const ImportTarget& target){
+std::vector<std::string> jasperengine::editor::htmlui::findProjectDocuments(const ImportTarget& target, std::string* error){
     std::vector<std::string> documents;
     std::error_code ec;
     if (!fs::is_directory(target.assetsDir, ec))
@@ -72,6 +71,8 @@ std::vector<std::string> jasperengine::editor::htmlui::findProjectDocuments(cons
         if (!assetPath.empty())
             documents.push_back(assetPath);
     }
+    if (ec && error)
+        *error = "the folders of " + editor::FileUtils::pathToGenericUtf8(target.assetsDir) + " cannot be listed: " + ec.message();
     std::sort(documents.begin(), documents.end());
     return documents;
 }
@@ -85,28 +86,35 @@ RemoveUnusedResult jasperengine::editor::htmlui::removeUnusedImports(const Impor
 
     // what the documents reference
     std::set<std::string> referenced;
-    const compat::FileAccess files = target.fileAccess();
+    std::string unreadable;
     const fs::path assetsDir = target.assetsDir;
-    const HtmlUIFileReader reader = [assetsDir](const std::string& path, std::string* content){
+    const HtmlUIFileReader reader = [assetsDir, &unreadable](const std::string& path, std::string* content){
         const fs::path file = assetsDir / editor::FileUtils::pathFromUtf8(path);
         std::error_code ec;
         if (!fs::is_regular_file(file, ec))
             return false;
-        if (content){
-            std::ifstream in(file, std::ios::binary);
-            std::ostringstream stream;
-            stream << in.rdbuf();
-            *content = stream.str();
+        if (content && !SharedFileReader::readAll(file, *content)){
+            if (unreadable.empty())
+                unreadable = path;
+            return false;
         }
         return true;
     };
-    for (const std::string& document : findProjectDocuments(target)){
-        for (const DiscoveredReference& reference : discoverRemoteReferences(target, document))
+    const std::vector<std::string> documents = findProjectDocuments(target, &result.error);
+    if (!result.error.empty())
+        return result;
+    for (const std::string& document : documents){
+        for (const DiscoveredReference& reference : discoverRemoteReferences(target, document, &unreadable))
             referenced.insert(ImportManifest::normalizeUrl(reference.url));
         for (const HtmlUIReference& reference : collectHtmlUIReferences(document, reader)){
             if (reference.remote)
                 referenced.insert(ImportManifest::normalizeUrl(reference.raw.empty() ? reference.path : reference.raw));
         }
+    }
+
+    if (!unreadable.empty()){
+        result.error = unreadable + " cannot be read whole, and it may use any of the imports: nothing was removed";
+        return result;
     }
 
     // entries referenced directly, then the ones whose file a used entry lists

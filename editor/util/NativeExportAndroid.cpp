@@ -3,14 +3,13 @@
 
 #include "NativeExportAndroid.h"
 
+#include "io/watch/SharedFileReader.h"
 #include "util/FileUtils.h"
 #include "util/NativePluginMerge.h"
 #include "util/NativePlugins.h"
 
 #include <algorithm>
 #include <cctype>
-#include <fstream>
-#include <iterator>
 #include <map>
 #include <set>
 
@@ -21,12 +20,18 @@ namespace {
     namespace fs = std::filesystem;
 
     bool readText(const fs::path& path, std::string& out){
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        if (!jasperengine::SharedFileReader::readAll(path, out)) return false;
         // the templates are LF; a CRLF checkout must not double them
         out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
         return true;
+    }
+
+    // a file that may be missing: its text, or nothing; false when it is there and can't be read whole
+    bool readOptionalText(const fs::path& path, std::string& out, std::string& error){
+        std::error_code ec;
+        if (readText(path, out) || !fs::exists(path, ec)) return true;
+        error = "Cannot read " + path.generic_string();
+        return false;
     }
 
     void replaceFirst(std::string& text, const std::string& from, const std::string& to){
@@ -413,7 +418,7 @@ bool NativeExportAndroid::write(const fs::path& workspaceDir, const fs::path& ex
         const fs::path moduleDir = workspaceDir / "nativeplugins";
         const fs::path generated = moduleDir / "generated";
         std::string userRules;
-        if (hasPlugins) readText(pluginsDir / "proguard-rules.pro", userRules);
+        if (hasPlugins && !readOptionalText(pluginsDir / "proguard-rules.pro", userRules, error)) return false;
         const bool pluginManifest = hasPlugins && fs::is_regular_file(pluginsDir / "AndroidManifest.xml", ec);
         const bool hasRes = hasPlugins && fs::is_directory(pluginsDir / "res", ec);
 
@@ -490,7 +495,7 @@ bool NativeExportAndroid::write(const fs::path& workspaceDir, const fs::path& ex
             const bool res = fs::is_directory(androidDir / "res", ec);
             const bool libs = fs::is_directory(androidDir / "libs", ec);
             std::string rules;
-            readText(androidDir / "proguard-rules.pro", rules);
+            if (!readOptionalText(androidDir / "proguard-rules.pro", rules, error)) return false;
             std::string keep = keepRules(folderClasses[name], rules);
             replaceFirst(keep, "# plugins/native/android/proguard-rules.pro", "# plugins/native/" + name + "/android/proguard-rules.pro");
             FileUtils::writeIfChanged(pluginModule / "generated" / "consumer-rules.pro", keep);
@@ -588,7 +593,7 @@ bool NativeExportAndroid::write(const fs::path& workspaceDir, const fs::path& ex
     if (!settings.gradleProperties.empty()){
         const fs::path propertiesPath = workspaceDir / "gradle.properties";
         std::string properties;
-        readText(propertiesPath, properties);
+        if (!readOptionalText(propertiesPath, properties, error)) return false;
         FileUtils::writeIfChanged(propertiesPath, withGradleProperties(properties, settings.gradleProperties));
     }
 

@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include "support/EditorTestSupport.h"
+#include "support/TestTempDir.h"
 
 #include "AppSettings.h"
 #include "Engine.h"
@@ -27,6 +28,7 @@
 #include "util/FileUtils.h"
 #include "animation/PreviewOwner.h"
 #include "command/type/PropertyCmd.h"
+#include "io/watch/SharedFileReader.h"
 #include "vat/VatBakeSession.h"
 #include "vat/VatCrowd.h"
 #include "vat/VatDocument.h"
@@ -2058,6 +2060,22 @@ TEST_F(VatBaker_, AClosedSceneOrDeletedSourceIsRefusedNotACrash) {
         ASSERT_FALSE(session.failureIssues().empty());
         EXPECT_EQ(session.failureIssues().back().kind, "invalid_source");
     }
+}
+
+// A disk error while the file a bake replaces is read for the undo: the file stays
+TEST_F(VatBaker_, AFileTheUndoCouldNotBringBackIsNotReplaced) {
+    const uint32_t sceneId = vatBakerNewScene();
+    const fs::path vat = vatBakerRoot() / "assets/models/cmd.vat";
+    jasperengine::test::TestTempDir::write(vat, "the old one");
+    auto* command = new CreateVatCmd(vatBakerProject(), sceneId, {{vat, "{}"}}, VatPlacement());
+    auto failure = std::make_shared<std::string>();
+    command->reportFailureTo(failure);
+    setReadFaultInjector([](const fs::path& path, uint64_t) { return path.filename() == "cmd.vat"; });
+    EXPECT_FALSE(vatBakerHistory(sceneId)->addCommand(command));
+    setReadFaultInjector(nullptr);
+    EXPECT_NE(failure->find("can't read"), std::string::npos) << *failure;
+    EXPECT_EQ(jasperengine::test::TestTempDir::read(vat), "the old one");
+    fs::remove(vat);
 }
 
 // review 2: a scene command that fails is deleted once (CreateVatCmd owns it)
