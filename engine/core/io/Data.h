@@ -49,6 +49,8 @@ namespace jasperengine {
     private:
         // open(const char*) without the asset read record
         unsigned int openPath(const char *aFilename);
+        // the whole of an open file; `name`: for the log, when a read of it fails
+        unsigned int readAll(File& file, const char *name);
     };
     
 }

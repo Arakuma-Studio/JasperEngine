@@ -52,6 +52,8 @@ namespace jasperengine {
         virtual void seek(int aOffset);
         virtual unsigned int pos();
         virtual FILE * getFilePtr();
+        // whether a read() that gave less than was asked for failed, rather than met the end
+        bool readFailed() const;
 
         unsigned int open(const char *aFilename, bool write = false);
         void flush();

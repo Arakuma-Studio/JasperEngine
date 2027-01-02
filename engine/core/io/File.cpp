@@ -24,6 +24,7 @@ using namespace jasperengine;
 struct File::Packed {
     ResourcePack::RangeReader reader;
     uint64_t position = 0;
+    bool failed = false;
 };
 
 File::File(){
@@ -66,12 +67,20 @@ unsigned int File::read(unsigned char *aDst, unsigned int aBytes) {
     if (packed){
         const uint64_t size = packed->reader.size();
         const unsigned int count = (unsigned int)std::min<uint64_t>(aBytes, size - std::min(size, packed->position));
-        if (count == 0 || !packed->reader.readRange(packed->position, aDst, count))
+        if (count == 0)
             return 0;
+        if (!packed->reader.readRange(packed->position, aDst, count)){
+            packed->failed = true;
+            return 0;
+        }
         packed->position += count;
         return count;
     }
     return (unsigned int)fread(aDst, 1, aBytes, fileHandle);
+}
+
+bool File::readFailed() const {
+    return packed ? packed->failed : fileHandle && ferror(fileHandle);
 }
 
 unsigned int File::write(unsigned char *aSrc, unsigned int aBytes){

@@ -34,6 +34,10 @@
 #include <utility>
 #include <vector>
 
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
 namespace UnreadableFilesTest_cpp {
 
 using namespace jasperengine;
@@ -194,6 +198,53 @@ TEST(UnreadableFiles, RemoveUnusedDeletesNothingWhenAPageIsNotRead) {
     EXPECT_TRUE(filesIn(dir.path()) == before);
 
     result = editor::htmlui::removeUnusedImports(target);
+    EXPECT_EQ(result.error, "");
+    EXPECT_EQ(result.deletedFiles, std::vector<std::string>{"htmlui-imports/images/unused.png"});
+}
+
+#ifndef _WIN32
+// Nor does it when a folder cannot be opened: the page in it is never seen
+TEST(UnreadableFiles, RemoveUnusedDeletesNothingWhenAFolderCannotBeOpened) {
+    if (::geteuid() == 0) GTEST_SKIP() << "root opens every folder";
+    const TestTempDir dir("unreadable-files");
+    editor::htmlui::ImportTarget target;
+    target.projectRoot = target.assetsDir = dir.path();
+    ASSERT_TRUE(editor::htmlui::ImportManifestWriter(dir.path()).add({htmluiImport("used.png"), htmluiImport("unused.png")}));
+    TestTempDir::write(dir / "htmlui-imports/images/used.png", "u");
+    TestTempDir::write(dir / "htmlui-imports/images/unused.png", "n");
+    TestTempDir::write(dir / "pages/page.html", "<html><body><img src=\"https://images.example.com/used.png\"></body></html>");
+    const auto before = filesIn(dir.path());
+
+    fs::permissions(dir / "pages", fs::perms::none);
+    editor::htmlui::RemoveUnusedResult result = editor::htmlui::removeUnusedImports(target);
+    const size_t withoutError = editor::htmlui::findProjectDocuments(target).size();
+    fs::permissions(dir / "pages", fs::perms::owner_all);
+    EXPECT_NE(result.error.find("pages"), std::string::npos) << result.error;
+    EXPECT_TRUE(result.deletedFiles.empty());
+    EXPECT_TRUE(filesIn(dir.path()) == before);
+    EXPECT_EQ(withoutError, 0u) << "a caller that does not ask gets the pages it can read";
+
+    result = editor::htmlui::removeUnusedImports(target);
+    EXPECT_EQ(result.error, "");
+    EXPECT_EQ(result.deletedFiles, std::vector<std::string>{"htmlui-imports/images/unused.png"});
+}
+#endif
+
+// A page in a folder linked into the assets is a page of the project
+TEST(UnreadableFiles, RemoveUnusedKeepsWhatAPageInALinkedFolderUses) {
+    const TestTempDir dir("unreadable-files"), elsewhere("unreadable-files");
+    std::error_code noLinks;   // (Windows makes them only for some accounts)
+    fs::create_directory_symlink(elsewhere.path(), dir / "linked", noLinks);
+    if (noLinks) GTEST_SKIP() << "no links here: " << noLinks.message();
+    editor::htmlui::ImportTarget target;
+    target.projectRoot = target.assetsDir = dir.path();
+    ASSERT_TRUE(editor::htmlui::ImportManifestWriter(dir.path()).add({htmluiImport("used.png"), htmluiImport("unused.png")}));
+    TestTempDir::write(dir / "htmlui-imports/images/used.png", "u");
+    TestTempDir::write(dir / "htmlui-imports/images/unused.png", "n");
+    TestTempDir::write(elsewhere / "page.html", "<html><body><img src=\"https://images.example.com/used.png\"></body></html>");
+    fs::create_directory_symlink(dir.path(), elsewhere / "back", noLinks);   // no endless walk
+
+    const editor::htmlui::RemoveUnusedResult result = editor::htmlui::removeUnusedImports(target);
     EXPECT_EQ(result.error, "");
     EXPECT_EQ(result.deletedFiles, std::vector<std::string>{"htmlui-imports/images/unused.png"});
 }

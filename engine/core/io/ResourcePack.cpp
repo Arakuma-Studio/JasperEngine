@@ -733,7 +733,10 @@ bool ResourcePack::readOwned(const std::string& path, std::unique_ptr<unsigned c
         ok = entry->size == 0 || readExact(file.get(), data.get(), static_cast<size_t>(entry->size));
     }
 
-    if (!ok) return false;
+    if (!ok) {
+        Log::error("Cannot read %s from the resource pack", path.c_str());
+        return false;
+    }
 
     deobfuscate(data.get(), static_cast<size_t>(entry->size), entry->key, entry->shift);
     outData = std::move(data);

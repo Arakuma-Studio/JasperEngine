@@ -501,6 +501,7 @@ void LuaBinding::registerIOClasses(lua_State *L){
         .addVariable("INVALID_PARAMETER", FileErrors::INVALID_PARAMETER)
         .addVariable("FILE_NOT_FOUND", FileErrors::FILE_NOT_FOUND)
         .addVariable("OUT_OF_MEMORY", FileErrors::OUT_OF_MEMORY)
+        .addVariable("READ_FAILED", FileErrors::READ_FAILED)
         .endNamespace();
 
     luabridge::getGlobalNamespace(L)

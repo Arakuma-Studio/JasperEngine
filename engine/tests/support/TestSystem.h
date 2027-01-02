@@ -10,6 +10,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdio>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -56,6 +57,11 @@ namespace jasperengine { namespace test {
             return preferredLocales.empty() ? System::getPreferredLocales() : preferredLocales;
         }
         float getScreenDpi() override { return screenDpi; }
+        // opens the engine's files (File, Data); empty: the base's
+        std::function<FILE*(const char*, const char*)> openFile;
+        FILE* platformFopen(const char* fname, const char* mode) override {
+            return openFile ? openFile(fname, mode) : System::platformFopen(fname, mode);
+        }
         // every AudioSystem request for the OS's audio focus
         std::vector<AudioOtherApps> focusRequests;
         void requestAudioFocus(AudioOtherApps choice) override { focusRequests.push_back(choice); }

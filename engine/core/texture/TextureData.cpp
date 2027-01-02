@@ -611,6 +611,8 @@ bool TextureData::loadTextureFromFile(const char* filename) {
         Log::error("Texture file path is invalid: %s", cleanPath.c_str());
         return false;
     }
+    if (res==FileErrors::READ_FAILED)
+        return false;   // (logged)
 
     bool result = false;
     if (hasSvgExtension(cleanPath.c_str())) {
