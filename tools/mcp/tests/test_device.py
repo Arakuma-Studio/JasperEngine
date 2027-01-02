@@ -125,7 +125,12 @@ async def test_device_tier_settings_with_undo(ed: Editor):
     # S100: Cavity's World samples at most 4 on Low and 8 on Medium
     ed.check_eq(low["cavity_samples"], 4)
     ed.check_eq(got["quality.device_tiers.mobile.medium"]["cavity_samples"], 8)
-    ed.check(all(v is None for v in got["quality.device_tiers.mobile.high"].values()), "High is the project's values")
+    # the automatic choices, as good as the tier; High cuts nothing
+    choices = ("lighting_quality", "contact_shadows", "vfx_quality", "title_art_quality")
+    ed.check_eq([low[c] for c in choices], ["low", "off", "baked", "low"])
+    high = got["quality.device_tiers.mobile.high"]
+    ed.check_eq([high.pop(c) for c in choices], ["high", "full", None, "high"])
+    ed.check(all(v is None for v in high.values()), "High is the project's values")
     ed.check_eq(got["quality.thermal_response.mobile"], True)
     ed.check_eq(got["quality.thermal_response.desktop"], False)
 
@@ -293,7 +298,8 @@ async def test_device_simulation_in_play(ed: Editor):
 
         out = await ed.call("set_device_simulation", tier="high")
         ed.check_eq(out["tier"], "high", "the reply is the device info after the change")
-        ed.check_eq(out["applied_overrides"], [], "High is the project's values")
+        ed.check_eq({o["setting"] for o in out["applied_overrides"]}, {"lighting_quality", "contact_shadows", "title_art_quality"},
+                    "High cuts nothing")
         status = await scale_becomes(ed, sid, 1.0)
         ed.check_eq(status["render_scale_applied"], 1.0)
         await check_cortao_quality(ed, "high", 16)

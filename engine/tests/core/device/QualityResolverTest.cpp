@@ -14,8 +14,13 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <optional>
+#include <regex>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -102,6 +107,9 @@ TEST_F(QualityResolverTest, DefaultsCutNothing){
                 EXPECT_EQ(QualityResolver::maxDecals(256u), 256u);
                 EXPECT_FLOAT_EQ(QualityResolver::simulationDistanceScale(), 1.0f);
                 EXPECT_TRUE(QualityResolver::springBones());
+                for (DeviceOverride choice : {DeviceOverride::LightingQuality, DeviceOverride::ContactShadows, DeviceOverride::VfxQuality,
+                                              DeviceOverride::TitleArtQuality})
+                    EXPECT_FALSE(QualityResolver::automaticChoice(choice).has_value()) << DeviceOverrides::info(choice).key;
                 EXPECT_TRUE(QualityResolver::getAppliedOverrides().empty());
                 QualityResolver::addMemoryPressure();
             }
@@ -109,6 +117,31 @@ TEST_F(QualityResolverTest, DefaultsCutNothing){
             EXPECT_EQ(QualityResolver::getRevision(), revision) << "heat nothing acts on resolves nothing again";
         }
     }
+}
+
+// Quality follows the table, never the tier itself: a feature that read the tier would change the picture of
+// a project whose table is empty. The files here report it (Lua, the profiler, user reports) or resolve it
+TEST(QualityResolverSources, OnlyReportsReadTheTier){
+    const std::set<std::string> allowed = {
+        "engine/core/Engine.cpp", "engine/core/device/Device.cpp", "engine/core/device/Device.h", "engine/core/device/QualityResolver.cpp",
+        "engine/core/device/QualityResolver.h", "engine/core/diag/UserReport.cpp", "engine/core/profiler/PerfSampler.cpp",
+        "engine/core/script/binding/CoreClassesLua.cpp"};
+    const std::regex reads(R"((Device::(getTier|isTierApplied)|QualityResolver::getTier)\b)");
+    const std::filesystem::path repository(JASPER_TEST_REPO_DIR);
+    size_t files = 0;
+    for (const char* folder : {"engine/core", "engine/renders", "engine/player"}){
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(repository / folder)){
+            const std::string extension = entry.path().extension().string();
+            if (extension != ".cpp" && extension != ".h" && extension != ".mm") continue;
+            files++;
+            const std::string name = entry.path().lexically_relative(repository).generic_string();
+            if (allowed.count(name)) continue;
+            std::ifstream file(entry.path(), std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            EXPECT_FALSE(std::regex_search(text, reads)) << name << " reads the device tier: make it a cell of DeviceSettings and ask QualityResolver";
+        }
+    }
+    EXPECT_GT(files, 500u);
 }
 
 // The Recommended preset fills the empty cells with the usual cuts and turns Mobile's thermal response
@@ -192,8 +225,18 @@ TEST_F(QualityResolverTest, RecommendedTiers){
         EXPECT_EQ(QualityResolver::shadowTier(ShadowTier::ULTRA), ShadowTier::ULTRA);
         EXPECT_TRUE(QualityResolver::ssao(true));
         EXPECT_FLOAT_EQ(QualityResolver::lodBias(), 1.0f);
-        EXPECT_TRUE(QualityResolver::getAppliedOverrides().empty());
+        const std::vector<AppliedDeviceOverride> applied = QualityResolver::getAppliedOverrides();
+        ASSERT_EQ(applied.size(), 3u) << "the automatic choices at their best, no cut";
+        EXPECT_EQ(QualityResolver::automaticChoice(DeviceOverride::LightingQuality), 2);
+        EXPECT_EQ(QualityResolver::automaticChoice(DeviceOverride::ContactShadows), 2);
+        EXPECT_EQ(QualityResolver::automaticChoice(DeviceOverride::TitleArtQuality), 2);
+        EXPECT_FALSE(QualityResolver::automaticChoice(DeviceOverride::VfxQuality).has_value());
     }
+    QualityResolver::setTier(DeviceTier::Low);
+    EXPECT_EQ(QualityResolver::automaticChoice(DeviceOverride::LightingQuality), 0);
+    EXPECT_EQ(QualityResolver::automaticChoice(DeviceOverride::ContactShadows), 0);
+    EXPECT_EQ(QualityResolver::automaticChoice(DeviceOverride::TitleArtQuality), 0);
+    EXPECT_EQ(QualityResolver::automaticChoice(DeviceOverride::VfxQuality), 0);
 }
 
 // What Recommended writes, and the defaults were before format 3, only lowers: a project without it

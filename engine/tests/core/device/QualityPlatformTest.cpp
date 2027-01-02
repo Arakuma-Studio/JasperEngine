@@ -130,6 +130,8 @@ TEST_F(QualityPlatform, ASimulatedPlatformResolvesToItsOwnValues){
         {"foliage distance (%)", [](){ return (int)(Engine::getFoliageDistanceScale() * 100.0f); }, {100, 50, 25, 50, 100, 100}},
         {"lighting tier", [](){ return (int)LightingTiers::getTier(); }, {lightHigh, lightLow, lightMedium, lightLow, lightHigh, lightHigh}},
         {"tiled lights", [](){ return LightingTiers::usesTiledLights() ? 1 : 0; }, {1, 0, 1, 0, 1, 1}},
+        // the mask's divisor: 1 full, 2 half, 0 off
+        {"contact shadows", [](){ return LightingTiers::contactShadowDivisor(); }, {1, 0, 2, 0, 1, 1}},
         {"material lobes", [](){ return (int)MaterialPbr::getRuntimeTier(); }, {pbrFull, pbrReduced, pbrReduced, pbrReduced, pbrFull, pbrFull}},
         // the first letter: high, medium, low
         // the defaults of settings left automatic
@@ -158,6 +160,26 @@ TEST_F(QualityPlatform, ASimulatedPlatformResolvesToItsOwnValues){
         Device::resetSession();
         EXPECT_EQ(row.now(), row.expected[running]) << row.name << " after the simulation";
     }
+}
+
+// ... on every tier too: an empty cell is that one value, a cell of the developer's wins
+TEST_F(QualityPlatform, EqualDefaultsAreTheSameOnEveryTier){
+    PlatformDefaults::setMode(PlatformDefaultsMode::EQUAL);
+    for (int p = 0; p < PLATFORMS; p++){
+        for (DeviceTier tier : {DeviceTier::Low, DeviceTier::High}){
+            simulate((Platform)p);
+            Device::setTier(tier);
+            EXPECT_EQ(LightingTiers::getTier(), LightingTier::MEDIUM) << DeviceNames::platform((Platform)p) << " " << DeviceNames::tier(tier);
+            EXPECT_EQ(LightingTiers::contactShadowDivisor(), 2) << DeviceNames::platform((Platform)p) << " " << DeviceNames::tier(tier);
+        }
+        Device::resetSession();
+    }
+    DeviceSettings settings;
+    settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).set(DeviceOverride::LightingQuality, 0.0f);
+    QualityResolver::setSettings(settings);
+    simulate(Platform::Android);
+    Device::setTier(DeviceTier::Low);
+    EXPECT_EQ(LightingTiers::getTier(), LightingTier::LOW);
 }
 
 // Platform Defaults Equal: what no setting decides has one value on every platform, one a phone can

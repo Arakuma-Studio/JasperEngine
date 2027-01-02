@@ -343,7 +343,7 @@ camelCase. Every layer has Name, Enabled, Start, Duration and Order.
 - **R37. Render Mode.** Live evaluates layers. Baked plays the asset's baked sheet (R44) as one
   camera-facing quad with frame blending; Screen, Overlay and Screen-space Lettering layers stay
   live. Auto picks Baked on
-  the Low device tier when a current bake exists, else Live.
+  a device tier whose Visual Effects cell says Baked (S56) when a current bake exists, else Live.
 - **R38. Optional modules.** Lettering needs the `titleart` player module, video Media needs
   `video`, and marker sounds need `soundlayer`. In a player built without one, that layer or sound
   is skipped and logged once. The `module_off` check says so before export.
@@ -785,7 +785,7 @@ Group `vfx` about 5,700 of 15,000 and 5 of 12 tools. Core +0: the Looks are not 
 | AC23 | Each of the 16 Looks renders on the reference blast; `halftone` and `duotone` cost nothing when unlisted; applying a Look to a scene is one undo step; `preview.look` and a Look hover change no scene | `VfxLooksGpu` (its Looks from `PostProcessingPresets.LookFixturesAreTheShippedLooks`), `LookPassesGpu.UnlistedPassesCostNothing`, `PostProcessingPresets.ApplyingALookIsOneUndoStep`, `test_vfx.py` |
 | AC24 | A bake's alpha matches an independent oracle on a test effect; the Sprite Sheet slices by its name; the Baked sheet's gutters hold and identical frames are stored once; no Screen or Overlay layer is in a sheet; Soft Intersection is dropped with a warning | MCP test with a Python oracle |
 | AC25 | A bake is one undo step and undo removes its files; editing the document marks the bake stale; a video holds fps times duration frames, and without FFmpeg the refusal names it | `test_vfx.py` |
-| AC26 | Baked mode draws one quad and matches the Live frame within a stated tolerance; Auto picks Baked on the Low tier with a current bake and Live otherwise | `VfxInstanceGpu.BakedMatchesLive`, `VfxSystem.AutoRenderMode` |
+| AC26 | Baked mode draws one quad and matches the Live frame within a stated tolerance; Auto picks Baked where the tier's Visual Effects cell says so with a current bake and Live otherwise | `VfxInstanceGpu.BakedMatchesLive`, `VfxSystem.AutoRenderMode` |
 | AC27 | The group is hidden by default; a misspelled field is refused with the nearest name and the file is unchanged; a stale `expect_rev` is refused | `tools/mcp/tests/test_vfx.py`, with a red control |
 | AC28 | One `edit_vfx` call is one undo step, and undo restores every written file byte for byte, including a `.titleart` it created | `test_vfx.py`, `editor/tests/command/VfxDocumentCmdTest.cpp` |
 | AC29 | The same `preview_vfx` request gives the same filmstrip bytes twice, as does a `list_vfx_library` sheet; `invisible` fails on an empty effect; `one_shot_end` fails on a layer that outlives `duration` | `test_vfx.py` |

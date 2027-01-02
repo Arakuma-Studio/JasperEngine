@@ -1023,7 +1023,7 @@ const char* deviceQualityPreset(const DeviceSettings& settings) {
 void addDeviceSettings(const std::function<void(Setting)>& add) {
     // (its key sorts before the cells': one call that sets both applies the cells on top)
     Setting preset = deviceSetting("quality.device_preset", "enum",
-        "Every automatic quality cut at once: off (the default) or recommended (fills the empty cells of the Low and Medium tiers, "
+        "Every automatic quality cut at once: off (the default) or recommended (fills the empty cells: cuts on Low and Medium, the automatic settings on every tier; "
         "turns on the Mobile thermal response and quality.low_memory_mips 1; cells already set stay). "
         "Reads custom for other values.",
         [](const DeviceSettings& d) { return Json(deviceQualityPreset(d)); },
@@ -2530,7 +2530,8 @@ std::vector<Setting> mcpSettingsTable() {
             s.values = enumNames(lightModes);
             s.description = "How lit meshes find their point and spot lights. Tiled lights every point and spot light per pixel from "
                             "screen tiles (Forward+, up to 32 a tile; a per-frame CPU job and one data texture); Per Object caps each "
-                            "object's lights at Max Lights Per Object; Automatic (default) is Tiled on Medium tiers and above.";
+                            "object's lights at Max Lights Per Object; Automatic (default) is Tiled (with "
+                            "quality.platform_defaults per_platform Per Object on Android and iOS), unless a device tier's lighting_quality says otherwise.";
             s.get = [](SettingsContext& ctx) { return Json(enumName(lightModes, ctx.project()->settings().getLightMode())); };
             s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
                 LightMode v;
@@ -3600,8 +3601,8 @@ std::vector<Setting> mcpSettingsTable() {
             // S86 R37: the tier of Realtime 3D titles per export platform
             add(titleArtSetting("title_art.realtime_3d_quality", "object",
                                 "Realtime 3D titles whose Quality Tier is auto: high, medium or low per platform {windows, linux, macos, ios, "
-                                "android, web} (default medium; with quality.platform_defaults per_platform high on desktop, medium on iOS, low on Android and HTML5). A device tier (S56) wins "
-                                "where one applies; GLES3/WebGL2 draw high as medium.", {},
+                                "android, web} (default medium; with quality.platform_defaults per_platform high on desktop, medium on iOS, low on Android and HTML5). A device tier's "
+                                "title_art_quality wins where it is set; GLES3/WebGL2 draw high as medium.", {},
                                 [](const TitleArtProjectSettings& t) {
                                     Json j = Json::object();
                                     for (const char* platform : {"windows", "linux", "macos", "ios", "android", "web"}) j[platform] = t.realtime3DQuality.of(platform);

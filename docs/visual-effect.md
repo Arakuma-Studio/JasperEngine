@@ -27,7 +27,7 @@ R38, R100).
 | Auto Random Seed | Each play gets a new seed, so repeated plays differ. Off: every play uses Seed (0: the effect's own). |
 | Stop Action | When a non-looping play ends: None, Disable or Destroy the GameObject, or Callback (`onFinished` only). |
 | Screen Effects | Off drops this instance's flashes, shakes and screen overlays. |
-| Render Mode | Live draws the layers. Baked plays the effect's bake as one sprite. Auto picks Baked on low-end devices when a bake is current. |
+| Render Mode | Live draws the layers. Baked plays the effect's bake as one sprite. Auto picks Baked when a bake is current and the device's tier has Visual Effects set to Baked (Project Settings > Quality > Device Tiers), else Live. |
 | Path Bindings | Per path of the effect: Authored, Endpoints (the path is moved, turned and scaled so its ends land on From and To) or Spline (it follows a GameObject's Spline). |
 
 The Inspector also lists the effect's exposed **Parameters**: tick one to override it on this

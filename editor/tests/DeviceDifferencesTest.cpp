@@ -129,6 +129,45 @@ TEST_F(DeviceDifferences, ATierAddsItsOwnCells) {
     EXPECT_NE(findRow(compareDevice(project, {Target::Android, DeviceTier::Low}), "tier_render_scale")->notInPlay, "") << "a fixed resolution uses no scale";
 }
 
+// The cells of the automatic choices are in the rows of what they decide, which open the cell then
+TEST_F(DeviceDifferences, AnAutomaticChoicesRowFollowsItsCell) {
+    const auto at = [&](DeviceTier tier, const char* id) {
+        const std::vector<DeviceDifference> rows = compareDevice(project, {Target::Android, tier});
+        const DeviceDifference* row = findRow(rows, id);
+        return row ? *row : DeviceDifference{};
+    };
+    EXPECT_EQ(at(DeviceTier::High, "contact_shadows").there, "Off") << "the platform's default on every tier";
+    EXPECT_EQ(at(DeviceTier::High, "lights").setting, "graphics.light_mode");
+    const std::string titleSetting = at(DeviceTier::High, "title_3d").setting;
+    EXPECT_EQ(titleSetting, "title_art.realtime_3d_quality");
+
+    DeviceSettings settings;
+    DeviceTierOverrides& high = settings.tier(DevicePlatformGroup::Mobile, DeviceTier::High);
+    high.set(DeviceOverride::LightingQuality, 2.0f);
+    high.set(DeviceOverride::ContactShadows, 1.0f);
+    high.set(DeviceOverride::TitleArtQuality, 2.0f);
+    high.set(DeviceOverride::VfxQuality, 0.0f);
+    settings.tier(DevicePlatformGroup::Desktop, DeviceTier::Low).set(DeviceOverride::TitleArtQuality, 0.0f);
+    QualityResolver::setSettings(settings);
+    const std::string cell = "quality.device_tiers.mobile.high";
+    EXPECT_EQ(at(DeviceTier::High, "contact_shadows").there, "Half resolution");
+    for (const char* id : {"contact_shadows", "lights", "title_3d"}) EXPECT_EQ(at(DeviceTier::High, id).setting, cell) << id;
+    EXPECT_EQ(at(DeviceTier::High, "lights").there, "All");
+    EXPECT_EQ(at(DeviceTier::High, "title_effects").setting, "title_art.effects_quality") << "only Low takes effects away";
+    for (const char* id : {"tier_lighting_quality", "tier_contact_shadows", "tier_title_art_quality"}) EXPECT_EQ(at(DeviceTier::High, id).id, "") << id;
+    EXPECT_EQ(at(DeviceTier::High, "tier_vfx_quality").setting, cell) << "no other row has it";
+    EXPECT_EQ(at(DeviceTier::Medium, "contact_shadows").there, "Off");
+
+    // the computer's setting is no value of a tier's cells
+    for (const DeviceDifference& row : compareDevice(project, {Target::Android, DeviceTier::High})) {
+        if (row.setting != cell) continue;
+        EXPECT_TRUE(equalizeDeviceDifference(project, row, {Target::Android, DeviceTier::High}).empty()) << row.id;
+    }
+    const std::vector<DeviceDifference> desktop = compareDevice(project, {Target::Windows, DeviceTier::Low});
+    EXPECT_EQ(findRow(desktop, "title_effects")->there, "Mobile");
+    EXPECT_EQ(findRow(desktop, "title_effects")->setting, "quality.device_tiers.desktop.low");
+}
+
 // A tier's cap also holds a desktop with vsync, so the row says it
 TEST_F(DeviceDifferences, ATiersFrameCapShowsWithVSync) {
     project.settings().setVSyncEnabled(true);

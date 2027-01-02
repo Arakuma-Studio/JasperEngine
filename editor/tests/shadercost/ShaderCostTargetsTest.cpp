@@ -424,8 +424,9 @@ TEST_F(ShaderCostTargets, TheScenesLightsAreKnown) {
     EXPECT_FALSE(directional(namedShaders(&project, "shaders/Rock", error))) << error;
 }
 
-// R22: a Low device lights by object lists and a better one by tiles, whatever this computer does
+// R22: with the Recommended cuts a Low device lights by object lists and a better one by tiles, whatever this computer does
 TEST_F(ShaderCostTargets, VariantsAreOfTheMainGpusTier) {
+    useRecommendedCuts();
     const Entity cube = addLitCube();
     const uint64_t tiled = ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS);
     const MeshComponent& mesh = open->scene->getComponent<MeshComponent>(cube);
@@ -459,6 +460,7 @@ TEST_F(ShaderCostTargets, VariantsAreOfTheMainGpusTier) {
 
 // A Build Profile's variants are those of its own settings; the editor goes on with the project's
 TEST_F(ShaderCostTargets, ABuildProfilesSettingsDecideTheVariants) {
+    useRecommendedCuts();
     const Entity cube = addLitCube();
     const uint64_t tiled = ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS);
     const LightMode mode = project.settings().getLightMode();
@@ -534,6 +536,7 @@ TEST_F(ShaderCostTargets, AnAndroidPhonesLowShadowsHaveTheirOwnVariant) {
 
 // Play's simulated tier is what is drawn: it wins over the main GPU's
 TEST_F(ShaderCostTargets, ASimulatedTierWins) {
+    useRecommendedCuts();
     const Entity cube = addLitCube();
     const uint64_t tiled = ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS);
     DeviceSimulation simulation;

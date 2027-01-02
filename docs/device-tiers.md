@@ -126,15 +126,22 @@ Settings window focused, MCP `undo` scope `project`).
 | Max Pixel Lights | lights | at most |
 | Particle Budget | particles | at most |
 | Cavity Samples | 4, 8, 16 | Cavity's World samples at most (Screen lines unchanged; never turns Cavity off) |
-| Simulation Distance | factor 0.25..1 | multiplies every Simulation Culling distance (not thermal-adjusted) |
+| Simulation Distance | factor 0.25..1 | multiplies every Simulation Culling distance (not thermal-adjusted); the component's Inspector shows the result per tier |
 | Spring Bones | Off | Spring Bones hold: hair, tails and cloth chains show the animation alone |
 | Max Decals | decals 1..4096 | runtime decals alive in a scene at most (caps Project Settings > Graphics > Decals > Max Decals) |
 
-Every cell is empty by default, on every platform.
+Every cell is empty by default, on every platform, and an empty table draws the same on every tier: no
+feature reads the tier by itself.
 
-A few automatic choices follow the device's tier themselves, not this table: the lighting's
-(Light Mode Automatic, contact shadows, the filtering of baked shadows), a Visual Effect whose Render
-Mode is Auto (its bake on Low, when it has one) and Title Art's automatic quality.
+Four rows are no caps. They say what an **automatic** setting picks on that tier, instead of the
+platform's default; a value the scene or the project chose itself always wins:
+
+| Row | Cell | Decides | Empty |
+|---|---|---|---|
+| Lighting Quality | Low, Medium, High | what Light Mode Automatic draws (Low per object, Medium and High in screen tiles, High in finer ones) and the filter of baked shadows (one sample on Low) | the Platform Default: with Per Platform High on desktop, Medium on the web, Low on Android and iOS; with Equal Medium |
+| Contact Shadows | Off, Half, Full | the resolution of the lights' [contact shadows](rendering/lighting.md#contact-shadows) | the same: Full, Half, Off; with Equal Half |
+| Visual Effects | Baked, Live | effects whose Render Mode is Auto; Baked needs a current bake | Live |
+| Title Art Quality | Low, Medium, High | titles whose Quality is Auto | the project's Realtime 3D Quality of the platform |
 
 ### Fixed Resolution
 
@@ -165,9 +172,9 @@ the project's own).
 
 | Tier | Recommended overrides |
 |---|---|
-| Low | Render Scale 0.5, Shadow Quality Low, LOD Bias 0.5, no Volumetrics, no SSAO, CORTAO Quality Low, Cavity Samples 4, Simulation Distance 0.6, Max Decals 64 |
-| Medium | Render Scale 0.85, CORTAO Quality Medium, Cavity Samples 8, Simulation Distance 0.8 |
-| High, Ultra | none: the project's values |
+| Low | Render Scale 0.5, Shadow Quality Low, LOD Bias 0.5, no Volumetrics, no SSAO, CORTAO Quality Low, Cavity Samples 4, Simulation Distance 0.6, Max Decals 64; Lighting Quality Low, Contact Shadows Off, Visual Effects Baked, Title Art Quality Low |
+| Medium | Render Scale 0.85, CORTAO Quality Medium, Cavity Samples 8, Simulation Distance 0.8; Lighting Quality Medium, Contact Shadows Half, Title Art Quality Medium |
+| High, Ultra | no cut: Lighting Quality High, Contact Shadows Full, Title Art Quality High |
 
 **SSAO Off** disables both methods. To allow screen AO on Low, right-click Low's **SSAO**
 cell to inherit the scene setting. Leave **CORTAO Quality** at Low for an 8-sample cap.
@@ -188,6 +195,12 @@ for you alone. Saving the project answers nothing: the open notice stays in `pro
 with what the project had. A command-line build prints it and goes on. What the project did write keeps
 its meaning: its own values, a cell it emptied, a Thermal Response it turned off. A game already exported
 does not change.
+
+Until project format 4 the lighting, contact shadows, Visual Effects and Title Art followed the detected
+tier by themselves. A project of an older format gets a cell wherever that drew better than the platform's
+default (Medium, High and Ultra on Mobile, High and Ultra on the web), so strong phones keep their picture; weak
+devices now draw the platform's default, never less than before. Empty those cells to draw the same on
+every device.
 
 The row above the table shows the tier this machine detects (its reason in the tooltip).
 
@@ -292,7 +305,8 @@ values that were still the default.
 | Carve Tiles Per Tick, Auto | 4 / 2 / 2 / 2 | 2 |
 
 (The editor of an earlier version wrote High, Low, Low foliage and High to Low terrain tiers into each new
-project. Equalize moves those too.)
+project. Equalize moves those too, and empties the Lighting Quality, Contact Shadows and Title Art Quality
+cells an upgrade wrote, unless you changed them.)
 
 Equal asks more of a phone than Per Platform did: three shadow cascades instead of two, the general
 shadow variants instead of the Low tier's own ([shadows](rendering/shadows.md)), the variants of Lit
@@ -312,7 +326,9 @@ The table is `equaldefaults` in `engine/core/device/EqualDefaults.h`.
 3. The Thermal Response lowers it further while the device is hot.
 4. A memory warning lowers Texture Quality further, for the rest of the run.
 
-So a tier never raises a value, and Equal does not undo a tier.
+So a tier never raises a value you set, and Equal does not undo a tier you filled in. The four automatic rows
+(Lighting Quality, Contact Shadows, Visual Effects, Title Art Quality) take the place of the Platform Default in
+step 1, so their cell can be the higher one.
 
 ## Thermal response
 

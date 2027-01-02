@@ -280,8 +280,9 @@ void editor::InspectorWindow::drawLightShadows(ComponentType cpType, SceneProjec
     if (light.type != LightType::POINT && light.type != LightType::AREA){
         RowSettings settingsContact;
         settingsContact.help = "Screen-space shadows of the small details the shadow map misses (creases, feet on the ground). Costs a "
-                               "fullscreen pass after the depth pre-pass (which it turns on) marching 8-16 depth samples a pixel; full "
-                               "resolution on High, half on Medium, off on Low.";
+                               "fullscreen pass after the depth pre-pass (which it turns on) marching 8-16 depth samples a pixel; half "
+                               "resolution (with Platform Defaults Per Platform full on desktop, off on Android and iOS), unless Project "
+                               "Settings > Quality > Device Tiers > Contact Shadows says otherwise.";
         propertyRow(RowPropertyType::Bool, cpType, "contactShadows", "Contact Shadows", sceneProject, entities, settingsContact);
         if (light.contactShadows){
             RowSettings settingsLength;

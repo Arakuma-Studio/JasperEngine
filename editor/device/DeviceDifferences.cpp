@@ -40,6 +40,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <map>
 #include <utility>
 
@@ -167,11 +168,25 @@ namespace {
         return pacing.swapInterval == 0 ? "No limit" : "The display's";
     }
 
+    std::string tierKey(const DeviceRowContext& c, DeviceTier tier) { return groupKey("quality.device_tiers.", c) + "." + DeviceNames::tier(tier); }
+
+    // the setting that decides an automatic choice: the device tier's cell where it has one
+    std::string tierCellOr(DeviceOverride field, const DeviceRowContext& c, const char* otherwise) {
+        const std::optional<DeviceTier> tier = QualityResolver::getTier();
+        return tier && QualityResolver::automaticChoice(field) ? tierKey(c, *tier) : otherwise;
+    }
+
+    // Title Art Quality, as TitleArtRuntime takes it
+    std::optional<DeviceTier> titleCellTier() {
+        const std::optional<int> cell = QualityResolver::automaticChoice(DeviceOverride::TitleArtQuality);
+        return cell ? std::optional<DeviceTier>((DeviceTier)*cell) : std::nullopt;
+    }
+
     std::string titles3DText(const DeviceRowContext& c) {
 #if defined(JASPERENGINE_TITLE_ART_3D) && JASPERENGINE_TITLE_ART_3D
         titleart::TitleTier tier = titleart::TitleTier::High;
         titleart::titleTierFromName(c.settings.titles3D.of(c.platformName()), tier);
-        const std::optional<DeviceTier> device = QualityResolver::getTier();
+        const std::optional<DeviceTier> device = titleCellTier();
         // Android's default graphics API and every browser are OpenGL ES (TitleArtRuntime::tierFor)
         const bool gles = c.platform == Target::Android || c.platform == Target::Web ||
                           (c.platform == Engine::getPlatform() && Engine::getGraphicBackend() == GraphicBackend::GLES3);
@@ -233,12 +248,15 @@ namespace {
              [](const DeviceRowContext& c) { return platformKey("graphics.shadow_tier.", c); }, ""},
             {"lights", "Lights per Object", "A mesh takes only its strongest lights and averages the rest: a large floor under many lights looks different", Kind::Look,
              [](const DeviceRowContext& c) { return std::string(LightingTiers::usesTiledLights(c.settings.lightMode, LightingTiers::getTier()) ? "All" : "The scene's Max Lights per Object"); },
-             [](const DeviceRowContext&) { return std::string("graphics.light_mode"); }, ""},
+             [](const DeviceRowContext& c) {
+                 return c.settings.lightMode == LightMode::AUTOMATIC ? tierCellOr(DeviceOverride::LightingQuality, c, "graphics.light_mode") : std::string("graphics.light_mode");
+             }, ""},
             {"contact_shadows", "Contact Shadows", "The small shadows where things touch", Kind::Look,
              [](const DeviceRowContext&) {
-                 const int divisor = LightingTiers::contactShadowDivisor(LightingTiers::getTier());
+                 const int divisor = LightingTiers::contactShadowDivisor();
                  return std::string(divisor == 0 ? "Off" : divisor == 1 ? "Full resolution" : "Half resolution");
-             }, nullptr, ""},
+             },
+             [](const DeviceRowContext& c) { return tierCellOr(DeviceOverride::ContactShadows, c, ""); }, ""},
             {"atmosphere_quality", "Volumetric Fog and Clouds", "Coarser fog, light shafts and clouds", Kind::Look,
              [](const DeviceRowContext& c) {
                  const AtmosphereQuality quality = QualityResolver::volumetrics(c.settings.atmosphereQuality[c.groupIndex()]);
@@ -274,12 +292,16 @@ namespace {
                  return "x" + deviceDecimal(b.lodDistance) + ", " + std::to_string(b.nearTiles) + " near tiles";
              }, nullptr, ""},
             {"title_3d", "3D Titles", "Simpler lighting, shadows and shapes of Realtime 3D titles on Auto", Kind::Look, titles3DText,
-             [](const DeviceRowContext&) { return std::string("title_art.realtime_3d_quality"); }, ""},
+             [](const DeviceRowContext& c) { return tierCellOr(DeviceOverride::TitleArtQuality, c, "title_art.realtime_3d_quality"); }, ""},
             {"title_effects", "Title Effects", "Cheaper versions of the effects of live titles", Kind::Look,
              [](const DeviceRowContext& c) {
-                 return std::string(titleart::titleFxTierFor(c.settings.titleEffects.of(c.groupName()), QualityResolver::getTier()) == titleart::FxTier::Mobile ? "Mobile" : "Full");
+                 return std::string(titleart::titleFxTierFor(c.settings.titleEffects.of(c.groupName()), titleCellTier()) == titleart::FxTier::Mobile ? "Mobile" : "Full");
              },
-             [](const DeviceRowContext&) { return std::string("title_art.effects_quality"); }, ""},
+             [](const DeviceRowContext& c) {
+                 // the cell only takes effects away, and only at Low
+                 const bool cell = c.settings.titleEffects.of(c.groupName()) && titleCellTier() == DeviceTier::Low;
+                 return cell ? tierCellOr(DeviceOverride::TitleArtQuality, c, "") : std::string("title_art.effects_quality");
+             }, ""},
             {"html_ui_edges", "HTML UI Edges", "Rounded and rotated edges of HTML screens are less smooth", Kind::Look,
              [](const DeviceRowContext& c) {
                  const int set = c.settings.htmlUiSamples;
@@ -358,6 +380,9 @@ namespace {
             case DeviceOverride::TextureQuality:
             case DeviceOverride::TargetFrameRate:
             case DeviceOverride::ParticleBudget:
+            case DeviceOverride::LightingQuality:
+            case DeviceOverride::ContactShadows:
+            case DeviceOverride::TitleArtQuality:
                 return true;
             default:
                 return false;
@@ -386,7 +411,7 @@ namespace {
         DeviceValues values;
         // a script's Device.setTier counts too
         if (const std::optional<DeviceTier> tier = QualityResolver::getTier())
-            values.tierSetting = groupKey("quality.device_tiers.", context) + "." + DeviceNames::tier(*tier);
+            values.tierSetting = tierKey(context, *tier);
         for (const DeviceRow& row : deviceRows()) {
             values.rows.push_back(row.value(context));
             values.settings.push_back(row.setting ? row.setting(context) : std::string());
@@ -468,6 +493,9 @@ std::vector<std::pair<std::string, mcp::Json>> editor::equalizeDeviceDifference(
     const SettingRow* there = SettingsRegistry::get().find(row.setting);
     const SettingRow* here = SettingsRegistry::get().find(row.settingHere);
     if (!there || !here) return {};
+    // a tier's cells are no value of the other platform's setting
+    const auto isTier = [](const std::string& key) { return key.rfind("quality.device_tiers.", 0) == 0; };
+    if (isTier(row.setting) != isTier(row.settingHere)) return {};
     SettingsContext context{&project};
     const mcp::Json before = there->get(context);
     mcp::Json value;
@@ -536,6 +564,28 @@ const DeviceDetectionSettings& editor::projectDeviceDetection(const Project& pro
     return project.settings().getDeviceSettings().detection;
 }
 
+std::string editor::simulationDistancePerTier(const DeviceSettings& settings, float distance) {
+    std::string out;
+    for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++) {
+        const DevicePlatformGroup group = (DevicePlatformGroup)g;
+        std::string line;
+        for (int t = 0; t < DEVICE_TIER_COUNT; t++) {
+            const std::optional<float> cell = settings.tier(group, (DeviceTier)t).get(DeviceOverride::SimulationDistance);
+            if (!cell) continue;
+            char text[64];
+            std::snprintf(text, sizeof(text), "%s %.4g m", DeviceNames::tierLabel((DeviceTier)t), std::max(0.0f, distance) * *cell);
+            line += (line.empty() ? "" : ", ") + std::string(text);
+        }
+        if (line.empty()) continue;
+        out += (out.empty() ? "" : "\n") + std::string(DeviceNames::groupLabel(group)) + ": " + line;
+    }
+    return out;
+}
+
+std::string editor::simulationDistancePerTier(const Project& project, float distance) {
+    return simulationDistancePerTier(project.settings().getDeviceSettings(), distance);
+}
+
 const char* editor::deviceNotShownText() {
     return "Not shown here: the device's speed, driver differences, and features its GPU lacks.";
 }
@@ -555,6 +605,35 @@ namespace {
 
     constexpr const char* kDefaultsPlatforms[] = {"windows", "linux", "macos", "ios", "android", "web"};
     constexpr const char* kDefaultsGroups[] = {"desktop", "mobile", "web"};
+
+    constexpr DeviceOverride kTierChoices[] = {DeviceOverride::LightingQuality, DeviceOverride::ContactShadows, DeviceOverride::TitleArtQuality};
+    static_assert(PlatformDefaultValues::TIER_CHOICES == DEVICE_PLATFORM_GROUP_COUNT * DEVICE_TIER_COUNT * std::size(kTierChoices));
+
+    template<class Visit>
+    void forEachTierChoice(Visit visit) {
+        size_t index = 0;
+        for (int group = 0; group < DEVICE_PLATFORM_GROUP_COUNT; group++) {
+            for (int tier = 0; tier < DEVICE_TIER_COUNT; tier++) {
+                for (const DeviceOverride field : kTierChoices) visit(index++, (DevicePlatformGroup)group, (DeviceTier)tier, field);
+            }
+        }
+    }
+
+    // what StreamMigrations (project 4 -> 5) wrote there: the tier, where that was better than the platform's default
+    std::optional<float> migratedTierChoice(const PlatformDefaultValues& values, DevicePlatformGroup group, DeviceTier tier, DeviceOverride field) {
+        const int quality = std::min((int)tier, 2);
+        int usual = group == DevicePlatformGroup::Desktop ? 2 : group == DevicePlatformGroup::Web ? 1 : 0;
+        if (field == DeviceOverride::TitleArtQuality) {
+            usual = 2;
+            for (const char* platform : kDefaultsPlatforms) {
+                const std::string name = platform;
+                const DevicePlatformGroup own = name == "web" ? DevicePlatformGroup::Web : name == "ios" || name == "android" ? DevicePlatformGroup::Mobile : DevicePlatformGroup::Desktop;
+                const std::string title = values.realtime3DQuality.of(platform);
+                if (own == group) usual = std::min(usual, title == "low" ? 0 : title == "medium" ? 1 : 2);
+            }
+        }
+        return quality > usual ? std::optional<float>((float)quality) : std::nullopt;
+    }
 
 }
 
@@ -603,6 +682,9 @@ PlatformDefaultValues PlatformDefaultValues::replaced(const PlatformDefaultValue
     for (const char* group : kDefaultsGroups) {
         if (titleEffects.of(group) == from.titleEffects.of(group)) *values.titleEffects.find(group) = to.titleEffects.of(group);
     }
+    for (size_t i = 0; i < tierChoices.size(); i++) {
+        if (tierChoices[i] == from.tierChoices[i]) values.tierChoices[i] = to.tierChoices[i];
+    }
     return values;
 }
 
@@ -619,6 +701,9 @@ PlatformDefaultValues PlatformDefaultValues::withMode(PlatformDefaultsMode wante
             unset.terrainQuality = from.terrainQuality;
             unset.terrainWritten = from.terrainWritten;
         }
+        forEachTierChoice([&](size_t i, DevicePlatformGroup group, DeviceTier tier, DeviceOverride field) {
+            if (tierChoices[i] == migratedTierChoice(*this, group, tier, field)) unset.tierChoices[i] = from.tierChoices[i];
+        });
     }
     return unset.replaced(from, defaults(wanted));
 }
@@ -637,6 +722,9 @@ PlatformDefaultValues PlatformDefaultValues::of(const Project& project) {
     values.mobilePbrTier = settings.getMobilePbrTier();
     values.realtime3DQuality = settings.getTitleArtSettings().realtime3DQuality;
     values.titleEffects = settings.getTitleArtSettings().effectsQuality;
+    forEachTierChoice([&](size_t i, DevicePlatformGroup group, DeviceTier tier, DeviceOverride field) {
+        values.tierChoices[i] = settings.getDeviceSettings().tier(group, tier).get(field);
+    });
     return values;
 }
 
@@ -653,4 +741,7 @@ void PlatformDefaultValues::apply(Project& project) const {
     titles.realtime3DQuality = realtime3DQuality;
     titles.effectsQuality = titleEffects;
     settings.setTitleArtSettings(titles);
+    DeviceSettings device = settings.getDeviceSettings();
+    forEachTierChoice([&](size_t i, DevicePlatformGroup group, DeviceTier tier, DeviceOverride field) { device.tier(group, tier).set(field, tierChoices[i]); });
+    if (device != settings.getDeviceSettings()) settings.setDeviceSettings(device);
 }

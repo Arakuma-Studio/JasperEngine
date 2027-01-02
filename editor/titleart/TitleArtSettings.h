@@ -46,7 +46,7 @@ namespace jasperengine::editor {
     bool titleArtEffectsFromName(const std::string& name, bool& full);
 
     // S86 R37: Realtime 3D Quality, the tier ("high", "medium", "low") a Realtime 3D title renders
-    // at per export platform, when its component says "auto" and no S56 device tier applies
+    // at per export platform, when its component says "auto" and the S56 device tier has no Title Art Quality
     struct TitleArtPlatformTiers {
         // (not named after the platforms: `linux` is a predefined macro of GNU C++)
         std::string windowsTier = "high", linuxTier = "high", macosTier = "high", iosTier = "medium", androidTier = "low", webTier = "low";

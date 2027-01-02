@@ -15,6 +15,8 @@
 #include "titleart/TitleArtSettings.h"
 
 #include <array>
+#include <cstddef>
+#include <optional>
 
 namespace jasperengine::terraincore { enum class TerrainQuality : int; }   // terrain/TerrainQuality.h
 
@@ -33,6 +35,10 @@ namespace jasperengine::editor {
         PbrTier mobilePbrTier = PbrTier::REDUCED;
         TitleArtPlatformTiers realtime3DQuality;
         TitleArtEffectsQuality titleEffects;
+        // The Device Tiers cells Lighting Quality, Contact Shadows and Title Art Quality, a platform group's
+        // tiers together. StreamMigrations wrote some into projects from before them, which no developer set
+        static constexpr size_t TIER_CHOICES = 3 * 4 * 3;
+        std::array<std::optional<float>, TIER_CHOICES> tierChoices{};
         bool operator==(const PlatformDefaultValues&) const = default;
 
         // what a project.yaml that says nothing but the mode has

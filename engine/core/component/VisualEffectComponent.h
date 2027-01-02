@@ -25,7 +25,7 @@ namespace jasperengine{
     // Stored as ints: append only
     enum class VisualEffectLoop : uint8_t { Asset, On, Off };
     enum class VisualEffectStopAction : uint8_t { None, Disable, Destroy, Callback };
-    // R37 (Auto: Baked on the Low device tier when a current bake exists)
+    // R37 (Auto: Baked where the device tier's Visual Effects cell says so, with a current bake)
     enum class VisualEffectRenderMode : uint8_t { Live, Baked, Auto };
     // R29: what a path of the effect follows for this instance
     enum class VisualEffectPathMode : uint8_t { Authored, Endpoints, Spline };

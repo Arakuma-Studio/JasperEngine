@@ -11,6 +11,7 @@
 #include "command/type/MultiPropertyCmd.h"
 #include "command/type/PropertyCmd.h"
 #include "component/SimulationCullingComponent.h"
+#include "device/DeviceDifferences.h"
 #include "device/DeviceSettings.h"
 #include "reflect/Reflect.h"
 #include "window/dialog/ComponentAddDialog.h"
@@ -159,6 +160,22 @@ using namespace jasperengine::editor::test;
         }
         EXPECT_EQ(settings, defaults);
         EXPECT_EQ(DeviceOverrides::format(DeviceOverride::SimulationDistance, 0.5f), "0.5");
+    }
+
+    // The line under the component's own distance: what the tiers that change it leave of it
+    TEST(InspectorSimulationCulling, SaysTheDistancePerTier) {
+        DeviceSettings settings;
+        EXPECT_EQ(simulationDistancePerTier(settings, 64.0f), "") << "no cell, no line";
+        settings.tier(DevicePlatformGroup::Mobile, DeviceTier::High).set(DeviceOverride::RenderScale, 0.5f);
+        EXPECT_EQ(simulationDistancePerTier(settings, 64.0f), "") << "another cell";
+        settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).set(DeviceOverride::SimulationDistance, 0.6f);
+        settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Medium).set(DeviceOverride::SimulationDistance, 0.8f);
+        const std::string mobile = std::string(DeviceNames::groupLabel(DevicePlatformGroup::Mobile)) + ": Low 38.4 m, Medium 51.2 m";
+        EXPECT_EQ(simulationDistancePerTier(settings, 64.0f), mobile);
+        settings.tier(DevicePlatformGroup::Web, DeviceTier::Low).set(DeviceOverride::SimulationDistance, 0.25f);
+        const std::string both = simulationDistancePerTier(settings, 64.0f);
+        EXPECT_NE(both.find(mobile), std::string::npos) << both;
+        EXPECT_NE(both.find(std::string(DeviceNames::groupLabel(DevicePlatformGroup::Web)) + ": Low 16 m"), std::string::npos) << both;
     }
 
 }

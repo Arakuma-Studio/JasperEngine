@@ -190,12 +190,18 @@ std::shared_ptr<TitleArtLive> TitleArtRuntime::create(const std::string& titlePa
 
 namespace {
 
-    // S83's tier on this device: S56's platform group and tier (the editor's Game view simulation
-    // sets both). S86's tier is tierFor's, set by the caller (TitleArtSystem) with the component's
+    // The Device Tiers table's Title Art Quality for this device; none: the platform's and the project's
+    std::optional<DeviceTier> automaticTitleTier(){
+        const std::optional<int> cell = QualityResolver::automaticChoice(DeviceOverride::TitleArtQuality);
+        return cell ? std::optional<DeviceTier>((DeviceTier)*cell) : std::nullopt;
+    }
+
+    // S83's tier on this device: S56's platform group and that quality (the editor's Game view
+    // simulation sets both). S86's tier is tierFor's, set by the caller (TitleArtSystem) with the component's
     // Quality Tier
     TitleArtLiveState withTiers(const TitleArtLiveState& state){
         TitleArtLiveState out = state;
-        out.fxTier = (int)titleFxTierFor(TitleArtScheduler::get().settings().fullEffects[(size_t)QualityResolver::getPlatformGroup()], QualityResolver::getTier());
+        out.fxTier = (int)titleFxTierFor(TitleArtScheduler::get().settings().fullEffects[(size_t)QualityResolver::getPlatformGroup()], automaticTitleTier());
         return out;
     }
 
@@ -473,7 +479,7 @@ int TitleArtRuntime::tierFor(const TitleArtLive& live, const std::string& qualit
     // the project's Realtime 3D Quality: the build's export wrote it; the editor's settings else
     TitleTier project = (TitleTier)std::clamp(TitleArtScheduler::get().settings().realtime3DTier[platform], 1, 3);
     titleCookedProjectTier(platform, project);
-    const std::optional<DeviceTier> device = QualityResolver::getTier();
+    const std::optional<DeviceTier> device = automaticTitleTier();
     // a simulated browser or Android phone runs OpenGL ES (Android's default graphics API)
     const bool simulatedGles = target != Engine::getPlatform() && (target == Platform::Web || target == Platform::Android);
     const bool gles = simulatedGles || Engine::getGraphicBackend() == GraphicBackend::GLES3;

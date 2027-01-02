@@ -23,6 +23,7 @@ namespace jasperengine {
     class Scene;
     enum class Platform;
     struct DeviceDetectionSettings;
+    struct DeviceSettings;
     struct DeviceSimulation;
 }
 
@@ -92,6 +93,11 @@ namespace jasperengine::editor {
 
     // The project's rules for which device gets which tier (Project Settings > Quality > Device Detection)
     const DeviceDetectionSettings& projectDeviceDetection(const Project& project);
+
+    // What the Device Tiers table makes of a Simulation Culling distance (m), one line a platform family with a
+    // Simulation Distance cell: "Mobile: Low 38.4 m, Medium 51.2 m". Empty without one
+    std::string simulationDistancePerTier(const DeviceSettings& settings, float distance);
+    std::string simulationDistancePerTier(const Project& project, float distance);
 
     // What no simulation on this computer shows: said wherever the differences are
     const char* deviceNotShownText();

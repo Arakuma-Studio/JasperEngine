@@ -320,7 +320,7 @@ cube texture, so a game loads it instead of rendering six faces when the level s
 Meshes that are not baked receivers (skinned and morphed characters, vertex-animated meshes,
 instanced meshes, foliage, terrain, contributors without lightmap UVs, a receiver that moved) still
 get the static shadows of a baked Mixed light: the bake stores a small depth map per light (a depth
-tile), and they compare against it, once on the Low tier and four times blended from Medium up.
+tile), and they compare against it, once at Lighting Quality Low (Android and iOS with Platform Defaults per platform) and four times blended above it.
 
 Their own shadows on the baked world come from **Dynamic Shadows**: a baked light with it on takes a
 shadow map slot only while a shadow-casting mesh that is not a contributor is in its range, and that

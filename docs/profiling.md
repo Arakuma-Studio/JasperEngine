@@ -121,9 +121,9 @@ arithmetic. The line fills in when the measurement ends and again after you save
   **Add From Device** adds the GPU of the last phone a build ran on. A game started with Build And Run or
   `run_build` names its phone's GPU, and `run_build` returns it as `gpu {name, core, tier}`; `core` is what
   the compiler calls it, `null` for a GPU that is not a Mali or that it does not measure.
-- **The main GPU decides the device tier**, and the tier what is drawn: a Low device lights by object
-  lists, and with the Recommended cuts of **Project Settings > Quality > Device Tiers** it also draws 3D at
-  half resolution and has no SSAO or volumetric fog. The tooltip says it: "as an Android Low device draws
+- **The main GPU decides the device tier**, and the tier what is drawn: with the Recommended cuts of
+  **Project Settings > Quality > Device Tiers** a Low device lights by object lists, draws 3D at half
+  resolution and has no SSAO or volumetric fog. The tooltip says it: "as an Android Low device draws
   it (Mali-G57)". The tier is found by its GPU alone, where a game also looks at the
   phone's memory if it does not know the GPU; a **Forced Tier** for mobile wins over it, and so does the
   tier Play simulates. The other GPUs are measured on the same shaders: the tooltip names those of

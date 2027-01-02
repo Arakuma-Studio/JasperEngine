@@ -73,7 +73,7 @@ RenderSystem::LightingVariants RenderSystem::resolveLightingVariants() const{
     variants.tiled = hasLights && localLights && LightingTiers::usesTiledLights();
     variants.capsules = hasLights && hasShadows && shadowedSun && scene->isCapsuleShadowsEnabled() &&
                         scene->getComponentArray<CapsuleShadowCasterComponent>()->size() > 0;
-    variants.contact = hasLights && hasShadows && contactLight && LightingTiers::contactShadowDivisor(LightingTiers::getTier()) > 0;
+    variants.contact = hasLights && hasShadows && contactLight && LightingTiers::contactShadowDivisor() > 0;
     return variants;
 }
 
@@ -83,7 +83,7 @@ void RenderSystem::updateLightingFeatures(){
     lighting.oitDrawsCounting = 0;
     lighting.tier = LightingTiers::getTier();
     LightingTiers::tileGrid(lighting.tier, lighting.tileColumns, lighting.tileRows);
-    lighting.contactDivisor = LightingTiers::contactShadowDivisor(lighting.tier);
+    lighting.contactDivisor = LightingTiers::contactShadowDivisor();
     const auto [tiled, capsules, contact] = resolveLightingVariants();
 
     // a camera asking for Order Independent where the device cannot draws Sorted (warned once)

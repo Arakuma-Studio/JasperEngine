@@ -490,8 +490,8 @@ namespace {
                 }
             }
         }
-        // S57: the device tier decides Light Mode Automatic (Per Object on Low) and contact shadows
-        // (off on Low) at run time, so both states of each ship
+        // S57: the platform and the device tier's cells decide Light Mode Automatic (Per Object on Low)
+        // and contact shadows (Off) at run time, so both states of each ship
         {
             const size_t tiered = environments.size();
             for (size_t e = 0; e < tiered; e++){

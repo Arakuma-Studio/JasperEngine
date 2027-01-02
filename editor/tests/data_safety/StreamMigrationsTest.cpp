@@ -13,6 +13,7 @@
 #include "support/EditorTestSupport.h"
 #include "component/TextComponent.h"
 #include "device/DeviceSettings.h"
+#include "render/LightingTiers.h"
 #include "mcp/McpValues.h"
 #include "model/ModelImportSettings.h"
 #include "reflect/Reflect.h"
@@ -22,6 +23,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -479,7 +481,7 @@ TEST(StreamMigrations, ProjectV1KeepsPerspectiveSort){
     EXPECT_TRUE(SortingLayers::transparencySortModeFromToken(root["transparencySortMode"].as<std::string>(), mode));
     EXPECT_EQ(mode, TransparencySortMode::PERSPECTIVE);
     EXPECT_EQ(root["sortingLayers"].size(), 2u);
-    EXPECT_EQ(result.log.lines.size(), 3u) << "the sort mode, the submesh order and the device tiers";
+    EXPECT_EQ(result.log.lines.size(), 4u) << "the sort mode, the submesh order, the device tiers and, 4 -> 5, their cells";
     ASSERT_TRUE(root["mesh"]["fbxSubmeshOrder"]);
     ModelProjectSettings meshSettings;
     decodeModelProjectSettings(root["mesh"], meshSettings);
@@ -507,12 +509,10 @@ TEST(StreamMigrations, ProjectV1KeepsPerspectiveSort){
 // mean the same, the ones it left out are off now, and the load says so
 TEST(StreamMigrations, ProjectV2KeepsItsOwnDeviceCells){
     YAML::Node root = YAML::LoadFile(jasperengine::editor::test::fixture("migrations/project-v2-device-tiers.yaml").string());
-    const std::string device = YAML::Dump(root["device"]);
     const MigrationResult result = StreamMigrations::migrate(DocumentKind::Project, root);
     EXPECT_EQ(result.versionRead, 2);
     EXPECT_EQ(root["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Project));
-    EXPECT_EQ(YAML::Dump(root["device"]), device) << "nothing to convert";
-    ASSERT_EQ(result.log.lines.size(), 1u);
+    ASSERT_EQ(result.log.lines.size(), 2u) << "2 -> 3 and 4 -> 5";
     EXPECT_NE(result.log.lines[0].find("Device Tiers"), std::string::npos) << result.log.lines[0];
 
     DeviceSettings settings;
@@ -577,7 +577,7 @@ TEST(StreamMigrations, ProjectV3RaisesATiersRenderScale){
     YAML::Node root = YAML::LoadFile(jasperengine::editor::test::fixture("migrations/project-v3-render-scale.yaml").string());
     const MigrationResult result = StreamMigrations::migrate(DocumentKind::Project, root);
     EXPECT_EQ(result.versionRead, 3);
-    ASSERT_EQ(result.log.lines.size(), 1u) << "Medium's 0.75 is kept, Desktop has none";
+    ASSERT_EQ(result.log.lines.size(), 2u) << "Medium's 0.75 is kept, Desktop has none; then 4 -> 5";
     for (const char* part : {"mobile low", "raised to 0.5", "count from now on"})
         EXPECT_NE(result.log.lines[0].find(part), std::string::npos) << part << " in " << result.log.lines[0];
 
@@ -594,6 +594,67 @@ TEST(StreamMigrations, ProjectV3RaisesATiersRenderScale){
                                     ", device: {tiers: {mobile: {low: {render_scale: 0.3}}}}}");
     EXPECT_FALSE(StreamMigrations::migrate(DocumentKind::Project, current).migrated());
     EXPECT_FLOAT_EQ(current["device"]["tiers"]["mobile"]["low"]["render_scale"].as<float>(), 0.3f);
+}
+
+// Format 5: the lighting, contact shadows, Visual Effects and Title Art left the device's tier. An older
+// project draws each of them at least as well as before, on every platform and tier, and exactly as well
+// where the tier drew better than the platform's default
+TEST(StreamMigrations, ProjectV4ToV5LowersNoDevice){
+    struct PlatformRow { const char* name; int engine; DevicePlatformGroup group; int lighting; int title; };
+    // Engine::Platform's order; the defaults format 4 knew (0 low, 1 medium, 2 high)
+    const PlatformRow platforms[] = {
+        {"macos", 0, DevicePlatformGroup::Desktop, 2, 2}, {"ios", 1, DevicePlatformGroup::Mobile, 0, 1},
+        {"web", 2, DevicePlatformGroup::Web, 1, 0},       {"android", 3, DevicePlatformGroup::Mobile, 0, 0},
+        {"linux", 4, DevicePlatformGroup::Desktop, 2, 2}, {"windows", 5, DevicePlatformGroup::Desktop, 2, 2}};
+    const std::string saved = YAML::Dump(YAML::LoadFile(jasperengine::editor::test::fixture("migrations/project-v4-device-quality.yaml").string()));
+    const struct { std::string yaml; std::map<std::string, int> title; } projects[] = {
+        {"{formatVersion: 4, name: Default}", {}},
+        {"{formatVersion: 4, name: Own, device: {tiers: {mobile: {high: {render_scale: 0.9}}}}, "
+         "titleArt: {realtime3DQuality: {android: high, linux: low, web: medium}}}", {{"android", 2}, {"linux", 0}, {"web", 1}}},
+        {saved, {{"android", 1}}},
+    };
+    for (const auto& project : projects){
+        YAML::Node root = YAML::Load(project.yaml);
+        SCOPED_TRACE(root["name"].as<std::string>());
+        const MigrationResult result = StreamMigrations::migrate(DocumentKind::Project, root);
+        EXPECT_EQ(result.versionRead, 4);
+        ASSERT_EQ(result.log.lines.size(), 1u);
+        EXPECT_NE(result.log.lines[0].find("Device Tiers now holds"), std::string::npos) << result.log.lines[0];
+        DeviceSettings settings;
+        std::string error;
+        ASSERT_TRUE(DeviceSettings::fromJson(mcp::McpValues::yamlToJson(root["device"]).dump(), settings, error)) << error;
+        for (const PlatformRow& platform : platforms){
+            const auto own = project.title.find(platform.name);
+            const int title = own != project.title.end() ? own->second : platform.title;
+            for (int t = 0; t < DEVICE_TIER_COUNT; t++){
+                SCOPED_TRACE(std::string(platform.name) + " " + DeviceNames::tier((DeviceTier)t));
+                const DeviceTierOverrides& cells = settings.tier(platform.group, (DeviceTier)t);
+                const auto now = [&cells](DeviceOverride field, int platformDefault){
+                    return cells.get(field) ? (int)*cells.get(field) : platformDefault;
+                };
+                // before: the tier itself, whatever the platform
+                const int before = std::min(t, 2);
+                EXPECT_EQ((int)LightingTiers::defaultTier(platform.engine), platform.lighting);
+                EXPECT_EQ(now(DeviceOverride::LightingQuality, platform.lighting), std::max(before, platform.lighting));
+                EXPECT_EQ(now(DeviceOverride::ContactShadows, platform.lighting), std::max(before, platform.lighting));
+                EXPECT_GE(now(DeviceOverride::TitleArtQuality, title), before);
+                EXPECT_FALSE(cells.get(DeviceOverride::VfxQuality).has_value()) << "Live is the best one";
+            }
+        }
+        EXPECT_TRUE(settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).empty()) << "nothing is written for a weak device";
+    }
+    // its own cells stay beside them
+    YAML::Node own = YAML::Load(projects[1].yaml);
+    StreamMigrations::migrate(DocumentKind::Project, own);
+    EXPECT_FLOAT_EQ(own["device"]["tiers"]["mobile"]["high"]["render_scale"].as<float>(), 0.9f);
+    EXPECT_EQ(own["device"]["tiers"]["mobile"]["high"]["lighting_quality"].as<int>(), 2);
+    // platforms that share one default want no difference between devices
+    YAML::Node equal = YAML::Load("{formatVersion: 4, name: Equal, platformDefaults: equal}");
+    StreamMigrations::migrate(DocumentKind::Project, equal);
+    EXPECT_FALSE(equal["device"].IsDefined());
+    YAML::Node perPlatform = YAML::Load("{formatVersion: 4, name: PerPlatform, platformDefaults: per_platform}");
+    StreamMigrations::migrate(DocumentKind::Project, perPlatform);
+    EXPECT_TRUE(perPlatform["device"].IsDefined()) << "only Equal wants no difference";
 }
 
 TEST(StreamMigrations, SceneV9ToV10KeepsTheCameraRenderMode){

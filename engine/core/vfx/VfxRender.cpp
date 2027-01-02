@@ -422,7 +422,7 @@ uint32_t vfx::documentScreenFeatures(const VfxDocument& document){
 }
 
 void vfx::collectShaderKeys(const VfxDocument& document, bool postColor, std::set<ShaderKey>& keys, bool currentBake){
-    // R37: Render Mode Baked (or Auto on the Low tier) draws the bake's quad, two cells mixed
+    // R37: Render Mode Baked (or Auto where the device tier's Visual Effects cell says Baked) draws the bake's quad, two cells mixed
     if (currentBake)
         keys.insert(shaderKeyOf(DrawKind::Card, CardFeature_FrameBlend, postColor));
     for (const auto& entry : document.layers){
