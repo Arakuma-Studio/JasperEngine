@@ -295,6 +295,27 @@ async def test_set_properties_atomic(ed: Editor):
     ed.check_eq(len((await ed.call("get_undo_history", scene=sid, scope="scene"))["entries"]), steps + 1, "one step")
     await ed.call("undo", scene=sid)
     ed.check_eq(await value(ed, sid, volume, "voxelvolume", "enabled"), True)
+    # also what only the editor or a tool of its own sets. Another value of it refuses the whole call
+    steps = lambda: ed.call("get_undo_history", scene=sid, scope="scene")
+    spin = (await ed.call("create_script", kind="lua", name="AsReadProbe", content="return { properties = {} }\n"))["path"]
+    for component, prop, other in (("sprite", "frameName", "no such frame"), ("layoutgroup", "numBoxes", 3),
+                                   ("script", "scripts", [{"path": "x.lua"}]), ("tilemaplayer", "valueTable", [{"name": "x"}])):
+        owner = await create(ed, sid, component, position=[1, 0, 0])
+        if component == "script":
+            await ed.call("attach_script", scene=sid, entity=owner, path=spin)
+        else:
+            await ed.call("add_component", scene=sid, entity=owner, component=component)
+        read = {prop: await value(ed, sid, owner, component, prop)}
+        before = (await steps())["entries"]
+        given = await ed.call_raw("set_properties", {"scene": sid, "entity": owner, "values": {component: read}})
+        ed.check(not given.is_error and "(no change, no undo step)" in given.text, f"{component} {read}: {given.text[:300]}")
+        await ed.check_error("set_properties", scene=sid, entity=owner, values={"transform": {"position": [5, 5, 5]}, component: {prop: other}})
+        ed.check_eq(await value(ed, sid, owner, "transform", "position"), [1, 0, 0], f"{component}.{prop} refuses the whole call")
+        ed.check_eq((await steps())["entries"], before, "no undo step")
+        await ed.call("set_properties", scene=sid, entity=owner, values={"transform": {"position": [5, 5, 5]}, component: read})
+        ed.check_eq(await value(ed, sid, owner, "transform", "position"), [5, 5, 5], f"{component}.{prop} as read beside a change")
+        ed.check_eq(len((await steps())["entries"]), len(before) + 1, "one undo step")
+        ed.check_eq(await value(ed, sid, owner, component, prop), read[prop])
 
 
 async def test_components(ed: Editor):

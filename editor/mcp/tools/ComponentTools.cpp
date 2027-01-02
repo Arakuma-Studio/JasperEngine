@@ -712,7 +712,10 @@ void setPropertiesTool(const CallPtr& call) {
     }
     // aliases renamed (with a warning), read-only fields and values outside a hard range refused (S08 R26)
     std::vector<std::string> warnings;
-    if (!McpValues::checkReflectedChanges(changes, warnings, error)) {
+    const auto asRead = [&](const McpValues::Change& change) {
+        return std::all_of(entities.begin(), entities.end(), [&](Entity entity) { return McpValues::isAsRead(project, scene, entity, change, changes); });
+    };
+    if (!McpValues::checkReflectedChanges(changes, warnings, error, asRead)) {
         call->fail(error);
         return;
     }

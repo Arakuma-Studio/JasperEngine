@@ -4909,9 +4909,45 @@ namespace {
         return "at most " + numberText(field.max);
     }
 
+    const DedicatedToolRoute* dedicatedToolRoute(const McpValues::Change& change) {
+        const auto routed = std::find_if(std::begin(kDedicatedToolRoutes), std::end(kDedicatedToolRoutes), [&](const DedicatedToolRoute& r) {
+            return r.component == change.component && change.property == r.property;
+        });
+        return routed == std::end(kDedicatedToolRoutes) ? nullptr : routed;
+    }
+
+    bool isReadOnlyField(const reflect::FieldDesc& field) {
+        return (field.flags & (reflect::ReadOnly | reflect::NoMcpWrite | reflect::Derived)) != 0;
+    }
+
+    // set_properties refuses another value of it (checkReflectedChanges)
+    bool isSetElsewhere(const McpValues::Change& change) {
+        const reflect::ComponentDesc* desc = reflect::find(change.component);
+        const reflect::FieldDesc* field = desc ? reflect::findField(*desc, change.property) : nullptr;
+        return field && (dedicatedToolRoute(change) || isReadOnlyField(*field));
+    }
+
 }
 
-bool McpValues::checkReflectedChanges(std::vector<Change>& changes, std::vector<std::string>& warnings, std::string& error) {
+bool McpValues::isAsRead(Project* project, SceneProject* scene, Entity entity, const Change& change, const std::vector<Change>& changes) {
+    if (change.op != "set" || !McpRefs::hasComponent(scene, entity, change.component) ||
+        std::count_if(changes.begin(), changes.end(), [&](const Change& c) { return c.component == change.component && c.property == change.property; }) != 1) {
+        return false;
+    }
+    ReadContext context;
+    context.project = project;
+    context.scene = scene;
+    context.entity = entity;
+    context.component = change.component;
+    const PropertyData property = Catalog::findProperty(scene->scene, entity, change.component, change.property);
+    if (property.ref && readProperty(context, change.property, property) == change.value) return true;
+    bool found = false;
+    const Json stored = readYamlProperty(context, change.property, found);
+    return found && stored == change.value;
+}
+
+bool McpValues::checkReflectedChanges(std::vector<Change>& changes, std::vector<std::string>& warnings, std::string& error,
+                                      const std::function<bool(const Change&)>& asRead) {
     for (Change& change : changes) {
         const reflect::ComponentDesc* desc = reflect::find(change.component);
         if (!desc) continue;
@@ -4926,14 +4962,13 @@ bool McpValues::checkReflectedChanges(std::vector<Change>& changes, std::vector<
                 change.property = canonical;
             }
         }
-        const auto routed = std::find_if(std::begin(kDedicatedToolRoutes), std::end(kDedicatedToolRoutes), [&](const DedicatedToolRoute& r) {
-            return r.component == change.component && change.property == r.property;
-        });
-        if (routed != std::end(kDedicatedToolRoutes)) {
+        const DedicatedToolRoute* routed = dedicatedToolRoute(change);
+        if ((routed || isReadOnlyField(*field)) && asRead && asRead(change)) continue;
+        if (routed) {
             error = component + "." + change.property + " is not set here: " + routed->route + ".";
             return false;
         }
-        if (field->flags & (reflect::ReadOnly | reflect::NoMcpWrite | reflect::Derived)) {
+        if (isReadOnlyField(*field)) {
             error = component + "." + change.property + " is read-only: the editor sets it.";
             return false;
         }
@@ -5142,15 +5177,6 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
             readCtx.scene = scene;
             readCtx.entity = entity;
             readCtx.component = component;
-            // What get_entity returns of a property, given back as the call's only change of it: no change, also of
-            // one that cannot be set (a UI camera's type) or that has no key while it is empty
-            auto givenAsRead = [&](const std::string& name, const PropertyData& property, const Json& value) {
-                if (std::count_if(changes.begin(), changes.end(), [&](const Change& c) { return c.component == component && c.property == name; }) != 1) return false;
-                if (property.ref && readProperty(readCtx, name, property) == value) return true;
-                bool found = false;
-                const Json stored = readYamlProperty(readCtx, name, found);
-                return found && stored == value;
-            };
             // a shader set by this call: the values after it follow its manifest
             std::map<std::string, std::string> pendingShaders; // property prefix -> shader
             for (const Change& change : changes) {
@@ -5241,6 +5267,7 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                     entryKeys[entryCollection].insert(entryKey);
                     continue;
                 }
+                if (isSetElsewhere(change) && isAsRead(project, scene, entity, change, changes)) continue;
                 // (a set writes: one past the last element appends it)
                 const PropertyData property = Catalog::findProperty(scene->scene, entity, component, change.property, change.op == "set");
                 const bool typedProperty = property.ref && change.op == "set" &&
@@ -5269,7 +5296,7 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                     Command* cmd = buildPropertyCommand(project, scene->id, entity, component, change.property, property, change.value, why,
                                                         nullptr, pendingShaderFor(change.property));
                     if (!cmd) {
-                        if (givenAsRead(change.property, property, change.value)) continue;
+                        if (isAsRead(project, scene, entity, change, changes)) continue;
                         error = componentLabel + "." + change.property + " on " + label + ": " + why;
                         return false;
                     }
@@ -5279,7 +5306,7 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                 const bool known = property.ref && property.type == PropertyType::Custom;
                 bool stored = false;
                 if (known && change.op == "set") readYamlProperty(readCtx, change.property, stored);
-                if (known && change.op == "set" && !stored && givenAsRead(change.property, property, change.value)) continue;
+                if (known && change.op == "set" && !stored && isAsRead(project, scene, entity, change, changes)) continue;
                 yamlEdits.push_back({change.property, change.op, change.value, change.index, known});
             }
             for (const auto& [collectionName, value] : entryEdits) {
