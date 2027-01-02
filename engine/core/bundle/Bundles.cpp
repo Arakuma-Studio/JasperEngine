@@ -12,6 +12,7 @@
 #include "BundleSession.h"
 #include "Log.h"
 #include "io/watch/FileWatcher.h"
+#include "io/watch/SharedFileReader.h"
 #include "jobs/JobSystem.h"
 #include "script/LuaBinding.h"
 #include "thread/GameCallbacks.h"
@@ -20,9 +21,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <fstream>
 #include <map>
-#include <iterator>
 #include <system_error>
 
 using namespace jasperengine;
@@ -181,13 +180,6 @@ namespace {
         MainThreadQueue::post([callback, result]() {
             if (callback) callback(result);
         });
-    }
-
-    bool bundlesReadFile(const std::filesystem::path& path, std::vector<uint8_t>& out) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        return !in.bad();
     }
 
     // what a file of data://bundles/ is for Bundles.compare: in use, waiting, or refused and why
@@ -407,7 +399,7 @@ BundleError Bundles::compareFile(const std::string& path, std::vector<BundleComp
     std::filesystem::path file;
     std::vector<uint8_t> bytes;
     if (!bundle::sessionDataFile(*session, path, file)) return {"not_in_bundle_directory", "Bundles.compare reads a catalog of data:// ('" + path + "' is not one)"};
-    if (!bundlesReadFile(file, bytes)) return {bundle::kCorrupt, "the catalog " + path + " cannot be read: download it again"};
+    if (!SharedFileReader::readAll(file, bytes)) return {bundle::kCorrupt, "the catalog " + path + " cannot be read: download it again"};
     return compare(bytes, rows);
 }
 

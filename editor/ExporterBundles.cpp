@@ -32,6 +32,7 @@
 #include "asset/Guid.h"
 #include "cook/BuildReport.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 #include "model/ModelImportSettings.h"
 #include "platform/AndroidPackager.h"
 #include "pool/ShaderPool.h"
@@ -50,25 +51,13 @@
 
 #include <algorithm>
 #include <cstring>
-#include <fstream>
 #include <future>
-#include <iterator>
-#include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
 namespace fs = std::filesystem;
 
 namespace {
-
-    bool bundleExportReadText(const fs::path& path, std::string& out) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        std::ostringstream text;
-        text << in.rdbuf();
-        out = text.str();
-        return !in.bad();
-    }
 
     bool bundleExportWrite(const fs::path& path, const std::string& text, std::string& error) {
         const io::WriteResult written = io::writeFileAtomic(path, text);
@@ -174,7 +163,7 @@ bool editor::Exporter::cookBundle(const BundlePlan& plan, const std::string& nam
         std::error_code fileError;
         if (!it->is_regular_file(fileError) || it->path().extension() != ".lua") continue;
         std::string text;
-        if (!bundleExportReadText(it->path(), text)) {
+        if (!SharedFileReader::readAll(it->path(), text)) {
             setError("Bundle '" + name + "': cannot read " + FileUtils::pathToGenericUtf8(it->path()));
             return false;
         }

@@ -12,6 +12,7 @@
 #include "bundle/BundleExport.h"
 #include "bundle/BundleSigning.h"
 #include "export/AssetStripping.h"
+#include "io/watch/SharedFileReader.h"
 #include "support/PosixCompat.h"
 #include "support/TestTempDir.h"
 
@@ -226,6 +227,15 @@ TEST(BundleExportTest, CatalogUpdateReplacesItsEntryAndKeepsTheOthers) {
     ASSERT_EQ(read.catalog.entries.size(), 2u);
     EXPECT_EQ(read.catalog.entries[0].stamp, 2000);
     EXPECT_EQ(read.catalog.entries[1].name, "bonus");
+
+    // one that cannot be read stays, with the bundles it lists, and the export fails with the reason
+    const std::vector<uint8_t> before = readBytes(file);
+    setReadFaultInjector([](const fs::path& path, uint64_t offset) { return path.extension() == ".jcatalog" && offset > 0; });
+    EXPECT_FALSE(bundles::updateCatalog(file, target, b, key, {key.publicKey}, nullptr, warning, error));
+    setReadFaultInjector(nullptr);
+    EXPECT_NE(error.find("bundles-linux-glcore.jcatalog cannot be read"), std::string::npos) << error;
+    EXPECT_TRUE(warning.empty()) << warning;
+    EXPECT_EQ(readBytes(file), before);
 
     // a catalog the project's keys do not verify is replaced, with a warning
     const BundleSigningKey stranger = testKey(4);
