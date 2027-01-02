@@ -8,6 +8,7 @@
 
 #include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
+#include "SymlinkSupport.h"
 
 #include "Exporter.h"
 #include "export/ExportFiles.h"
@@ -274,6 +275,52 @@ TEST(AndroidProject, DevelopmentManifestDeclaresInternet) {
         ASSERT_TRUE(ExporterTestAccess::writeAndroidProjectSettings(exporter, project.get(), target, error, development)) << error;
         const std::string manifest = TestTempDir::read(target / "workspaces" / "androidstudio" / "app" / "src" / "main" / "AndroidManifest.xml");
         EXPECT_EQ(manifest.find("android.permission.INTERNET") != std::string::npos, development) << manifest;
+    }
+}
+
+// What the code of an earlier export's folder uses is not the game's: a source export holds the whole engine, so a
+// link to one gave the game VIBRATE, ACCESS_NETWORK_STATE and, by the template's route, INTERNET (red before). The
+// same code anywhere else the game's code comes from counts, in a folder that only looks like an export too
+TEST(AndroidProject, AnEarlierExportsCodeAddsNoPermission) {
+    const std::vector<std::string> all = {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.VIBRATE"};
+    struct Case {
+        const char* name;
+        fs::path folder;          // holds the code, below the test's folder
+        const char* marker;       // the file that makes it an export ("" none)
+        const char* link;         // in the game's assets, to the folder ("" none)
+        bool component = false;   // a scene's script component uses the code
+        bool counts = false;
+    };
+    const std::vector<Case> cases = {
+        {"a linked source export", "export", "jasperengine.py", "own_export"},
+        {"a source export in the assets", "game/assets/old", "jasperengine.py", ""},
+        {"a source export in a C++ plugin folder", "game/plugins/native/cpp/old", "jasperengine.py", ""},
+        {"a built player in the assets", "game/assets/old", "content-manifest.json", ""},
+        {"a script component of a file in an export", "game/assets/old", "jasperengine.py", "", true, true},
+        {"a linked folder", "shared", "", "shared", false, true},
+        {"a folder that only looks like an export", "game/assets/old_export", "", "", false, true},
+        {"the flat C++ plugin folder", "game/plugins/native/cpp", "", "", false, true},
+        {"a drop-in plugin folder", "game/plugins/native/AdsKit/cpp", "", "", false, true},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        if (*c.link && !tests::symlinksPermitted()) continue;
+        TestTempDir dir("android-export-permissions");
+        const fs::path folder = dir / c.folder, code = folder / "platform" / "linux" / "System.cpp";
+        TestTempDir::write(code, "#include \"net/Http.h\"\nvoid f() { System::instance().vibrate(10); System::getInternetReachability(); }\n");
+        TestTempDir::write(folder / "project" / "assets" / "readme.txt", "assets");
+        if (*c.marker) TestTempDir::write(folder / c.marker, "#");
+        TestTempDir::write(dir / "game/plugins/native/AdsKit/plugin.yaml", "version: 1\nname: AdsKit\n");
+        auto project = androidIconsProjectIn(dir / "game");
+        if (*c.link) fs::create_directory_symlink(folder, dir / "game" / "assets" / c.link);
+        if (c.component) {
+            project->getScenes().emplace_back();
+            project->getScenes().back().cppScripts.push_back({code, {}, "System", {}});
+        }
+        const AndroidProjectSettings& android = project->settings().getAndroidProjectSettings();
+        const std::vector<std::string> names = Exporter::androidManifestPermissions(*project, android, false, project->getProjectPath(),
+                                                                                    Exporter::webSourceRoots(project.get()), false);
+        EXPECT_EQ(names, c.counts ? all : std::vector<std::string>());
     }
 }
 

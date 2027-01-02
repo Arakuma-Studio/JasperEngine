@@ -41,8 +41,11 @@ namespace jasperengine::editor {
         // Scans these files (relative to `root`; only .lua, HTML documents and C++ sources are read)
         static std::vector<Use> scanFiles(const std::filesystem::path& root, std::vector<std::filesystem::path> files,
                                           const std::vector<Feature>& features);
-        // The files under `dir` (relative to `root`) that scan() would read
-        static void collect(const std::filesystem::path& root, const std::filesystem::path& dir, std::vector<std::filesystem::path>& files);
+        // The files under `dir` (relative to `root`) that scan() would read. With the project's
+        // `appName`, a folder below `dir` an export made is left out, as the builds leave it out
+        // (exportfiles::exportFolderMarker): a source export's holds the whole engine, which uses everything
+        static void collect(const std::filesystem::path& root, const std::filesystem::path& dir, std::vector<std::filesystem::path>& files,
+                            const std::string& appName = {});
 
         // The Lua of an HTML document's <script type="text/lua"> elements, one after the other
         static std::string luaOfHtml(const std::string& html);
