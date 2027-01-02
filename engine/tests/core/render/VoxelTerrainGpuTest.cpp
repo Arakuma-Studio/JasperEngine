@@ -52,9 +52,10 @@ namespace {
             setBlendMap(0, [](float, float) { return TerrainGpuColor{255, 0, 0, 255}; });
         }
 
-        bool caveMouth(VoxelQuality quality, const std::string& name) {
-            if (!terrain) ground();
+        // its slot draws this image; empty: it is the terrain's layer
+        std::string slotImage;
 
+        void addVolume(VoxelQuality quality, const std::string& name) {
             GeneratorDesc generator;
             generator.kind = "terrain";
             VolumeDesc desc;
@@ -77,11 +78,20 @@ namespace {
             component.focus = camera.getEntity();
             VoxelMaterialSlot slot;
             slot.name = "ground";
-            slot.linkedTerrainLayer = 0;
+            if (slotImage.empty()) slot.linkedTerrainLayer = 0;
+            else slot.layer.colorTexture = Texture(slotImage);
             component.materialSlots.push_back(slot);
             scene.addComponent<VoxelVolumeComponent>(owner, component);
-            if (!settled()) return false;
+        }
 
+        bool caveMouth(VoxelQuality quality, const std::string& name) {
+            if (!terrain) ground();
+            addVolume(quality, name);
+            return settled() && digMouth() && settled();
+        }
+
+        // (a volume that follows the terrain has no chunk to draw before its first edit)
+        bool digMouth() {
             EditOp mouth;
             mouth.kind = EditKind::Dig;
             mouth.shape.kind = ShapeKind::Sphere;
@@ -92,7 +102,7 @@ namespace {
                 std::printf("[gpu] the mouth's edit failed: %s\n", editErrorCode(dug.error));
                 return false;
             }
-            return settled();
+            return true;
         }
 
         bool settled() {
@@ -243,6 +253,33 @@ TEST_F(VoxelTerrainGpu, SeamColourStepLow) {
     JASPER_REQUIRE_GPU();
     // Low reads near only (R51), as T3's Low terrain does (T3 R1)
     expectSeamMatches(VoxelQuality::Low, TerrainQualitySetting::LOW, "mem://gpu-seam-low");
+}
+
+// #1365: a volume's own images are decoded on a job, as a terrain's are; its chunks wait for them
+TEST_F(VoxelTerrainGpu, AVolumesLayersLoadOnAJob) {
+    JASPER_REQUIRE_GPU();
+    ground();
+    ASSERT_TRUE(settled());
+    HeldLayers held("heldcave");
+    slotImage = writeColorMap("heldcave", 150, 90, 60);
+    const auto chunksLoaded = [&]() {
+        auto meshes = scene.getComponentArray<MeshComponent>();
+        for (size_t i = 0; i < meshes->size(); i++) {
+            const MeshComponent& mesh = meshes->getComponentFromIndex(i);
+            if (mesh.voxelOwner != NULL_ENTITY && mesh.loaded) return true;
+        }
+        return false;
+    };
+    addVolume(VoxelQuality::High, "mem://gpu-held-layers");
+    ASSERT_TRUE(settled());
+    ASSERT_TRUE(digMouth());
+    ASSERT_TRUE(GpuEnvironment::runFrames([&]() { return held.reached() || chunksLoaded(); }, 600));
+    GpuEnvironment::drawFrames(3);
+    EXPECT_FALSE(chunksLoaded()) << "a frame decoded the layers itself";
+    EXPECT_FALSE(scene.getSystem<RenderSystem>()->isAllLoaded());
+    held.release();
+    ASSERT_TRUE(settled());
+    EXPECT_TRUE(chunksLoaded());
 }
 
 }  // namespace VoxelTerrainGpuTest_cpp

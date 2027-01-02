@@ -127,6 +127,7 @@
 {"includes/lights.glsl", 0xb9702a8de5e7e742ull},
 {"includes/lights.glsl", 0xbcaf11f0609caef4ull},
 {"includes/lights.glsl", 0xc084b08fa10f9554ull},
+{"includes/lights.glsl", 0xc2f7e496193b1e09ull},
 {"includes/lights.glsl", 0xc6d3af651b3b1aefull},
 {"includes/lights.glsl", 0xc73662a9c96c2b0bull},
 {"includes/lights.glsl", 0xcd996841098c51e2ull},

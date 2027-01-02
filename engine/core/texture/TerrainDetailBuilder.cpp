@@ -5,14 +5,18 @@
 
 #include "Log.h"
 #include "io/Data.h"
-#include "render/SystemRender.h"
+#include "jobs/JobSystem.h"
+#include "pool/TextureDataPool.h"
 #include "texture/CookedTextures.h"
 #include "texture/MipChain.h"
 #include "texture/TextureData.h"
+#include "thread/ResourceProgress.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cmath>
+#include <functional>
 #include <map>
 
 using namespace jasperengine;
@@ -231,7 +235,11 @@ bool buildDetailPixels(std::span<const TerrainSurfaceLayer> layers, const Detail
     resizeSources(files, width, height);
 
     const size_t texels = static_cast<size_t>(width) * height;
-    std::vector<std::vector<MipLevel>> sliceLevels(plan.sliceKeys.size());
+    out = DetailPixels();
+    out.width = width;
+    out.height = height;
+    out.slices = static_cast<int>(plan.sliceKeys.size());
+    out.format = GpuTextureFormat::RGBA8;
     for (size_t s = 0; s < plan.sliceKeys.size(); s++) {
         const SliceSources& src = sliceSources[s];
         std::vector<uint8_t> top;
@@ -260,10 +268,11 @@ bool buildDetailPixels(std::span<const TerrainSurfaceLayer> layers, const Detail
             mipOptions.alphaWeighted = colour;
             base.pixels = std::move(top);
         }
-        sliceLevels[s].push_back(std::move(base));
-        MipChain::build(sliceLevels[s], mipOptions);
+        std::vector<MipLevel> sliceLevels;
+        sliceLevels.push_back(std::move(base));
+        MipChain::build(sliceLevels, mipOptions);
         if (src.kind == DetailSliceKind::NORMAL) {
-            for (MipLevel& level : sliceLevels[s]) {
+            for (MipLevel& level : sliceLevels) {
                 const size_t n = static_cast<size_t>(level.width) * level.height;
                 const float* v = reinterpret_cast<const float*>(level.pixels.data());
                 std::vector<uint8_t> rgba(n * 4, 0xFF);
@@ -290,37 +299,33 @@ bool buildDetailPixels(std::span<const TerrainSurfaceLayer> layers, const Detail
             heightOptions.wrap = true;
             heightOptions.channels = 1;
             MipChain::build(heightLevels, heightOptions);
-            for (size_t level = 0; level < sliceLevels[s].size() && level < heightLevels.size(); level++) {
-                const size_t n = static_cast<size_t>(sliceLevels[s][level].width) * sliceLevels[s][level].height;
+            for (size_t level = 0; level < sliceLevels.size() && level < heightLevels.size(); level++) {
+                const size_t n = static_cast<size_t>(sliceLevels[level].width) * sliceLevels[level].height;
                 for (size_t t = 0; t < n; t++) {
-                    sliceLevels[s][level].pixels[t * 4 + 3] = heightLevels[level].pixels[t];
+                    sliceLevels[level].pixels[t * 4 + 3] = heightLevels[level].pixels[t];
                 }
             }
         } else if (src.kind == DetailSliceKind::COLOR && s < layers.size() && layers[s].pbr) {
             // a PBR layer with no height map has none to bias its blend at Low: full height
-            for (MipLevel& level : sliceLevels[s]) {
+            for (MipLevel& level : sliceLevels) {
                 const size_t n = static_cast<size_t>(level.width) * level.height;
                 for (size_t t = 0; t < n; t++) {
                     level.pixels[t * 4 + 3] = 0xFF;
                 }
             }
         }
-    }
-
-    out.width = width;
-    out.height = height;
-    out.slices = static_cast<int>(plan.sliceKeys.size());
-    out.format = GpuTextureFormat::RGBA8;
-    const size_t levelCount = sliceLevels.empty() ? 0 : sliceLevels[0].size();
-    out.levels.assign(levelCount, {});
-    out.levelWidths.resize(levelCount);
-    out.levelHeights.resize(levelCount);
-    for (size_t level = 0; level < levelCount; level++) {
-        for (const std::vector<MipLevel>& slice : sliceLevels) {
-            out.levels[level].insert(out.levels[level].end(), slice[level].pixels.begin(), slice[level].pixels.end());
+        // into the array at once: the chains of every slice beside it would hold the whole array twice
+        if (s == 0) {
+            out.levels.resize(sliceLevels.size());
+            for (const MipLevel& level : sliceLevels) {
+                out.levels[out.levelWidths.size()].reserve(level.pixels.size() * plan.sliceKeys.size());
+                out.levelWidths.push_back(level.width);
+                out.levelHeights.push_back(level.height);
+            }
         }
-        out.levelWidths[level] = sliceLevels[0][level].width;
-        out.levelHeights[level] = sliceLevels[0][level].height;
+        for (size_t level = 0; level < sliceLevels.size(); level++) {
+            out.levels[level].insert(out.levels[level].end(), sliceLevels[level].pixels.begin(), sliceLevels[level].pixels.end());
+        }
     }
     return true;
 }
@@ -346,10 +351,6 @@ DetailSliceBuilder::~DetailSliceBuilder() = default;
 int DetailSliceBuilder::width() const { return state->width; }
 int DetailSliceBuilder::height() const { return state->height; }
 
-bool DetailSliceBuilder::missingFile() const {
-    return std::any_of(state->files.files.begin(), state->files.files.end(), [](auto& file) { return !file.second.getData(); });
-}
-
 void DetailSliceBuilder::setSize(int width, int height) {
     state->width = width;
     state->height = height;
@@ -365,6 +366,14 @@ void DetailSliceBuilder::buildTop(int slice, std::vector<uint8_t>& rgba) const {
             rgba[t * 4 + 3] = src.packHeight ? sourceChannel(src.height, t, 0, 0xFF) : 0xFF;
         }
     }
+}
+
+std::vector<std::string> cookedSliceKeys(const DetailPlan& plan) {
+    std::vector<std::string> keys = plan.sliceKeys;
+    const auto first = std::find_if(plan.sliceKeys.begin(), plan.sliceKeys.end(), [](const std::string& key) { return !key.empty(); });
+    if (first == plan.sliceKeys.end()) return keys;
+    std::replace(keys.begin(), keys.end(), std::string(), "white|" + *first);
+    return keys;
 }
 
 bool concatenateCookedSlices(const std::vector<CookedSlice>& slices, int skipLevels, DetailPixels& out, std::string* error) {
@@ -400,13 +409,12 @@ bool concatenateCookedSlices(const std::vector<CookedSlice>& slices, int skipLev
     return true;
 }
 
-bool loadCookedDetailArray(const DetailPlan& plan, int maxSize, DetailPixels& out) {
-    std::vector<CookedSlice> slices(plan.sliceKeys.size());
-    const TextureFormatSupport support = SystemRender::getTextureFormatSupport();
-    for (size_t s = 0; s < plan.sliceKeys.size(); s++) {
-        // an absent colour (a layer with no map) has no cook: the array stays on the raw path
+bool loadCookedDetailArray(const DetailPlan& plan, const DetailBuildOptions& options, DetailPixels& out) {
+    const std::vector<std::string> keys = cookedSliceKeys(plan);
+    std::vector<CookedSlice> slices(keys.size());
+    for (size_t s = 0; s < keys.size(); s++) {
         CookedTextureEntry entry;
-        if (plan.sliceKeys[s].empty() || !CookedTextures::find(cookedSliceIndexKey(plan.sliceKeys[s]), entry)) {
+        if (!CookedTextures::find(cookedSliceIndexKey(keys[s]), entry)) {
             return false;
         }
         Data file;
@@ -417,10 +425,10 @@ bool loadCookedDetailArray(const DetailPlan& plan, int maxSize, DetailPixels& ou
         // R16: runtime shrink skips the top levels of the chain; a device without the format decodes or
         // transcodes every slice alike (S14's fallback), so all still share one format
         uint32_t firstLevel = 0;
-        while ((std::max(entry.width, entry.height) >> firstLevel) > maxSize && static_cast<int>(firstLevel) + 1 < entry.levels) firstLevel++;
+        while ((std::max(entry.width, entry.height) >> firstLevel) > options.maxSize && static_cast<int>(firstLevel) + 1 < entry.levels) firstLevel++;
         TextureData data;
         std::string error;
-        if (!data.loadKtx2(bytes.data(), static_cast<unsigned int>(bytes.size()), firstLevel, &support, false, &error)) {
+        if (!data.loadKtx2(bytes.data(), static_cast<unsigned int>(bytes.size()), firstLevel, &options.formats, false, &error)) {
             Log::error("Terrain detail slice %s: %s", entry.file.c_str(), error.c_str());
             return false;
         }
@@ -438,6 +446,70 @@ bool loadCookedDetailArray(const DetailPlan& plan, int maxSize, DetailPixels& ou
         Log::error("Terrain detail array: %s", error.c_str());
         return false;
     }
+    return true;
+}
+
+bool makeDetailArray(std::span<const TerrainSurfaceLayer> layers, const DetailPlan& plan, const DetailBuildOptions& options, DetailPixels& out) {
+    return loadCookedDetailArray(plan, options, out) || buildDetailPixels(layers, plan, options, out);
+}
+
+struct DetailArrayLoad::Work {
+    std::vector<TerrainSurfaceLayer> layers;
+    DetailPlan plan;
+    DetailBuildOptions options;
+    DetailPixels pixels;
+    bool ok = false;
+};
+
+DetailArrayLoad::DetailArrayLoad(std::span<const TerrainSurfaceLayer> layers, const DetailPlan& plan, const DetailBuildOptions& options)
+    : work(std::make_shared<Work>()) {
+    // the paths alone: a Texture of the scene shares its pixels and its GPU texture with its copies
+    const auto path = [](const Texture& from, Texture& to) {
+        const std::string key = detailSourceKey(from);
+        if (!key.empty()) to.setPath(key);
+    };
+    work->layers.resize(layers.size());
+    for (size_t i = 0; i < layers.size(); i++) {
+        TerrainSurfaceLayer& layer = work->layers[i];
+        layer.pbr = layers[i].pbr;
+        path(layers[i].colorTexture, layer.colorTexture);
+        path(layers[i].normalTexture, layer.normalTexture);
+        path(layers[i].roughnessTexture, layer.roughnessTexture);
+        path(layers[i].metallicTexture, layer.metallicTexture);
+        path(layers[i].occlusionTexture, layer.occlusionTexture);
+        path(layers[i].heightTexture, layer.heightTexture);
+    }
+    work->plan = plan;
+    work->options = options;
+    // (the loading scene sees that something goes on: a long decode is no stalled load)
+    static std::atomic<uint64_t> serial{0};
+    progressId = std::hash<std::string>{}(plan.sliceKeys.front()) ^ (++serial * 0x9E3779B97F4A7C15ull);
+    ResourceProgress::startBuild(progressId, ResourceType::Texture, "terrain layers");
+    const auto named = std::find_if(work->layers.begin(), work->layers.end(), [](const TerrainSurfaceLayer& layer) { return !layer.colorTexture.empty(); });
+    // (and a screenshot, a recording and the ready line wait for it as for any texture)
+    TextureDataPool::beginArrayDecode(progressId, named != work->layers.end() ? named->colorTexture.getPath(0) : std::string("terrain layers"));
+    task = jobs::submit([made = work, id = progressId]() {
+        struct Done {
+            uint64_t id;
+            ~Done() {
+                TextureDataPool::endArrayDecode(id);
+                ResourceProgress::completeBuild(id);
+            }
+        } done{id};
+        TextureDataPool::holdDecodeForTests(made->plan.sliceKeys.front());
+        made->ok = makeDetailArray(made->layers, made->plan, made->options, made->pixels);
+    }, {jobs::Lane::Background, jobs::GateClass::Heavy, "terrain-layers", jobs::Tag::Asset});
+}
+
+DetailArrayLoad::~DetailArrayLoad() {
+    if (!task.cancel()) return;
+    TextureDataPool::endArrayDecode(progressId);
+    ResourceProgress::failBuild(progressId);
+}
+
+bool DetailArrayLoad::take(DetailPixels& out) {
+    if (task.status() != jobs::TaskStatus::Completed || !work->ok) return false;
+    out = std::move(work->pixels);
     return true;
 }
 

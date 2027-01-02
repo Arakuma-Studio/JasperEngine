@@ -14,6 +14,8 @@
 
 #include "Engine.h"
 #include "device/Device.h"
+#include "device/EqualDefaults.h"
+#include "device/PlatformDefaults.h"
 #include "Log.h"
 #include "render/FramebufferRender.h"
 #include "render/SystemRender.h"
@@ -64,6 +66,8 @@ int HtmlUIContext::getPreferredSampleCount(){
 }
 
 int HtmlUIContext::autoSampleCount(Platform platform){
+    if (PlatformDefaults::isEqual())
+        return equaldefaults::HTML_UI_SAMPLES;
     // phones and the web: one sample (SDF primitives and analytic clips antialias at any count,
     // and a 2.6 MP target is a quarter of the memory and bandwidth); desktop: 4
     switch (platform){

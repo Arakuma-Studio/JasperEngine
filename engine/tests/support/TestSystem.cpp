@@ -73,6 +73,7 @@ sg_swapchain TestSystem::getSokolSwapchain(){
     sg_swapchain swapchain = VulkanContext::swapchain();
 #else
     sg_swapchain swapchain = System::getSokolSwapchain();
+    swapchain.gl.framebuffer = windowFramebuffer;
 #endif
     if (swapchainInvalid)
         swapchain.invalid = true;

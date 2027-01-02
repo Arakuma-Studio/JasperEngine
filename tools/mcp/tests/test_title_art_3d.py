@@ -126,12 +126,12 @@ async def test_realtime_3d_quality_setting(ed: Editor):
     await setup(ed)
     got = (await ed.call("get_project_settings", keys=["title_art.realtime_3d_quality"]))
     text = json.dumps(got)
-    for platform, tier in (("windows", "high"), ("ios", "medium"), ("android", "low"), ("web", "low")):
-        ed.check_in(f'"{platform}": "{tier}"', text, f"the default of {platform}: {got}")
-    await ed.call("set_project_settings", values={"title_art.realtime_3d_quality": {"android": "medium"}})
-    ed.check_in('"android": "medium"', json.dumps(await ed.call("get_project_settings", keys=["title_art.realtime_3d_quality"])))
+    for platform in ("windows", "ios", "android", "web"):
+        ed.check_in(f'"{platform}": "medium"', text, f"a new project's {platform}: {got}")
+    await ed.call("set_project_settings", values={"title_art.realtime_3d_quality": {"android": "high"}})
+    ed.check_in('"android": "high"', json.dumps(await ed.call("get_project_settings", keys=["title_art.realtime_3d_quality"])))
     await ed.call("undo", scope="project")
-    ed.check_in('"android": "low"', json.dumps(await ed.call("get_project_settings", keys=["title_art.realtime_3d_quality"])), "undo")
+    ed.check_in('"android": "medium"', json.dumps(await ed.call("get_project_settings", keys=["title_art.realtime_3d_quality"])), "undo")
     bad = await ed.check_error("set_project_settings", values={"title_art.realtime_3d_quality": {"android": "ultra"}})
     ed.check_in("high, medium or low", bad)
     bad = await ed.check_error("set_project_settings", values={"title_art.realtime_3d_quality": {"psp": "low"}})
@@ -173,12 +173,14 @@ async def test_export_cooks_realtime_3d(ed: Editor):
         ed.check_eq(job["status"], "succeeded", f"the export: {job.get('message')}")
         return out
 
-    await ed.call("set_project_settings", values={"title_art.frame_budget_ms": {"desktop": 3.5}, "title_art.reference_height": 1440})
+    await ed.call("set_project_settings", values={"title_art.frame_budget_ms": {"desktop": 3.5}, "title_art.reference_height": 1440,
+                                                  "title_art.effects_quality": {"web": "full"}})
     out = await export("export-cooked3d")
     # S81 R58: the project's settings reach the build
     written = json.loads(next(out.rglob("je-titleart/settings.json")).read_text())
     ed.check_eq(written["frame_budget_ms"]["desktop"], 3.5)
     ed.check_eq(written["reference_height"], 1440)
+    ed.check_eq(written["effects_quality"], {"desktop": "mobile", "mobile": "mobile", "web": "full"})
     await ed.call("set_project_settings", values={"title_art.reference_height": 0})
     indexes = list(out.rglob("je-titleart/index.json"))
     ed.check_eq(len(indexes), 1, f"one index: {indexes}")

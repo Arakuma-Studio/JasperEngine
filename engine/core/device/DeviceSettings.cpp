@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <iterator>
 #include <utility>
 
 using namespace jasperengine;
@@ -321,7 +322,71 @@ bool DeviceSettings::operator==(const DeviceSettings& other) const{
            thermalCritical == other.thermalCritical && thermalMinRenderScale == other.thermalMinRenderScale &&
            fixedResolution == other.fixedResolution && recoverySeconds == other.recoverySeconds &&
            lowMemoryMips == other.lowMemoryMips && uploadBudgetMB == other.uploadBudgetMB &&
-           forcedTier == other.forcedTier;
+           forcedTier == other.forcedTier && detection == other.detection;
+}
+
+namespace {
+
+    struct DeviceRuleNumber {
+        const char* key;
+        int DeviceTierRule::* field;
+    };
+    const DeviceRuleNumber kDeviceRuleNumbers[] = {{"memory_from_mb", &DeviceTierRule::memoryFromMB},
+                                                   {"memory_to_mb", &DeviceTierRule::memoryToMB},
+                                                   {"cores_from", &DeviceTierRule::coresFrom},
+                                                   {"cores_to", &DeviceTierRule::coresTo}};
+
+    json deviceRuleToJson(const DeviceTierRule& rule){
+        if (!rule.unreadable.empty())
+            return json::parse(rule.unreadable, nullptr, false);
+        json out = json::object();
+        if (rule.platform != DeviceRulePlatform::Any)
+            out["platform"] = DeviceRules::platform(rule.platform);
+        if (!rule.gpu.empty())
+            out["gpu"] = rule.gpu;
+        if (!rule.vendor.empty())
+            out["vendor"] = rule.vendor;
+        for (const DeviceRuleNumber& number : kDeviceRuleNumbers)
+            if (rule.*number.field > 0)
+                out[number.key] = rule.*number.field;
+        out["tier"] = kDeviceTierNames[(size_t)rule.tier];
+        return out;
+    }
+
+    // never fails: a rule with a key or a value it does not know is kept as it was and holds for no
+    // device (a condition left out would make it hold for more devices than it says)
+    DeviceTierRule deviceRuleFromJson(const json& value){
+        DeviceTierRule rule;
+        bool ok = value.is_object() && value.contains("tier");
+        if (ok){
+            for (auto& [key, item] : value.items()){
+                const auto number = std::find_if(std::begin(kDeviceRuleNumbers), std::end(kDeviceRuleNumbers),
+                                                 [&key = key](const DeviceRuleNumber& known){ return key == known.key; });
+                if (number != std::end(kDeviceRuleNumbers)){
+                    ok = ok && item.is_number_integer() && item.get<double>() >= 0 && item.get<double>() <= DeviceRules::MAX_MEMORY_MB;
+                    if (ok)
+                        rule.*number->field = item.get<int>();
+                }else if (key == "gpu" && (item.is_string() || item.is_number())){
+                    // YAML reads an unquoted 650 as a number
+                    rule.gpu = item.is_string() ? item.get<std::string>() : item.dump();
+                }else if (key == "vendor" && item.is_string()){
+                    rule.vendor = item.get<std::string>();
+                }else if (key == "platform" && item.is_string()){
+                    ok = ok && DeviceRules::platformFromName(item.get<std::string>(), rule.platform);
+                }else if (key == "tier" && item.is_string()){
+                    ok = ok && DeviceNames::tierFromName(item.get<std::string>().c_str(), rule.tier);
+                }else{
+                    ok = false;
+                }
+            }
+        }
+        if (!ok){
+            rule = DeviceTierRule();
+            rule.unreadable = value.dump();
+        }
+        return rule;
+    }
+
 }
 
 std::string DeviceSettings::toJson() const{
@@ -361,6 +426,14 @@ std::string DeviceSettings::toJson() const{
         if (fixedResolution.nearest)
             out["fixed_resolution"]["filter"] = "nearest";
     }
+    if (detection.thresholds != defaults.detection.thresholds){
+        const DeviceTierThresholds& at = detection.thresholds;
+        out["detection"]["thresholds"] = {{"mobile_low_mb", at.mobileLowMB}, {"mobile_medium_mb", at.mobileMediumMB},
+                                          {"mobile_unknown", kDeviceTierNames[(size_t)at.mobileUnknown]},
+                                          {"web_low_mb", at.webLowMB}, {"desktop_medium_cores", at.desktopMediumCores}};
+    }
+    for (const DeviceTierRule& rule : detection.rules)
+        out["detection"]["rules"].push_back(deviceRuleToJson(rule));
     if (thermalMinRenderScale != defaults.thermalMinRenderScale)
         out["thermal_min_render_scale"] = thermalMinRenderScale;
     const auto writeStep = [&out](const char* key, const DeviceThermalStep& step, const DeviceThermalStep& usual){
@@ -491,6 +564,43 @@ bool DeviceSettings::fromJson(const std::string& text, DeviceSettings& out, std:
                 return false;
             }
             out.fixedResolution.nearest = *value == "nearest";
+        }
+    }
+    if (auto it = parsed.find("detection"); it != parsed.end()){
+        if (!it->is_object()){
+            error = "detection must be an object";
+            return false;
+        }
+        if (auto rules = it->find("rules"); rules != it->end()){
+            if (!rules->is_array() || rules->size() > DeviceRules::MAX_RULES){
+                error = "detection.rules must be a list of at most 256 rules";
+                return false;
+            }
+            out.detection.rules.clear();
+            for (const json& rule : *rules)
+                out.detection.rules.push_back(deviceRuleFromJson(rule));
+        }
+        if (auto at = it->find("thresholds"); at != it->end()){
+            DeviceTierThresholds& to = out.detection.thresholds;
+            const std::pair<const char*, int*> numbers[] = {{"mobile_low_mb", &to.mobileLowMB}, {"mobile_medium_mb", &to.mobileMediumMB},
+                                                            {"web_low_mb", &to.webLowMB}, {"desktop_medium_cores", &to.desktopMediumCores}};
+            for (const auto& number : numbers){
+                if (!at->is_object() || !at->contains(number.first))
+                    continue;
+                const json& value = (*at)[number.first];
+                if (!value.is_number_integer() || value.get<double>() < 0 || value.get<double>() > DeviceRules::MAX_MEMORY_MB){
+                    error = std::string("detection.thresholds.") + number.first + " must be a whole number from 0 to 1048576";
+                    return false;
+                }
+                *number.second = value.get<int>();
+            }
+            if (at->is_object() && at->contains("mobile_unknown")){
+                const json& value = (*at)["mobile_unknown"];
+                if (!value.is_string() || !DeviceNames::tierFromName(value.get<std::string>().c_str(), to.mobileUnknown)){
+                    error = "detection.thresholds.mobile_unknown must be low, medium, high or ultra";
+                    return false;
+                }
+            }
         }
     }
     if (auto it = parsed.find("thermal_min_render_scale"); it != parsed.end()){

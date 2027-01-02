@@ -62,7 +62,7 @@ namespace jasperengine::editor {
     std::string sceneMemoryText(const BuildReportSceneMemory& row, const std::string& platformName);
 
     struct SceneMemoryNotice {
-        std::string code;       // a warning's; "" a note: every scene fits, so no build stops on it
+        std::string code;       // a warning's; "" a note: every scene fits
         std::string text;
     };
     // The export's, one for each kind of memory some scene is near the limit of: the first of `rows`, and
