@@ -17,8 +17,11 @@
 #include "util/EntityClipboard.h"
 #include "util/ProjectUtils.h"
 
+#include "component/SpriteComponent.h"
+
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -340,6 +343,74 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
     EXPECT_GE(taken, 2300u);
     EXPECT_GE(lists, 260u);
     std::cout << "set again: " << taken << ", filled lists: " << lists << ", odd: " << odd.size() << std::endl;
+}
+
+// A read-only value the component stores is taken back as it was read. One the running editor computes is
+// refused also then: it may have changed since, and the answer would depend on the moment
+TEST_F(McpGivenValuesTest, AComputedValueIsRefusedAlsoAsRead) {
+    using Values = std::vector<std::pair<std::string, Json>>;
+    const auto read = [&](Entity entity, ComponentType type) {
+        McpValues::ReadContext context;
+        context.project = project.get();
+        context.scene = scene;
+        context.entity = entity;
+        context.component = type;
+        Values values;
+        for (const auto& [name, property] : Catalog::findEntityProperties(scene->scene, entity, type)) {
+            values.emplace_back(name, McpValues::readProperty(context, name, property));
+        }
+        return values;
+    };
+    // the check set_properties makes before it sets anything
+    const auto refusal = [&](Entity entity, ComponentType type, const Values& values) {
+        std::vector<McpValues::Change> changes;
+        std::vector<std::string> warnings;
+        std::string error;
+        Json given = Json::array();
+        for (const auto& [name, value] : values) given.push_back({{"component", reflect::find(type)->key}, {"property", name}, {"value", value}});
+        if (!McpValues::parseChanges(given, changes, error)) return error;
+        McpValues::checkReflectedChanges(changes, warnings, error, [&](const McpValues::Change& change) {
+            return McpValues::isAsRead(project.get(), scene, entity, change, changes);
+        });
+        return error;
+    };
+    const Entity sprite = make(ComponentType::SpriteComponent);
+    scene->scene->getComponent<SpriteComponent>(sprite).frameName = "walk 1";
+    EXPECT_EQ(refusal(sprite, ComponentType::SpriteComponent, {{"frameName", "walk 1"}}), "");
+    EXPECT_NE(refusal(sprite, ComponentType::SpriteComponent, {{"frameName", "walk 2"}}).find("the editor sets it"), std::string::npos);
+    EXPECT_EQ(refusal(sprite, ComponentType::SpriteComponent, read(sprite, ComponentType::SpriteComponent)), "") << "the whole component";
+
+    const Entity camera = make(ComponentType::CameraComponent);
+    ProjectUtils::addEntityComponent(scene->scene, camera, ComponentType::PixelPerfectCameraComponent, scene->entities);
+    const Values whole = read(camera, ComponentType::PixelPerfectCameraComponent);
+    const auto ratio = std::find_if(whole.begin(), whole.end(), [](const auto& item) { return item.first == "pixelRatio"; });
+    ASSERT_NE(ratio, whole.end());
+    const std::string one = refusal(camera, ComponentType::PixelPerfectCameraComponent, {*ratio});
+    EXPECT_NE(one.find(".pixelRatio is read-only: the editor computes it. Leave it out of the call"), std::string::npos) << one;
+    const std::string all = refusal(camera, ComponentType::PixelPerfectCameraComponent, whole);
+    for (const char* name : {"pixelRatio", "baseWidth", "baseHeight", "targetWidth", "targetHeight", "viewport", "cropped", "snappedPosition", "subpixelOffset"}) {
+        EXPECT_NE(all.find(std::string(".") + name), std::string::npos) << name << " is not named: " << all;
+    }
+    EXPECT_NE(all.find("Leave them out of the call"), std::string::npos) << all;
+    EXPECT_EQ(all.find("referenceWidth"), std::string::npos) << all;
+    Values settable;
+    for (const auto& item : whole) {
+        if (all.find("." + item.first) == std::string::npos) settable.push_back(item);
+    }
+    EXPECT_EQ(refusal(camera, ComponentType::PixelPerfectCameraComponent, settable), "") << "what the refusal leaves is taken";
+
+    const Entity group = make(ComponentType::LayoutGroupComponent);
+    const Values boxes = read(group, ComponentType::LayoutGroupComponent);
+    const auto count = std::find_if(boxes.begin(), boxes.end(), [](const auto& item) { return item.first == "numBoxes"; });
+    ASSERT_NE(count, boxes.end());
+    EXPECT_NE(refusal(group, ComponentType::LayoutGroupComponent, {*count}).find("computes it"), std::string::npos);
+    // the parts of a computed list are computed
+    std::vector<McpValues::Change> box;
+    std::vector<std::string> warnings;
+    std::string error;
+    ASSERT_TRUE(McpValues::parseChanges(Json::array({{{"component", "layoutgroup"}, {"property", "boxes[0].layout"}, {"value", 1}}}), box, error)) << error;
+    EXPECT_FALSE(McpValues::checkReflectedChanges(box, warnings, error, [](const McpValues::Change&) { return true; }));
+    EXPECT_NE(error.find("computes it"), std::string::npos) << error;
 }
 
 }  // namespace McpGivenValuesTest_cpp

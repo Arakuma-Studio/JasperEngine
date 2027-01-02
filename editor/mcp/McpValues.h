@@ -170,7 +170,8 @@ namespace jasperengine::editor::mcp {
         // The changes as the components' reflection tables see them (docs/specs/S08-reflection.md
         // R26): a property named by an alias is renamed to its field, with a warning ("light.old
         // is now light.new"); one that is read-only, or a value outside its hard range, is refused.
-        // Properties no table describes are left to the edit. `asRead`: a read-only value it is true for is taken
+        // Properties no table describes are left to the edit. `asRead`: a read-only value it is true for
+        // is taken when the component stores it; one the running editor computes stays refused
         static bool checkReflectedChanges(std::vector<Change>& changes, std::vector<std::string>& warnings, std::string& error,
                                           const std::function<bool(const Change&)>& asRead = nullptr);
         // What get_entity returns of a property, given back as the only change of it in `changes`: no change, also of

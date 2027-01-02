@@ -298,8 +298,8 @@ async def test_set_properties_atomic(ed: Editor):
     # also what only the editor or a tool of its own sets. Another value of it refuses the whole call
     steps = lambda: ed.call("get_undo_history", scene=sid, scope="scene")
     spin = (await ed.call("create_script", kind="lua", name="AsReadProbe", content="return { properties = {} }\n"))["path"]
-    for component, prop, other in (("sprite", "frameName", "no such frame"), ("layoutgroup", "numBoxes", 3),
-                                   ("script", "scripts", [{"path": "x.lua"}]), ("tilemaplayer", "valueTable", [{"name": "x"}])):
+    for component, prop, other in (("sprite", "frameName", "no such frame"), ("script", "scripts", [{"path": "x.lua"}]),
+                                   ("tilemaplayer", "valueTable", [{"name": "x"}])):
         owner = await create(ed, sid, component, position=[1, 0, 0])
         if component == "script":
             await ed.call("attach_script", scene=sid, entity=owner, path=spin)
@@ -316,6 +316,17 @@ async def test_set_properties_atomic(ed: Editor):
         ed.check_eq(await value(ed, sid, owner, "transform", "position"), [5, 5, 5], f"{component}.{prop} as read beside a change")
         ed.check_eq(len((await steps())["entries"]), len(before) + 1, "one undo step")
         ed.check_eq(await value(ed, sid, owner, component, prop), read[prop])
+    # what the running editor computes may change after the read: a whole component given back is refused with
+    # the names of those values, and nothing of the call is set
+    owner = await create(ed, sid, "Pixels", "camera")
+    await ed.call("add_component", scene=sid, entity=owner, component="pixelperfectcamera")
+    read = (await ed.call("get_entity", scene=sid, entity=owner, components=["pixelperfectcamera"]))["components"]["pixelperfectcamera"]
+    before = (await steps())["entries"]
+    refused = await ed.call_raw("set_properties", {"scene": sid, "entity": owner, "values": {"transform": {"position": [5, 5, 5]}, "pixelperfectcamera": read}})
+    ed.check(refused.is_error and "pixelRatio" in refused.text and "baseWidth" in refused.text and "Leave them out of the call" in refused.text,
+             refused.text[:400])
+    ed.check((await value(ed, sid, owner, "transform", "position")) != [5, 5, 5], "nothing of the call is set")
+    ed.check_eq((await steps())["entries"], before, "no undo step")
 
 
 async def test_components(ed: Editor):

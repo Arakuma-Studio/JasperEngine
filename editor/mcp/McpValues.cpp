@@ -4920,11 +4920,38 @@ namespace {
         return (field.flags & (reflect::ReadOnly | reflect::NoMcpWrite | reflect::Derived)) != 0;
     }
 
-    // set_properties refuses another value of it (checkReflectedChanges)
+    // A value the scene file does not keep, or keeps only as a copy of others (its declaration says so, or that
+    // of the list or struct it is in): the running editor computes it, so it may change between a read and a set
+    bool isComputed(const McpValues::Change& change) {
+        const reflect::ComponentDesc* desc = reflect::find(change.component);
+        for (size_t end = 0; desc && end != std::string::npos;) {
+            end = change.property.find('.', end + 1);
+            const reflect::FieldDesc* field = reflect::findField(*desc, change.property.substr(0, end));
+            if (!field || !reflect::isSaved(*field) || (field->flags & reflect::Derived)) return true;
+        }
+        return false;
+    }
+
+    // A stored value another tool or the editor sets: given back as it was read it is no change, another one
+    // is refused (checkReflectedChanges). Never a computed one: that answer would depend on the moment
     bool isSetElsewhere(const McpValues::Change& change) {
         const reflect::ComponentDesc* desc = reflect::find(change.component);
         const reflect::FieldDesc* field = desc ? reflect::findField(*desc, change.property) : nullptr;
-        return field && (dedicatedToolRoute(change) || isReadOnlyField(*field));
+        return field && (dedicatedToolRoute(change) || isReadOnlyField(*field)) && !isComputed(change);
+    }
+
+    // names every computed value of the call, so that one corrected call is enough
+    std::string computedValuesError(const std::vector<McpValues::Change>& changes) {
+        std::string names;
+        size_t count = 0;
+        for (const McpValues::Change& change : changes) {
+            const reflect::ComponentDesc* desc = reflect::find(change.component);
+            const reflect::FieldDesc* field = desc ? reflect::findField(*desc, change.property) : nullptr;
+            if (!field || !isReadOnlyField(*field) || !isComputed(change)) continue;
+            names += (count++ ? ", " : "") + McpRefs::componentName(change.component) + "." + change.property;
+        }
+        return names + (count == 1 ? " is read-only: the editor computes it. Leave it out" : " are read-only: the editor computes them. Leave them out") +
+               " of the call; nothing was set.";
     }
 
 }
@@ -4963,13 +4990,13 @@ bool McpValues::checkReflectedChanges(std::vector<Change>& changes, std::vector<
             }
         }
         const DedicatedToolRoute* routed = dedicatedToolRoute(change);
-        if ((routed || isReadOnlyField(*field)) && asRead && asRead(change)) continue;
+        if (asRead && isSetElsewhere(change) && asRead(change)) continue;
         if (routed) {
             error = component + "." + change.property + " is not set here: " + routed->route + ".";
             return false;
         }
         if (isReadOnlyField(*field)) {
-            error = component + "." + change.property + " is read-only: the editor sets it.";
+            error = isComputed(change) ? computedValuesError(changes) : component + "." + change.property + " is read-only: the editor sets it.";
             return false;
         }
         double bad = 0.0;
