@@ -912,8 +912,8 @@ async def test_alert_keeps_its_kind(ed: Editor):
 
 
 def alert_editor(**options) -> Editor:
-    """a project with an assets folder, and the harness's display for real keys"""
-    return Editor(project=REPO / "tools/fixtures/stencil", xvfb="harness", **options)
+    """a project with an assets folder, an editor with a window, and the harness's display for real keys"""
+    return Editor(project=REPO / "tools/fixtures/stencil", xvfb="harness", **{"headless": False, **options})
 
 
 async def press_cut(ed: Editor, helper: ui_input.Ui) -> dict | None:
@@ -1037,7 +1037,7 @@ async def test_an_alert_a_dialogs_button_raises(_: Editor):
 
 async def test_headless_an_alert_is_dismissed_by_the_next_edit(ed: Editor):
     """Nobody can press OK without a window: the next edit does, and its result has the alert"""
-    async with alert_editor(extra_args=["--headless"]) as other:
+    async with alert_editor(headless=True) as other:
         helper = ui(other)
         d = await press_cut(other, helper)
         ed.check(d and d["title"] == "Cut" and "blocks_edits" not in d, f"it blocks edits: {d}")
