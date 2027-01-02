@@ -3109,6 +3109,8 @@ void editor::Backend::setMouseControlSuspended(bool suspended) {
 void editor::Backend::setMouseMode(MouseMode mode) {
     backend->gameMouseMode = mode;
     if (backend->mouseControlSuspended) return;
+    // the user works in another program (an agent started Play): its pointer stays there, FocusIn takes it
+    if ((mode == MouseMode::CAPTURED || mode == MouseMode::CONFINED) && !hasFocus()) return;
     switch (mode) {
         case MouseMode::CAPTURED: disableMouseCursor(); break;
         case MouseMode::CONFINED: confineEditorCursor(); break;
@@ -3140,6 +3142,11 @@ bool editor::Backend::isPhysicalKeyDown(ImGuiKey key) {
 std::string editor::Backend::keyLabel(int key) {
     if (!backend || !backend->mainWindow) return std::string();
     return linuxKeyLabel(backend->display, backend->mainWindow->handle, backend->mainWindow->inputContext, key);
+}
+
+bool editor::Backend::hasFocus() {
+    if (!backend) return false;
+    return std::any_of(backend->windows.begin(), backend->windows.end(), [](const auto& entry) { return entry.second->focused; });
 }
 
 float editor::Backend::penPressure() {

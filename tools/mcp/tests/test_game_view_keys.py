@@ -226,3 +226,40 @@ async def test_the_mouse_of_another_window_does_not_turn_the_look(ed: Editor):
             ed.check(mode == "canvas" or -0.5 < first < 8.5, got)
         finally:
             await ed.call("play", action="stop")
+
+
+async def test_play_started_from_another_window_leaves_it_the_mouse(ed: Editor):
+    """An agent starts a game that captures the mouse while the user works in another window: the pointer stays
+    free and turns no look, the agent's own mouse does, and the editor's focus captures it."""
+    await ed.call("set_project_settings", values={"input.mouse_delta": "raw"})
+    scene = await look_scene(ed, "Elsewhere")
+    window = xdo(ed, "search", "--onlyvisible", "--name", "JasperEngine").split()[-1]
+    xdo(ed, "windowfocus", "--sync", other_window(ed))
+    xdo(ed, "mousemove", "400", "300")
+    await ed.call("wait", frames=4)
+    await ed.call("play", action="start", scene=scene)
+
+    async def look() -> float:
+        await ed.call("wait", frames=4)
+        return (await ed.call("eval_lua", code="local x = look.x; look.x = 0; return x"))["values"][0]
+
+    try:
+        await ed.call("focus_window", window="game")
+        await look()
+        turned = []
+        for x in (200, -60, 40):
+            xdo(ed, "mousemove_relative", "--", str(x), "0")
+            turned.append(await look())
+        pointer = xdo(ed, "getmouselocation").split()[0]
+        ed.check_eq((turned, pointer), ([0, 0, 0], "x:580"), "the other window's pointer")
+        await ed.call("send_input", events=[{"type": "mouse", "action": "move", "dx": 25, "dy": 0}])
+        agent = await look()
+        ed.check(abs(agent - 25) < 1, f"the agent's mouse turns the look by 25: {agent}")
+
+        xdo(ed, "windowfocus", "--sync", window)
+        for _ in range(2):
+            xdo(ed, "mousemove_relative", "8", "0")
+            turned.append(await look())
+        ed.check(abs(turned[-1] - 8) < 0.5, f"the editor has the focus and the mouse: {turned}")
+    finally:
+        await ed.call("play", action="stop")

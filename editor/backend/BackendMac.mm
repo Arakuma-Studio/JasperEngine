@@ -1348,6 +1348,10 @@ std::string editor::Backend::keyLabel(int key) {
     return macKeyLabel(key);
 }
 
+bool editor::Backend::hasFocus() {
+    return NSApp.active;
+}
+
 float editor::Backend::penPressure() {
     return nativePenPressure;
 }

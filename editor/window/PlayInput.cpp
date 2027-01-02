@@ -39,7 +39,7 @@ bool editor::PlayInput::escapeWentDown() {
     return escape && escape->Down && escape->DownDuration == 0.0f;
 }
 
-bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale, bool hovered, bool focused) {
+bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale, bool hovered, bool focused, bool hostFocus) {
     // the game's input callbacks run here: their loads are checked as the game's (PlayContentCheck)
     const StrippedAssets::GameScope gameScope;
     ImGuiIO& io = ImGui::GetIO();
@@ -65,9 +65,9 @@ bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale
     // A captured cursor reports a virtual position that leaves the view,
     // so the mouse follows window focus like the keyboard below.
     const bool capturedMouse = mouseMode == MouseMode::CAPTURED;
-    // Without the editor window's focus it does nothing in the game, and ImGui has no position for it
-    // (-FLT_MAX) until it moves with the focus back.
-    bool forwardMouse = capturedMouse ? focused && !cursorReleased && Engine::isFocused() && ImGui::IsMousePosValid() : hovered;
+    // Without the editor's focus the host's pointer does nothing in the game, and ImGui has no position
+    // for it (-FLT_MAX) until it moves with the focus back.
+    bool forwardMouse = capturedMouse ? focused && !cursorReleased && hostFocus && ImGui::IsMousePosValid() : hovered;
     // the game's pointer is locked while the Game view has the focus (Input::getPointerLockState)
     if (capturedMouse) {
         Engine::systemPointerLockChanged(focused && !cursorReleased);

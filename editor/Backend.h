@@ -42,6 +42,10 @@ namespace jasperengine::editor{
             // What the keyboard layout prints on the key at a D_KEY_* position (System::getKeyLabel)
             static std::string keyLabel(int key);
 
+            // One of the editor's windows has the focus now (an undocked panel's too). What the game is told of
+            // it is Engine::isFocused, which a headless editor leaves alone (Platform::forwardHostFocus)
+            static bool hasFocus();
+
             // The latest pointer event's pen pressure: 0..1 for a pen or stylus, -1 for a mouse
             // (each reading also goes to Input::setPenPressure, for a game in Play)
             static float penPressure();
