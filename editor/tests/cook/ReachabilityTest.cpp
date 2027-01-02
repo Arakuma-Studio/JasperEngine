@@ -192,7 +192,7 @@ TEST(SceneMemoryTest, EachSceneAgainstTheTargetsLimits) {
     for (const BuildReportSceneMemory& row : sceneMemoryRows(edges, scenes, memory, limits)) EXPECT_NE(row.kind, "textures") << "no limit, no row";
 }
 
-// A scene that fits works as it should: a build that stops on warnings does not stop on it
+// A scene that fits works as it should: a developer's script that stops on a listed warning does not stop on it
 TEST(SceneMemoryTest, OnlyASceneOverItsLimitIsAWarning) {
     struct Case {
         uint64_t bytes;     // of 100 MB

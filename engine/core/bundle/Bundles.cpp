@@ -14,6 +14,7 @@
 #include "io/watch/FileWatcher.h"
 #include "jobs/JobSystem.h"
 #include "script/LuaBinding.h"
+#include "thread/GameCallbacks.h"
 #include "thread/MainThreadQueue.h"
 
 #include <algorithm>
@@ -171,7 +172,7 @@ namespace {
             const std::string busy = bundle::BundleRuntime::loadInFlight();
             const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
             if (!busy.empty() && waited < session->options.applyWaitSeconds) {
-                jobs::postToMain([sessionId, check, options, callback, since]() { bundlesApplyWhenSafe(sessionId, check, options, callback, since); });
+                jobs::postToMain([sessionId, check, options, callback, since]() { bundlesApplyWhenSafe(sessionId, check, options, callback, since); }, jobs::MainPost::Engine);
                 return;
             }
             result = bundlesFinishWhenMounted(*session, std::move(*check), options, busy, waited);
@@ -411,6 +412,7 @@ BundleError Bundles::compareFile(const std::string& path, std::vector<BundleComp
 }
 
 void Bundles::mount(const std::string& path, const BundleMountOptions& options, MountCallback callback) {
+    callback = GameCallbacks::keep(std::move(callback));
     bundle::BundleSession* session = bundle::bundleSession();
     if (!session && bundle::bundlePlayHost()) {
         bundle::bundlePlayHost()->mount(path, options, std::move(callback));
@@ -434,7 +436,7 @@ void Bundles::mount(const std::string& path, const BundleMountOptions& options, 
         auto check = std::make_shared<bundle::BundleFileCheck>(bundle::checkBundleFile(file, verify));
         if (whenMounted) {
             const auto since = std::chrono::steady_clock::now();
-            jobs::postToMain([check, sessionId, options, callback, since]() { bundlesApplyWhenSafe(sessionId, check, options, callback, since); });
+            jobs::postToMain([check, sessionId, options, callback, since]() { bundlesApplyWhenSafe(sessionId, check, options, callback, since); }, jobs::MainPost::Engine);
             return;
         }
         MainThreadQueue::post([check, sessionId, options, callback]() {
@@ -533,7 +535,7 @@ namespace {
             apply.apply = "when_mounted";
             const uint64_t sessionId = session->id;
             const auto since = std::chrono::steady_clock::now();
-            jobs::postToMain([sessionId, scheduled, apply, callback, since]() { bundlesApplyWhenSafe(sessionId, scheduled, apply, callback, since); });
+            jobs::postToMain([sessionId, scheduled, apply, callback, since]() { bundlesApplyWhenSafe(sessionId, scheduled, apply, callback, since); }, jobs::MainPost::Engine);
         }
         return result;
     }
@@ -547,6 +549,7 @@ BundleMountResult Bundles::unlock(const std::string& name, const std::string& ke
 }
 
 BundleMountResult Bundles::unlock(const std::string& name, const std::string& key, const BundleUnlockOptions& options, MountCallback callback) {
+    callback = GameCallbacks::keep(std::move(callback));
     // the editor's Play (R40)
     if (!bundle::bundleSession() && bundle::bundlePlayHost()) return bundle::bundlePlayHost()->unlock(name, key, options, std::move(callback));
     BundleMountResult result = bundlesUnlockNow(name, key, options, callback);

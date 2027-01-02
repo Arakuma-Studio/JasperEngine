@@ -659,8 +659,8 @@ tools/build.sh exec linux tools/check-changed # inside the Linux image (no web o
 - The area lints run first, each when a path it reads changes: what it scans (editor and engine
   C++ outside tests and vendored libraries, the decoders and reflection tables for
   `check_stream_keys.py`) or its allow-list. A change of the lint, or of its self-test's fixtures,
-  also runs its `--self-test`. `tools/check_event_clears.py` runs for any engine source outside
-  `engine/libs`, `engine/tests` and `engine/workspaces`: every `FunctionSubscribe` member is in its
+  also runs its `--self-test`. `tools/check_event_clears.py` runs for any engine or editor source outside
+  their libraries, tests and `engine/workspaces`: every `jobs::postToMain` call names its `MainPost` kind, every `FunctionSubscribe` member is in its
   holder's `forEachEvent`, every component holder in `ComponentEvents.h`, every other holder in the
   lint's `WALKS` or `TRANSIENT`, and every static event in Engine's clears, so the clears at Stop
   reach it; `Ease` members count; `tools/build.sh linux` runs it too.

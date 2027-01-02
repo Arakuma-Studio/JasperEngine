@@ -32,7 +32,7 @@ namespace jasperengine::editor {
         None,
         // newer than the file it was made from, which is still unchanged: offered
         Usable,
-        // the file changed since: moved to backup/stale/, never offered nor deleted
+        // the file changed since, or the backup cannot be read: moved to backup/stale/, never offered nor deleted
         Stale
     };
 

@@ -194,6 +194,7 @@
 #include "net/Network.h"
 #include "media/MediaCache.h"
 #include "util/NativePlugins.h"
+#include "thread/GameCallbacks.h"
 #include "thread/MainThreadQueue.h"
 #include "command/CommandHandle.h"
 #include "command/PlayChangeReview.h"
@@ -238,6 +239,7 @@
 #include "log/Logger.h"
 #include "util/ScriptBreakpoints.h"
 #include "script/LuaBreakpoints.h"
+#include "project/PlatformDefaultValues.h"
 #include "project/SceneFileIdentity.h"
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
@@ -2611,18 +2613,6 @@ terraincore::TerrainQuality editor::ProjectSettings::getTerrainQualityTier(int p
     return impl->terrainQualityTiers[platform];
 }
 
-void editor::ProjectSettings::applyNewProjectTerrainDefaults(){
-    // Engine::Platform: MacOS, iOS, Web, Android, Linux, Windows
-    static constexpr terraincore::TerrainQuality recommended[terraincore::TerrainQualitySettings::PLATFORM_COUNT] = {
-        terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::LOW, terraincore::TerrainQuality::MEDIUM,
-        terraincore::TerrainQuality::LOW, terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::HIGH};
-    for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++){
-        setTerrainQualityTier(platform, recommended[platform]);
-    }
-    impl->terrainQualityWritten = true;
-    impl->compressTerrainLayers = true;
-}
-
 void editor::ProjectCook::beginTerrainExport(const std::vector<int>& platforms, uint32_t prefabTiers){
     std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
     impl->terrainExportPlatforms = platforms;
@@ -2908,6 +2898,15 @@ void editor::ProjectShaders::setRuntimeShadersEnabled(bool enabled){
 
 bool editor::ProjectShaders::isRuntimeShadersEnabled() const{
     return impl->runtimeShadersEnabled;
+}
+
+void editor::ProjectSettings::setPlatformDefaults(PlatformDefaultsMode mode){
+    impl->platformDefaults = mode;
+    if (!impl->settingsSnapshot) PlatformDefaults::setMode(mode);
+}
+
+PlatformDefaultsMode editor::ProjectSettings::getPlatformDefaults() const{
+    return impl->platformDefaults;
 }
 
 void editor::ProjectSettings::setMobilePbrTier(PbrTier tier){
@@ -8080,6 +8079,8 @@ void editor::Project::Impl::resetConfigs() {
     textureStrategy = ProjectSettings::defaultTextureStrategy;
     vsyncEnabled = ProjectSettings::defaultVSyncEnabled;
     facade().settings().setDynamicBatching(ProjectSettings::defaultDynamicBatching);
+    // before the shadow tiers below, whose defaults follow it
+    facade().settings().setPlatformDefaults(PlatformDefaultsMode::PER_PLATFORM);
     facade().settings().setAtmosphereQuality(ProjectSettings::defaultAtmosphereQuality);
     facade().settings().setFoliageQuality(ProjectSettings::defaultFoliageQuality, false);
     facade().settings().setFoliageDistanceScale(ProjectSettings::defaultFoliageDistanceScale);
@@ -8959,8 +8960,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
         editor::getEditorHost().prepareForProjectSwitch();
 
         resetConfigs();
-        // T5 R21, R66: a project made now says what its platforms draw; one without the key is older
-        facade().settings().setFoliageQuality(ProjectSettings::newProjectFoliageQuality);
+        // a project made now is the same game on every platform; one without the key is older
+        PlatformDefaultValues::defaults(PlatformDefaultsMode::EQUAL).apply(facade());
         // its prebuilt iOS and macOS games take Player's identifier; one without the key keeps the one it shipped with
         facade().settings().getApplicationSettings().identifierOnApple = true;
         // and keeps its scenes' script property values when a default changes (old files follow)
@@ -8973,8 +8974,7 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
 
         projectPath = path;
         facade().refreshTrustedRoots();
-        // T3 R51: a new project starts on the recommended tiers
-        facade().settings().applyNewProjectTerrainDefaults();
+        facade().settings().setCompressTerrainLayers(true);
         facade().settings().applyNewProjectSaveLocation();
         // and draws its textures in full colour on the web: only the project cuts them to 16 bits
         TextureProjectSettings newTextures = facade().settings().getTextureSettings();
@@ -9153,8 +9153,10 @@ bool editor::Project::isProjectFileReplaced() const {
     if (impl->projectFileSha1.empty()) {
         return false;
     }
-    const std::string onDisk = projectYamlFileSha1(impl->projectPath / "project.yaml");
-    return !onDisk.empty() && onDisk != impl->projectFileSha1;
+    // (one that is gone is written again; one that is there and cannot be read may hold anything)
+    const fs::path file = impl->projectPath / "project.yaml";
+    std::error_code ec;
+    return fs::is_regular_file(file, ec) && projectYamlFileSha1(file) != impl->projectFileSha1;
 }
 
 bool editor::Project::saveProjectAfterScene() {
@@ -9240,7 +9242,7 @@ bool editor::Project::Impl::refuseReplacedProjectFile() {
     }
     refusedProjectFileSaves++;
     HotReloadService::get().noteProjectFileChange();
-    Out::warning("project.yaml not saved: another program changed it since it was read. Choose Reload or Keep Mine in the "
+    Out::warning("project.yaml not saved: another program changed it since it was read, or it cannot be read now. Choose Reload or Keep Mine in the "
                  "Scene view (over MCP: open_project reads it again, save_project allow_data_loss writes over it).");
     return true;
 }
@@ -14927,6 +14929,9 @@ void editor::Project::stop(uint32_t sceneId) {
         Engine::clearAllSubscriptions(true);
         // the play's timers and coroutines (Lua's Timer): none runs after Stop
         Scheduler::game().clear();
+        // nor a save's, a report's or a posted callback
+        jasperengine::GameCallbacks::endAll();
+        jasperengine::jobs::dropGamePosts();
     }
 
     // Clear crash handler when stopping
@@ -15039,6 +15044,13 @@ void editor::Project::stop(uint32_t sceneId) {
                 if (impl->runtimeSceneOf(entry)) Engine::clearComponentSubscriptions(impl->runtimeSceneOf(entry));
             }
 
+            // the saves of the Play (its onDestroy's too) are written; then what they, its reports and its
+            // posts would call goes without being called, as MainThreadQueue's tasks: a save's completion
+            // came a frame later, into the unloaded library or into Edit mode
+            savegame::flushForLifecycle("Play stopped", savegame::PastLimit::LeaveTheRest);
+            jasperengine::GameCallbacks::endAll();
+            jasperengine::jobs::dropGamePosts();
+
             if (libraryConnected) {
                 impl->conector.disconnect();
             }
@@ -15099,7 +15111,7 @@ void editor::Project::stop(uint32_t sceneId) {
 
             // what the game queued in SaveGame and stored in UserSettings / PlayerPrefs is on disk
             // when Play has stopped; the Saved Data window's marks of this Play end
-            savegame::flushForLifecycle("Play stopped");
+            savegame::flushForLifecycle("Play stopped", savegame::PastLimit::LeaveTheRest);
             // (and the images go: the next Play may have another SaveGame.version and migrations)
             if (savegame::SaveGameStore* saves = savegame::SaveGameStore::existing()){
                 saves->clearSessionMarks();

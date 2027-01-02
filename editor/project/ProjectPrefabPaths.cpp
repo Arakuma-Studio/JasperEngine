@@ -951,13 +951,15 @@ std::vector<std::filesystem::path> editor::ProjectPrefabs::prefabsSavedWith(uint
 
 bool editor::Project::Impl::refuseReplacedPrefabFile(const std::filesystem::path& filepath) {
     const Prefab* prefab = facade().prefabs().getPrefab(filepath);
+    std::error_code ec;
+    // (one that is gone is written again, one that cannot be read is not)
     if (!prefab || !prefab->isModified || !facade().prefabs().prefabFileReplaced(filepath) ||
-            DocumentFiles::fileSha1(facade().getProjectPath() / filepath).empty()) {
+            !std::filesystem::is_regular_file(facade().getProjectPath() / filepath, ec)) {
         return false;
     }
     replacedPrefabs.insert(filepath);
     refusedPrefabFileSaves++;
-    Out::warning("Prefab \"%s\" not saved: another program changed its file since it was read. Choose Reload or Keep Mine in the "
+    Out::warning("Prefab \"%s\" not saved: another program changed its file since it was read, or it cannot be read now. Choose Reload or Keep Mine in the "
                  "Scene view.", filepath.generic_string().c_str());
     return true;
 }

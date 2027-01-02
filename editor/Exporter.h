@@ -941,7 +941,7 @@ namespace jasperengine::editor {
         std::string buildReportPlatform() const;
         // the platform the build runs on (a source export: this computer's, though it runs on any)
         BuildPlatform targetPlatform() const;
-        // the report's scene memory and device differences, and a warning per kind of memory a scene is near the limit of
+        // the report's scene memory and device differences, and for each kind of memory a note near a limit, a warning over it
         void reportTargetLimits(const std::vector<ReachEdge>& edges, const std::string& assetsPrefix);
         // each file's asset (main thread) and, with the index ready, why each asset ships
         void mapBuildReportAssets();
