@@ -4925,8 +4925,10 @@ void editor::App::pollExternalChanges(){
     wake = htmlui::HtmlUiAutoImport::get().update(&project) || wake;
     // the asset database's walk a watcher batch started (S04 refresh, no poll)
     project.updateAssetScan();
-    // texture cooks (S14 R8): planned and cooked on the Background lane, swapped in here
-    if (!projectLoading && !project.getProjectPath().empty()) {
+    // texture cooks (S14 R8): planned and cooked on the Background lane, swapped in here. Not in the frame that applies a
+    // layout: the calls held back in it (processMainThreadTasks) run before this work starts, as without a layout (the
+    // models of a scene one opens import as one batch)
+    if (!projectLoading && !layouts.isApplying() && !project.getProjectPath().empty()) {
         TextureCookQueue& cooks = TextureCookQueue::get();
         if (cooks.getProject() != &project) cooks.attach(&project);
         wake = cooks.update() || wake;

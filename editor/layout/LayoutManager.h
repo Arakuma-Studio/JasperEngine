@@ -69,6 +69,8 @@ namespace jasperengine::editor {
         // Once per layout applied, before the frame that shows it: what runs in that frame first (an agent's
         // call) would have the panels it opens closed by the layout
         bool takeFrameBeforeApply();
+        // From then until inFrame applied it
+        bool isApplying() const { return postApply; }
         // In App::show, before the dock space: the post-load steps
         void inFrame();
         // After the windows: the dirty snapshot, and the working layout saved when ImGui asks
