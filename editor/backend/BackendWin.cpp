@@ -1259,6 +1259,10 @@ std::string editor::Backend::keyLabel(int key) {
     return winKeyLabel(key);
 }
 
+bool editor::Backend::hasFocus() {
+    return WindowWin::hasFocus();
+}
+
 float editor::Backend::penPressure() {
     return nativePenPressure;
 }

@@ -366,11 +366,13 @@ namespace jasperengine::editor {
         std::set<uint32_t> shippedScenes;
         bool prepareBuildProfile();
         bool prepareBuildProfileSettings();
-        // The first desktop build stores the name its players' data folder has, the one this build ships; the first
-        // compiled one, while Save Location is not chosen, that there was one
+        // The first desktop build stores the name its players' data folder has, the one this build ships
         void keepSaveFolder();
+        // The first compiled one, while Save Location is not chosen, stores that there was one. It reads `settings`:
+        // a Build Profile may have a Build Method of its own
+        void keepCompiledBuild();
         // Whether the method chosen, or what the project holds, compiles this build (Auto with no player installed
-        // may compile too: runPlayerBuild decides that)
+        // may compile too: runPlayerBuild decides that). Reads `settings`
         bool isCompiledBuild() const;
         bool savesInDesktopFolder() const;
         // The same for the name a web game saves under
@@ -482,6 +484,10 @@ namespace jasperengine::editor {
         // a scene or a script of the build asks for High shadows itself (resolveShaderKeys): the High
         // filters' variants are cooked for every backend, and game.json says so
         bool highShadowsAsked = false;
+        // the scenes' shader lists under a Build Profile's settings (loadAndCookAllScenes), for resolveShaderKeys
+        std::map<uint32_t, std::set<ShaderKey>> profileShaderKeys;
+        // the build's shadow tier of each platform, a Build Profile's when it sets one
+        std::array<ShadowTier, ShadowTiers::PLATFORM_COUNT> shadowTiers{};
         // the shadow tiers the game can reach on each platform (a bit per ShadowTier; 0: not known)
         std::array<uint32_t, ShadowTiers::PLATFORM_COUNT> shadowTiersReached{};
         // content-bundles: what this cook ships when bundles are made (a bundle export, the files of
@@ -676,11 +682,14 @@ namespace jasperengine::editor {
         // the log already, so this line is not one more error in the Console
         void setError(const std::string& message, bool reported = false);
         void runExport();
+        // what the caller left to the build's settings: the build method, the engine library, Content Pack, threads, Development Build
+        void takeBuildSettings();
         // ExportMode::Player: the method, then the prebuilt steps or the Compile build (D1)
         void runPlayerBuild();
         bool runPrebuilt();
         bool resolvePlayer();
         // R6 steps after the content ones
+        bool includesTests() const;   // Build Settings > Include Tests (or run_build's own)
         bool cookScenes();
         bool writeGameConfig();
         bool stagePlayer();
@@ -725,6 +734,8 @@ namespace jasperengine::editor {
         // W-MODULE-SWITCHED-OFF: a compiled game or a source export without the physics or the navigation
         // its scenes use, which Play and a prebuilt player have
         void warnSwitchedOffModules();
+        // a web build: W-WEB-CANVAS-SOLID, and the notices of web settings the project never chose (main thread)
+        void noteWebSettings();
         // ApplePrivacy::compose's warnings ("W-PRIVACY-...: message", else a plugin manifest's) as build warnings
         void warnPrivacy(const std::string& platform, const std::vector<std::string>& warnings);
         // NSUserTrackingUsageDescription in ios.plist_entries or ios.plist_xml
@@ -749,6 +760,8 @@ namespace jasperengine::editor {
         void waitForDrawnScenes();
         void resolveShaderKeys();
         std::vector<int> terrainExportPlatforms() const;
+        // Whether the High filters' variants ship for a backend: ShadowTiers::cooksHighFilters as the game answers it
+        bool cooksHighShadows(ShaderBackend backend) const;
         // Whether a shadowed Lit variant is one no platform of the build can draw with on a backend: the
         // Low tier's ('Lim'), or the general one. listed: the build's list has a variant
         bool leavesOutShadowVariant(uint64_t properties, ShaderBackend backend, const std::function<bool(uint64_t)>& listed) const;
@@ -809,7 +822,7 @@ namespace jasperengine::editor {
         // non-asset top-level folders and the test root, never an editor-only script nor a match of
         // Exclude From Build, nothing of plugins/native in the assets tree. What the module scan reads
         // (ModuleUsageDetector::collect); a Build Profile and bundles filter on top of it
-        static bool shipsProjectFile(const Project& project, const fs::path& projectRelative);
+        static bool shipsProjectFile(const Project& project, const fs::path& projectRelative, const Project* settings = nullptr);
         // the modules Project Settings allow (`settings`: the build's settings, a Build Profile's snapshot or
         // the project); Always Include Modules keeps no other (ModuleUsageDetector::alwaysIncluded)
         static std::vector<std::string> settingsModules(const Project& settings, const Project& project);
@@ -884,6 +897,10 @@ namespace jasperengine::editor {
         // one line per scene, W-UI-SCREEN-SHAPES where the target's
         // players will meet it and a note elsewhere. Main thread, the scenes loaded
         void warnScreenShapes();
+        // W-KEYBOARD-COVERS-FIELDS: an Android or iOS game whose project never chose Keyboard Avoidance, when a
+        // phone's keyboard covers a text field of its scenes (screenshapes::fieldUnderKeyboard). Main thread, the
+        // scenes loaded
+        void warnKeyboardCoversFields();
         // its first step: returns once `waiting` (reloads waiting for their model cook) is 0, or on cancel
         void waitForModelCooks(const std::function<int()>& waiting);
         bool waitForAssetIdentities();
@@ -937,7 +954,7 @@ namespace jasperengine::editor {
         std::string buildReportPlatform() const;
         // the platform the build runs on (a source export: this computer's, though it runs on any)
         BuildPlatform targetPlatform() const;
-        // the report's scene memory and device differences, and a warning per kind of memory a scene is near the limit of
+        // the report's scene memory and device differences, and for each kind of memory a note near a limit, a warning over it
         void reportTargetLimits(const std::vector<ReachEdge>& edges, const std::string& assetsPrefix);
         // each file's asset (main thread) and, with the index ready, why each asset ships
         void mapBuildReportAssets();
@@ -1166,8 +1183,10 @@ namespace jasperengine::editor {
         ExportResult getResult() const;
         // R5: Prebuilt unless the project has C++ script sources, a ProjectBuild.cmake, capacities
         // above the player's, a feature the player lacks, or the user forced Compile. `player`
-        // may be null (no runtime installed: the capacities are the engine defaults)
-        static BuildMethodChoice chooseBuildMethod(Project* project, const ExportConfig& config, const PlayerInfo* player);
+        // may be null (no runtime installed: the capacities are the engine defaults). `settings`: a Build Profile's
+        // (resolveBuildSettings), whose native needs the build has; none: the project's
+        static BuildMethodChoice chooseBuildMethod(Project* project, const ExportConfig& config, const PlayerInfo* player,
+                                                   const Project* settings = nullptr);
         // the runtime id a Player build of this config uses
         static std::string playerIdFor(const ExportConfig& config, bool development);
         // S102: what a compiled build of `project` for that target would ask of the engine libraries,
@@ -1221,13 +1240,13 @@ namespace jasperengine::editor {
         // AndroidManifest.xml and a prebuilt package's alike)
         static const char* androidPermissionName(const std::string& key);
         // The <uses-permission> names ("android.permission.INTERNET") of an Android build of `project` with
-        // these settings, whichever way it is packaged: a Gradle project, a prebuilt player, an Android
+        // `settings` (a Build Profile's, else the project itself), whichever way it is packaged: a Gradle project, a prebuilt player, an Android
         // Compile template (#1133, #1032). The ticked ones; INTERNET (and ACCESS_NETWORK_STATE) for Internet
         // Access "require", a Development Build (the remote console), Http in the code that ships or a video
         // URL; VIBRATE and ACCESS_NETWORK_STATE for the scripts' System.vibrate and getInternetReachability.
         // `codeDirs` (below `codeRoot`) hold the Lua, HTML UI documents and C++ scripts the build ships. With
         // `report`, each addition is logged; `undeclaredInternet` takes the warning about native plugins without INTERNET
-        static std::vector<std::string> androidManifestPermissions(const Project& project, const AndroidProjectSettings& android,
+        static std::vector<std::string> androidManifestPermissions(const Project& project, const Project& settings,
                                                                     bool development, const fs::path& codeRoot,
                                                                     const std::vector<fs::path>& codeDirs, bool report = true,
                                                                     std::string* undeclaredInternet = nullptr);
@@ -1261,6 +1280,14 @@ namespace jasperengine::editor {
         // file names in name order, and the <script> tags of web.script_urls then of those files
         // (served from plugins/ next to the page)
         static const char* webNativeStub();
+        // the <script> that hands the engine what it reads of Project Settings > Web when it starts
+        // (window.jasperengineWeb, JasperEngineWeb.cpp), "" when all of it is the default
+        static std::string webSettingsScript(const WebProjectSettings& web);
+        // the ProjectNotices a web build raises: a project older than a setting that changes its web game
+        static std::vector<std::string> webNoticesToRaise(const WebProjectSettings& web, bool seeThroughScenes);
+        // W-WEB-CANVAS-SOLID's message for the shipped scenes whose background colour is see-through,
+        // "" when there is none or the canvas is transparent
+        static std::string webSolidCanvasNotice(const WebProjectSettings& web, const std::vector<std::string>& seeThroughScenes);
         static std::vector<std::string> webNativePluginFiles(const fs::path& webPluginsDir);
         // the drop-in plugin folders' web/*.js below plugins/native (nativeRoot): "AdsKit/ads.js",
         // in plugin-name order; the page loads them from plugins/<Name>/ after the flat ones

@@ -681,3 +681,24 @@ Recorded by the implementer; each is the closest correct alternative to the text
     Two gaps stay: the rename that publishes the file, and a writer that pauses for more than 2 s.
     The sub-assets the database puts into a meta that is there wait the same way, and so does the
     fresh id of a scene whose file claims another scene's.
+21. **A `.meta` that is there and can't be read is left as it is (R1, R3).** It can't be opened, does
+    not parse, or holds an unresolved merge conflict. Before, its asset got a new GUID and the file
+    was written over, which broke every reference and lost the labels and the import settings. Now
+    the asset keeps the GUID of the only `guid:` line in the text, or the one the session or the
+    index cache knows (with its former GUIDs and sub-assets). With neither it is not in the database
+    until the file reads, as a file in an Excluded Folder: a reference to it stores its path alone,
+    never a GUID made up meanwhile. So is a copy made with such a meta. Import settings are the
+    defaults, in memory. The Console names each file once, and more than three on one line with the
+    count. The file is taken when it reads, a permission given back included (on Windows with the
+    next change of the file, or the next open). An export counts a reference to such an asset as one
+    to a missing asset, and warns of the others. A meta modified less than 2 s ago is still taken
+    for one being written, as before, and is looked at again after 2 s. A conflict resolved to the
+    other side's GUID while the project is open keeps the one this project used as a former GUID,
+    written into the `.meta` once that kept still for 2 s. Resolved while the editor is closed it
+    does not: references by the other GUID are missing then, as after any merge.
+22. **An empty `.meta`, or one without its `guid:` line, gets the known GUID back (R1).** A crash or
+    a full disk can leave it empty. It holds nothing to lose, so it is written: with the GUID, former
+    GUIDs and sub-assets the session or the index cache knows, also when the asset file changed
+    since, unless another file holds that GUID. The Console says it once: an empty file lost its
+    import settings and labels. Only an asset nothing is known of gets a new GUID. An importer's
+    settings written before a new asset's GUID are one of those, and are not worth a line.

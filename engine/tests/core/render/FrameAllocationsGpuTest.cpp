@@ -59,7 +59,7 @@ namespace {
             uint64_t least = UINT64_MAX;
             for (int i = 0; i < 40; i++){
                 move(i);
-                testsupport::ThreadAllocationCount allocations;
+                testsupport::OwnAllocationCount allocations;   // not the driver's
                 Engine::systemDraw();
                 const uint64_t made = allocations.count();
                 if (i >= 20)

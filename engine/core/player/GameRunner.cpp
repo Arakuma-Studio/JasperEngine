@@ -19,6 +19,7 @@
 #include "debug/DebugDraw.h"
 #include "debug/EventTrace.h"
 #include "device/Device.h"
+#include "device/PlatformDefaults.h"
 #include "input/InputActions.h"
 #include "io/ContentFiles.h"
 #include "io/Data.h"
@@ -391,8 +392,11 @@ void applySettings(const PlayerConfig& game) {
     if (game.defaultFilterPoint) Engine::setDefaultTextureFilter(TextureFilter::NEAREST);
     pixelart::BitmapTextCache::get().setBudgetMiB(game.bitmapTextCacheMiB);
     UISystem::setDefaultFont(game.uiDefaultFont);
+    Screen::setKeyboardAvoidance(game.uiKeyboardAvoidance);
     if (game.canvasScaler != CanvasScalerSettings()) Engine::setDefaultCanvasScaler(game.canvasScaler);
     Engine::setTextureStrategy(game.textureStrategy);
+    // before anything reads a platform's default
+    PlatformDefaults::setMode(game.platformDefaults);
     Engine::setAtmosphereQualityDefaults(game.atmosphereQuality[0], game.atmosphereQuality[1], game.atmosphereQuality[2]);
     Engine::setFoliageQualityDefaults(game.foliageQuality[0], game.foliageQuality[1], game.foliageQuality[2], game.foliageQualityUncapped);
     Engine::setFoliageDistanceScaleDefaults(game.foliageDistanceScale[0], game.foliageDistanceScale[1], game.foliageDistanceScale[2]);
@@ -407,6 +411,7 @@ void applySettings(const PlayerConfig& game) {
     Input::dragThreshold = game.dragThreshold;
     // before the window, which asks the X server for them
     platformConfig().linuxTouch = game.linuxTouch;
+    Input::setRawMouseDelta(game.rawMouseDelta);
     // before the first scene's scripts
     LuaBinding::setSharedScriptModules(game.sharedScriptModules);
     GamepadCursor::setDefaults(game.gamepadCursor);

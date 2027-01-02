@@ -21,6 +21,7 @@
 #include "terrain/FoliageRules.h"
 #include "terrain/FoliageScatter.h"
 #include "util/ImpostorBaker.h"
+#include "util/TerrainMapUtils.h"
 
 #include <algorithm>
 #include <chrono>
@@ -214,8 +215,16 @@ void editFoliageFromOps(const CallPtr& call, const TerrainTarget& target, std::v
         const OpParam* layerParam = aim && aim->kind == OpParam::Kind::Object ? aim->find("detail_layer") : nullptr;
         if (!layerParam || layerParam->kind != OpParam::Kind::Number) continue;
         const int layer = static_cast<int>(layerParam->number);
-        if (window && layer >= 0 && layer < static_cast<int>(component.foliageLayers.size()) && component.foliageLayers[layer].densityMap.empty()) {
-            window->ensureDensityMap(target.project, target.scene, target.entity, layer);
+        if (!window || layer < 0 || layer >= static_cast<int>(component.foliageLayers.size())) continue;
+        // (one still to load is not known to be unreadable yet)
+        Texture& densityMap = component.foliageLayers[layer].densityMap;
+        if (TerrainMapUtils::hasMap(densityMap)) TerrainMapUtils::loadNow(densityMap);
+        if (densityMap.empty()) {
+            std::string error;
+            if (!window->ensureDensityMap(target.project, target.scene, target.entity, layer, error)) {
+                call->fail(error);
+                return;
+            }
         }
     }
 

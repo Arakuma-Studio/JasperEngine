@@ -276,6 +276,12 @@ std::vector<editor::ShaderLibraryMatrix::Variant> editor::ShaderLibraryMatrix::b
                     lightingEnvironment.lightCapacity = capacity;
                     lightingEnvironment.shadows = shadows != 0;
                     lightingEnvironment.shadowsHQ = shadows == 2;
+                    // a scene of one light ('Lim'), beside the ones for several
+                    if (lit && capacity == 8 && !shadows){
+                        MeshShaderEnvironment oneLight = lightingEnvironment;
+                        oneLight.singleLight = true;
+                        addMesh(modeLabel + ", one light", referenceOf({}), inputs, oneLight);
+                    }
                     const std::string label = modeLabel + (lit ? ", " + std::to_string(capacity) + " lights" +
                                                            (shadows == 2 ? ", shadows (high filters)" : (shadows ? ", shadows" : "")) : "");
                     if (mode == modes.front() && capacity == 8 && !shadows){

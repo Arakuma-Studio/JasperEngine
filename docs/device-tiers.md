@@ -63,6 +63,44 @@ The engine embeds the JSON (`engine/core/device/GpuTiersData.cpp`, written by `-
 parses it once at startup. The script checks its acceptance table (Adreno 530/650/740, Mali-G52/G78,
 PowerVR, Apple A12/A15/M1, Intel UHD, RTX 3060, SwiftShader) before it writes anything.
 
+## Project Settings > Quality > Device Detection
+
+Which device gets which tier is the project's to change. It alone changes no picture: a tier lowers
+only what the project's Device Tiers table says.
+
+**Rules** is an ordered list, empty by default. The first rule that holds for a device picks its tier,
+before the database above. Every condition a rule gives has to hold:
+
+- **Platform**: Android, Apple (iOS and macOS), PC (Windows and Linux) or Web. A platform alone is a
+  rule: Web, Medium.
+- **GPU**: names or patterns separated by commas, as whole words of the GPU's name: `mali g57`,
+  `adreno 6[0-3]\d` (`\d` a digit, `[0-3]` one of a range, `.` any character). Upper case, `(TM)` and
+  dashes do not matter.
+- **Vendor**, as the database names it (`qualcomm`, `arm`, `apple`...).
+- **Memory (MB)** and **CPU Cores**, from and to, both included. Memory is what the device reports to
+  the game, less than its box says: a phone sold with 4 GB reports about 3600 MB. Firefox and Safari
+  report none; a range holds for no device that does not say.
+
+A rule that is wrong (an unfinished pattern, a range the wrong way round) shows why in red, and one
+that never holds because an earlier rule takes its devices says so. In a game a wrong rule is skipped
+with one error in the log, and the others apply. **Test** shows the tier a device would get, by name,
+memory and cores, and which rule picks it.
+
+The editor's previews follow the rules too: the Game view's simulated phone with its tier on Auto, and the
+tier Shader Cost measures at. They know a phone by its GPU alone. A rule with a memory or core range holds
+for none of them, and where it could give the phone another tier they say so beside it; **Test** takes
+the numbers.
+
+**Unknown Phone**, **Unknown Web GPU** and **Unknown PC** are the thresholds of a GPU neither a rule
+nor the database knows. Their defaults: on phones Low under 3072 MB, Medium under 6144 MB and when no
+memory is reported, else High; in a browser Low under 4096 MB, else Medium; on computers Medium up to
+2 cores, else High.
+
+Forced Tier, `Device.setTier` and `--device-tier` win over the rules. The GPU quirks read the real GPU,
+whatever a rule says. The log and `Device.tierReason` name the rule: `Adreno (TM) 650, project rule 2
+(adreno 6[4-5]\d), tier Low`. Agents: `quality.device_detection.rules` (the whole list) and
+`quality.device_detection.thresholds.*`, and `get_device_info {test: {gpu, platform, memory_mb, cores}}`.
+
 ## Project Settings > Quality > Device Tiers
 
 One table per platform family (Desktop, Mobile, Web): a row per setting, a column per tier. An
@@ -179,10 +217,12 @@ The Game view toolbar's **Device** menu: Auto, Low, Medium, High or Ultra, a pla
 macOS, Linux, Android, iOS or Web; Auto is the simulated phone's, else this computer's) and a thermal
 state (This Machine, Nominal, Fair, Serious, Critical). In Play the chosen tier's overrides apply, from
 the table of the platform's family. Auto is what an exported game does there: the project's Forced Tier of
-that family, else the tier the simulated phone detects from its GPU, else none. With no tier too, Play takes the quality the project gives that
+that family, else the tier the simulated phone detects from its GPU (the project's Device Detection rules, then the database), else none. With no tier too, Play takes the quality the project gives that
 platform: shadow tier, Light Mode's Automatic, Atmosphere Quality, Foliage Quality and Distance,
 Terrain Quality, Mobile PBR Tier, HTML UI MSAA's Auto and Realtime 3D Quality (`Device::getQualityPlatform`;
-a game always reads its own platform). It is the platform's quality, not its GPU or speed. The Stats
+a game always reads its own platform). It is the platform's quality, not its GPU or speed. A simulated phone whose platform is
+Web also gets the web game's resolution: its screen's pixels up to Project Settings > Player > Web > Max Pixel
+Ratio, which is what a tier's Render Scale then multiplies. The Stats
 overlay shows the tier in effect, the platform and the thermal state. Play's end
 ends the simulation; the toolbar keeps its choice for the next Play.
 
@@ -206,12 +246,73 @@ the one of the platform. The values come from the functions the engine itself as
 game agree. It cannot show the device's speed, driver differences, or features its GPU lacks: test those
 on the device.
 
+Nor does it show one difference of macOS: a game exported with **Graphics API** OpenGL has more saturated
+colours on a wide-gamut screen, because macOS's OpenGL layer cannot be told that the colours are sRGB. Metal,
+the default, shows them right.
+
 The same rows are in the Build window (**Different on Android**), the Build Report's **Device** tab and
 `get_device_info`. The Build Report adds each scene's memory against the platform's limits:
 a build notes a scene from 80% of one, and warns of a scene over it ([shipping](shipping.md)).
 
 A new per-platform default in the engine needs a row in `editor/device/DeviceDifferences.cpp`; a unit test
 fails for a project setting with a value per platform and no row.
+
+**Equalize**, in the toolbar, sets Platform Defaults to Equal (below). The equals button of a row gives the
+device this computer's value of that one setting. Each is one undo step. Memory and speed rows have none:
+a phone cannot take them from a computer.
+
+## Platform Defaults
+
+**Project Settings > Quality > Platform Defaults** (`quality.platform_defaults`) is what a quality setting
+nobody set is worth:
+
+- **Equal**: one value on every platform, chosen with phones in mind. Every new project and template has it.
+- **Per Platform**: phones and the web get less than computers. Every project from before the setting has
+  it: `project.yaml` without the `platformDefaults` key means Per Platform, and a save never adds the key.
+
+A value the project sets itself wins in both. Changing the choice is one undo step and moves only the
+values that were still the default.
+
+| What | Per Platform: desktop / Android / iOS / web | Equal |
+|---|---|---|
+| Shadow Tier | High / Low / Low / Medium | Medium |
+| Atmosphere Quality | High / Low / Low / Low | Low |
+| Foliage Quality | High on all, no caps | Medium |
+| Terrain Quality | High on all | Medium |
+| Lights and contact shadows | High / Low / Low / Medium | Medium |
+| Mobile PBR Tier | Full / Reduced / Reduced / Reduced | Full |
+| HTML UI MSAA, Auto | 4 / 1 / 1 / 1 | 1 |
+| Realtime 3D Quality | High / Low / Medium / Low | Medium |
+| Title Art Effects Quality | Full / Mobile / Mobile / Mobile | Mobile |
+| Particle World Budget, 0 | 262,144 / 65,536 / 65,536 / 131,072 | 65,536 |
+| Water wake map, Auto | 256 / 128 / 128 / 128 | 128 |
+| Voxel Volume quality, Automatic | High / Low / High / Low | Medium |
+| Terrain World detail distance | 1 / 0.5 / 1 / 0.5 | 0.5, 6 near tiles |
+| Terrain World collision | 128 / 96 / 128 / 64 m | 128 m |
+| Carve Tiles Per Tick, Auto | 4 / 2 / 2 / 2 | 2 |
+
+(The editor of an earlier version wrote High, Low, Low foliage and High to Low terrain tiers into each new
+project. Equalize moves those too.)
+
+Equal asks more of a phone than Per Platform did: three shadow cascades instead of two, the general
+shadow variants instead of the Low tier's own ([shadows](rendering/shadows.md)), the variants of Lit
+with every material effect, 75% of the terrain details. No phone was measured for the table, so try the
+game on the weakest device it has to run on. To give weak devices less, use a Device Tier: it lowers what
+one kind of device draws, on every platform alike.
+
+**Memory is not in the table.** The limits for textures, voxels and resident ground stay per platform, because
+a phone does not have the memory. Device Preview lists them, and the export says which scene goes over.
+
+The table is `equaldefaults` in `engine/core/device/EqualDefaults.h`.
+
+## The order a value is decided in
+
+1. The scene's or component's own value, else the project's value for the platform, else its Platform Default.
+2. The active Device Tier's cell caps it: the lower of the two (a bias multiplies, Off turns it off).
+3. The Thermal Response lowers it further while the device is hot.
+4. A memory warning lowers Texture Quality further, for the rest of the run.
+
+So a tier never raises a value, and Equal does not undo a tier.
 
 ## Thermal response
 
@@ -258,8 +359,11 @@ quality), never content. Every change is logged. Lua sees the platform's state a
 
 A low-memory warning comes from Android's `onTrimMemory` (RUNNING_LOW and above, every level of a
 backgrounded app but UI_HIDDEN), iOS's `didReceiveMemoryWarning`, or on the web from a heap
-heuristic: the wasm heap above 90% of its maximum, or Chromium's `performance.memory` above 90% of
-its limit. At the next frame the engine:
+heuristic: the wasm heap above 90% of its budget (and again for each further 10%), or Chromium's
+`performance.memory` above 90% of its limit. A phone's browser reloads a page that uses too much and
+tells it nothing first, so the budget is Project Settings > Web > Memory Budget (`web.memory_budget_mb`;
+Automatic: 768 MB on phones and tablets, an estimate, elsewhere all a page may have). At the next
+frame the engine:
 
 - clears the pools' unused entries: the model and texture CPU copies that can be loaded again,
   unused shaders, sounds and fonts (`Engine::clearUnusedPools`),
@@ -285,7 +389,7 @@ MB on desktops, 8 on mobile, 6 on the web) is how much of their data a frame upl
 - a second update of the same resource in one frame waits for the next (sokol's rule);
 - the cleanups that free a load's pixels run after the upload that reads them.
 
-Objects loaded on the main thread (Async Loading off, the players' default) share the frame's
+Objects loaded on the main thread (Async Loading off, as in projects from before it was on by default) share the frame's
 bytes, the queue's uploads counted first: the textures and buffers of the meshes, the textures of
 the UI elements, points and sky, and the images of HTML UI documents. Past them an object's load
 waits for the next frame, as for a texture still loading, and the files of the textures that wait

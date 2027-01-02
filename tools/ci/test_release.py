@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of tools/ci/release.sh (python3 -I tools/ci/test_release.py), against a stand-in gh on PATH
 that keeps its releases in a scratch directory: a release is a draft until every asset is on it at
-its size, a dry run stays a draft of its own tag, a re-run takes a failed run's draft at its own commit or
+its size, a group of files whose upload broke is sent again and no other, a dry run stays a draft of its own tag, a re-run takes a failed run's draft at its own commit or
 re-uploads to a release of the same commit and refuses one of another, nightlies past the newest 14 go with their tags while
 stable and toolchain releases stay, and the version, channel and commit checks.
 """
@@ -22,7 +22,9 @@ SCRIPT = HERE / "release.sh"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 VERSION = "nightly-20261112"
 
-# releases.txt: "<tag> <draft> <commit>" lines; assets.txt: "<name> <size>" of the one release in play
+# releases.txt: "<tag> <draft> <commit>" lines; assets.txt: "<name> <size>" of the one release in play;
+# starter.txt: "<id> <name>" of what a broken upload left, which GitHub shows in the asset list alone.
+# An upload with the file FAKE_BREAK breaks off at it, FAKE_BREAKS times
 FAKE_GH = r"""#!/usr/bin/env bash
 S="$FAKE_STATE"
 echo "gh $*" >> "$S/calls.log"
@@ -31,7 +33,7 @@ case "$1 $2" in
     while read -r tag draft commit; do echo "$tag $draft"; done < "$S/releases.txt"; true ;;
 "release view")
     line="$(grep "^$3 " "$S/releases.txt")" || { echo "release not found" >&2; exit 1; }
-    if [[ "$*" == *assets* ]]; then cat "$S/assets.txt" 2>/dev/null; true; else echo "$line" | awk '{print $2}'; fi ;;
+    if [[ "$*" == *databaseId* ]]; then echo 7; elif [[ "$*" == *assets* ]]; then cat "$S/assets.txt" 2>/dev/null; true; else echo "$line" | awk '{print $2}'; fi ;;
 "release create")
     commit=""; args=("$@"); for i in "${!args[@]}"; do [[ "${args[$i]}" == --target ]] && commit="${args[$((i+1))]}"; done
     echo "$3 true $commit" >> "$S/releases.txt" ;;
@@ -41,7 +43,20 @@ case "$1 $2" in
 "release upload")
     seen=0
     for a in "$@"; do
-        [[ $seen == 1 && "$a" != "${FAKE_SKIP:-none}" ]] && echo "$a $(stat -c %s "$a")" >> "$S/assets.txt"
+        if [[ $seen == 1 && "$a" != "${FAKE_SKIP:-none}" ]]; then
+            if grep -q " $a$" "$S/starter.txt" 2>/dev/null; then echo "HTTP 422: ReleaseAsset.name already exists" >&2; exit 1; fi
+            broken="$(cat "$S/broken" 2>/dev/null || echo 0)"
+            if [[ "$a" == "${FAKE_BREAK:-none}" && $broken -lt ${FAKE_BREAKS:-0} ]]; then
+                echo $((broken + 1)) > "$S/broken"
+                echo "$((broken + 100)) $a" >> "$S/starter.txt"
+                echo "HTTP 408: Upload body timed out due to inactivity" >&2; exit 1
+            fi
+            if grep -q "^$a " "$S/assets.txt" 2>/dev/null; then
+                [[ "$*" == *--clobber* ]] || { echo "asset under the same name already exists: [$a]" >&2; exit 1; }
+                sed -i "/^$a /d" "$S/assets.txt"
+            fi
+            echo "$a $(stat -c %s "$a")" >> "$S/assets.txt"
+        fi
         [[ "$a" == -- ]] && seen=1
         true
     done ;;
@@ -49,6 +64,11 @@ case "$1 $2" in
     sed -i "/^$3 /d" "$S/releases.txt" ;;
 "api repos/o/r/releases/generate-notes")
     echo "## What's Changed" ;;
+"api repos/o/r/releases/7/assets"*)
+    cat "$S/starter.txt" 2>/dev/null; true ;;
+"api repos/o/r/releases/assets/"*)
+    [[ "$*" == *"-X DELETE"* ]] || exit 3
+    sed -i "/^${2##*/} /d" "$S/starter.txt" ;;
 api*)
     awk -v t="${2##*/}" '$1 == t { print $3 }' "$S/releases.txt" ;;
 *) echo "fake gh: unhandled $*" >&2; exit 3 ;;
@@ -80,7 +100,7 @@ class ReleaseTest(unittest.TestCase):
 
     def run_script(self, *args: str, **env: str) -> subprocess.CompletedProcess:
         environ = dict(os.environ, PATH=f"{self.tmp / 'bin'}:{os.environ['PATH']}", FAKE_STATE=str(self.state),
-                       GITHUB_REPOSITORY="o/r", **env)
+                       GITHUB_REPOSITORY="o/r", RETRY_DELAY="0", **env)
         return subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, env=environ, timeout=60)
 
     def releases(self) -> dict[str, tuple[str, str]]:
@@ -104,6 +124,41 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("--prerelease", calls)
         self.assertIn("--draft=false --prerelease --latest=false", calls)
         self.assertLess(calls.index("release upload"), calls.index("--draft=false"))
+
+    def uploads(self) -> list[tuple[str, ...]]:
+        """The files of each `gh release upload`, in the order they were sent."""
+        return [tuple(line.split(" -- ", 1)[1].split()) for line in self.calls().splitlines() if line.startswith("gh release upload ")]
+
+    def more_archives(self) -> str:
+        """Enough files for three groups; the name of one in the middle."""
+        for n in range(18):
+            (self.assets / f"jasperengine-enginelib-{n:02d}-{VERSION}.zip").write_text("library" * (n + 1))
+        return f"jasperengine-enginelib-05-{VERSION}.zip"
+
+    def test_an_upload_that_breaks_once_is_sent_again_with_its_group_alone(self):
+        broken = self.more_archives()
+        p = self.run_script("publish", "nightly", VERSION, COMMIT, str(self.assets), FAKE_BREAK=broken, FAKE_BREAKS="1")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.releases()[VERSION], ("false", COMMIT))
+        uploads = self.uploads()
+        groups = set(uploads)
+        self.assertEqual(len(groups), 3, uploads)
+        self.assertEqual(sorted(name for group in groups for name in group), sorted(p.name for p in self.assets.iterdir()))
+        for group in groups:
+            self.assertEqual(uploads.count(group), 2 if broken in group else 1, group)
+        # what the broken one left had to go first: GitHub keeps its name, and --clobber does not see it
+        self.assertEqual((self.state / "starter.txt").read_text(), "")
+        listed = (self.state / "assets.txt").read_text().splitlines()
+        self.assertEqual(len(listed), len(set(listed)))
+
+    def test_an_upload_that_always_breaks_leaves_the_draft(self):
+        broken = self.more_archives()
+        p = self.run_script("publish", "nightly", VERSION, COMMIT, str(self.assets), FAKE_BREAK=broken, FAKE_BREAKS="99")
+        self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(sum(broken in group for group in self.uploads()), 5)
+        self.assertIn("gave up after 5 tries", p.stderr)
+        self.assertEqual(self.releases()[VERSION], ("true", COMMIT))
+        self.assertNotIn("--draft=false", self.calls())
 
     def test_a_missing_upload_leaves_the_draft(self):
         p = self.run_script("publish", "nightly", VERSION, COMMIT, str(self.assets), FAKE_SKIP="SHA256SUMS")

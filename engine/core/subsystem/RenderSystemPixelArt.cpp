@@ -456,7 +456,7 @@ unsigned int RenderSystem::fixedResolutionWidth() const{
     }
     unsigned int width = 0, height = 0;
     TextureFilter filter = TextureFilter::NEAREST;
-    scene->resolveFixedResolution(width, height, filter);
+    scene->resolveFixedResolution(targetViewRect(), width, height, filter);
     return width;
 }
 
@@ -467,7 +467,7 @@ unsigned int RenderSystem::fixedResolutionHeight() const{
     }
     unsigned int width = 0, height = 0;
     TextureFilter filter = TextureFilter::NEAREST;
-    scene->resolveFixedResolution(width, height, filter);
+    scene->resolveFixedResolution(targetViewRect(), width, height, filter);
     return height;
 }
 
@@ -479,7 +479,7 @@ TextureFilter RenderSystem::fixedResolutionFilter() const{
     }
     unsigned int width = 0, height = 0;
     TextureFilter filter = TextureFilter::NEAREST;
-    scene->resolveFixedResolution(width, height, filter);
+    scene->resolveFixedResolution(targetViewRect(), width, height, filter);
     return filter;
 }
 

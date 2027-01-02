@@ -10,9 +10,7 @@
 #include "util/SHA1.h"
 #include "Out.h"
 #include "StreamPreserved.h"
-
-#include <fstream>
-#include <iterator>
+#include "io/watch/SharedFileReader.h"
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -20,11 +18,23 @@ using namespace jasperengine::editor;
 namespace fs = std::filesystem;
 
 bool DocumentFiles::readBytes(const fs::path& path, std::string& bytes) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
+    // not std::ifstream: on a read error libc++'s takes what it has for the whole file, and libstdc++'s
+    // streambuf iterator throws. (A folder opens as a file does on Linux and macOS)
+    SharedFileReader in;
+    if (!in.open(path))
         return false;
-    bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    return !in.bad();
+    std::string read;
+    char block[65536];
+    for (;;) {
+        const int64_t got = in.read(block, sizeof(block));
+        if (got < 0)
+            return false;
+        if (got == 0)
+            break;
+        read.append(block, static_cast<size_t>(got));
+    }
+    bytes = std::move(read);
+    return true;
 }
 
 bool DocumentFiles::holds(const fs::path& path, const std::string& text, const std::function<std::string(const std::string&)>& canonical) {
@@ -167,13 +177,22 @@ LoadReport DocumentFiles::materialFileReport(const fs::path& path) {
         StreamLoad::BlockScope block(nullptr, "", document.root, RootKind::Material);
         Stream::decodeMaterial(document.root);
     } catch (const std::exception&) {
-        // unreadable: a new write replaces it, as before
+        // it does not parse: a new write replaces it, as before
     }
     return report;
 }
 
 SaveResult DocumentFiles::saveMaterial(const fs::path& path, const YAML::Node& encodedMaterial, DegradedSavePolicy policy, std::string* error) {
     if (policy == DegradedSavePolicy::Refuse) {
+        std::error_code ec;
+        std::string bytes;
+        if (fs::is_regular_file(path, ec) && !readBytes(path, bytes)) {
+            const std::string message = "\"" + FileUtils::pathToUtf8(path) + "\" is there but cannot be read, so it was not written over. "
+                    "Your changes are still in the editor.";
+            if (error) *error = message;
+            Out::error(message);
+            return SaveResult::Failed;
+        }
         const LoadReport report = materialFileReport(path);
         if (report.dropped() > 0) {
             if (error) {

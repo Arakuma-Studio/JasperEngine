@@ -3,26 +3,29 @@ name: 3D
 canvasWidth: 1280
 canvasHeight: 720
 scalingMode: expand
+uiKeyboardAvoidance: true
 textureStrategy: none
 vsync: true
+platformDefaults: equal
 foliageQuality:
-  desktop: high
-  mobile: low
-  web: low
+  desktop: medium
+  mobile: medium
+  web: medium
 dragThreshold: 1.3
 linuxTouch: touches
+mouseDelta: raw
 htmlUiMsaaSamples: 0
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true
 graphics:
   terrainQuality:
-    macos: high
-    ios: low
+    macos: medium
+    ios: medium
     web: medium
-    android: low
-    linux: high
-    windows: high
+    android: medium
+    linux: medium
+    windows: medium
   compressTerrainLayers: true
 windowMode: windowed
 windowWidth: 1280
@@ -39,7 +42,14 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 2295811491
+web:
+  transparentCanvas: false
+  oneStepPerWheelNotch: true
+  maxPixelRatio: 2
+  canvasAntialiasing: false
+startSceneId: 2856706088
+loading:
+  asyncLoading: true
 saveLocation: user_folder
 texture:
   platforms:
@@ -56,4 +66,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: a55ffc748832fa0affb23bc67d0c0081
+    filepathGuid: a49e4dcd084d0c31e8758f70d2e22ce3

@@ -340,12 +340,13 @@ editor::App::App(){
         [this](const std::string& message) {
             const std::string path = PlayContentCheck::pathOfMessage(message);
             const std::vector<std::string>& include = project.settings().getAssetStripping().alwaysInclude;
-            return !path.empty() && message.find("(unreferenced)") != std::string::npos &&
+            // (a Build Profile's own list is not the project's)
+            return !path.empty() && message.find("change Always Include (") != std::string::npos &&
                    std::find(include.begin(), include.end(), path) == include.end();
         },
         [this](const std::string& message) { PlayContentCheck::addToAlwaysInclude(project, PlayContentCheck::pathOfMessage(message)); });
     ConsoleWindow::addMessageCommand(PlayContentCheck::PREFIX, ICON_FA_BAN " Show Exclude From Build",
-        [](const std::string& message) { return message.find("(excluded: ") != std::string::npos; },
+        [](const std::string& message) { return message.find("change Exclude From Build (") != std::string::npos; },
         [this](const std::string&) { projectSettingsWindow.open(&project, "Player", "Exclude From Build"); });
     playInput = new PlayInput(&project);
     sceneWindow = new SceneWindow(&project);
@@ -2383,6 +2384,14 @@ void editor::App::migrateAssetReferences(){
 }
 
 void editor::App::showAlert(){
+    drawAlert();
+    if (!alert.needShow && replacedAlert) {
+        alert = std::move(*replacedAlert);
+        replacedAlert.reset();
+    }
+}
+
+void editor::App::drawAlert(){
     if (alert.needShow && !alertPendingChoice.empty()) {
         // An MCP agent answered the alert (respond_dialog): press that button
         const std::string choice = std::move(alertPendingChoice);
@@ -2401,6 +2410,9 @@ void editor::App::showAlert(){
         return;
     }
     if (alert.needShow) {
+        EditorDialogInfo top;
+        alertWaits = alert.drawn && usersAlert() != 0 && EditorModal::topModal(top) && top.title != alert.title;
+        if (alertWaits) return;
         ImGui::OpenPopup((alert.title + "##AlertModal").c_str());
 
         ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
@@ -2411,6 +2423,7 @@ void editor::App::showAlert(){
                                 ImGuiWindowFlags_Modal;
 
         if (EditorModal::begin((alert.title + "##AlertModal").c_str(), nullptr, flags)) {
+            alert.drawn = true;
             // the last button is the one Escape stands for
             std::vector<std::string> labels;
             size_t initial = 0;
@@ -4767,7 +4780,7 @@ bool editor::App::getOpenDialog(EditorDialogInfo& out) const {
     out = EditorDialogInfo();
     // it holds the main thread, so nothing below can change while it is open
     if (EditorFilePicker::info(out)) return true;
-    if (alert.needShow) {
+    if (alert.needShow && !alertWaits) {
         out.kind = "alert";
         out.title = alert.title;
         out.message = alert.message;
@@ -4779,6 +4792,7 @@ bool editor::App::getOpenDialog(EditorDialogInfo& out) const {
         switch (alert.type) {
             case AlertType::Info:
                 out.choices = {"ok"};
+                out.blocksEdits = usersAlert() == 0;
                 break;
             case AlertType::Confirm:
                 out.choices = {"yes", "no"};
@@ -4864,8 +4878,20 @@ void editor::App::beforeFrame() {
         return;
     }
     processProjectChange();
+    attachImportQueues();
     // a layout applies between frames: a preset picked, or a project that opened (S25 R17)
     layouts.beforeFrame();
+}
+
+// Before the frame that runs a call and draws the scene it opens: without its queue a model loads at its
+// source's size (MeshSystem::setModelCookGate), and an imported sprite or a cooked texture does not resolve
+void editor::App::attachImportQueues() {
+    if (projectLoading || project.getProjectPath().empty()) return;
+    // texture cooks (S14 R8), model cooks (S53 R13), .aseprite imports (S44) and Sprite Atlas builds (S45)
+    TextureCookQueue::get().attach(&project);
+    ModelCookQueue::get().attach(&project);
+    pixelart::aseprite::AsepriteImporter::get().attach(&project);
+    sprite::SpriteAtlasBuilder::get().attach(&project);
 }
 
 void editor::App::processProjectChange() {
@@ -4912,23 +4938,14 @@ void editor::App::pollExternalChanges(){
     wake = htmlui::HtmlUiAutoImport::get().update(&project) || wake;
     // the asset database's walk a watcher batch started (S04 refresh, no poll)
     project.updateAssetScan();
-    // texture cooks (S14 R8): planned and cooked on the Background lane, swapped in here
-    if (!projectLoading && !project.getProjectPath().empty()) {
-        TextureCookQueue& cooks = TextureCookQueue::get();
-        if (cooks.getProject() != &project) cooks.attach(&project);
-        wake = cooks.update() || wake;
-        // and model cooks (S53 R13): cooked on the Background lane, the models showing them reloaded here
-        ModelCookQueue& models = ModelCookQueue::get();
-        if (models.getProject() != &project) models.attach(&project);
-        wake = models.update() || wake;
-        // .aseprite imports (S44): run on the Background lane, swapped in here
-        pixelart::aseprite::AsepriteImporter& imports = pixelart::aseprite::AsepriteImporter::get();
-        if (imports.getProject() != &project) imports.attach(&project);
-        wake = imports.update() || wake;
-        // Sprite Atlas builds (S45): packed on the Background lane, swapped in here
-        sprite::SpriteAtlasBuilder& atlases = sprite::SpriteAtlasBuilder::get();
-        if (atlases.getProject() != &project) atlases.attach(&project);
-        wake = atlases.update() || wake;
+    // what the import queues (attachImportQueues) cook and build on the Background lane starts and is swapped in here.
+    // Not in the frame that applies a layout: the calls held back in it (processMainThreadTasks) run before this work
+    // starts, as without a layout (the models of a scene one opens import as one batch)
+    if (!projectLoading && !layouts.isApplying() && !project.getProjectPath().empty()) {
+        wake = TextureCookQueue::get().update() || wake;
+        wake = ModelCookQueue::get().update() || wake;
+        wake = pixelart::aseprite::AsepriteImporter::get().update() || wake;
+        wake = sprite::SpriteAtlasBuilder::get().update() || wake;
     }
 
     const auto now = std::chrono::steady_clock::now();
@@ -6749,14 +6766,33 @@ void editor::App::importUnityParticles() {
     }
 }
 
+void editor::App::newAlert() {
+    std::vector<uint64_t> toolCalls = mcp::McpServer::get().runningCalls();
+    const bool usersIsOpen = alert.needShow && alert.toolCalls.empty() && alertPendingChoice.empty();
+    if (usersIsOpen && !toolCalls.empty() && !Platform::isHeadless()) replacedAlert = alert;
+    alert.needShow = true;
+    alert.serial = ++alertSerial;
+    alert.drawn = false;
+    alertWaits = false;
+    alert.toolCalls = std::move(toolCalls);
+    alertPendingChoice.clear();
+}
+
+bool editor::App::isAlertOfCall(uint64_t callSerial) const {
+    return alert.needShow && std::find(alert.toolCalls.begin(), alert.toolCalls.end(), callSerial) != alert.toolCalls.end();
+}
+
+uint64_t editor::App::usersAlert() const {
+    const bool users = alert.needShow && alert.type == AlertType::Info && alert.toolCalls.empty() && !Platform::isHeadless();
+    return users ? alert.serial : 0;
+}
+
 void editor::App::registerAlert(std::string title, std::string message) {
     registerAlert(title, message, "");
 }
 
 void editor::App::registerAlert(std::string title, std::string message, std::string note) {
-    alert.needShow = true;
-    alertSerial++;
-    alertPendingChoice.clear();
+    newAlert();
     alert.title = title;
     alert.message = message;
     alert.note = note;
@@ -6776,9 +6812,7 @@ void editor::App::registerOutsideAssetsAlert(const std::string& path) {
 }
 
 void editor::App::registerConfirmAlert(std::string title, std::string message, std::function<void()> onYes, std::function<void()> onNo) {
-    alert.needShow = true;
-    alertSerial++;
-    alertPendingChoice.clear();
+    newAlert();
     alert.title = title;
     alert.message = message;
     alert.note.clear();
@@ -6811,9 +6845,7 @@ void editor::App::registerCheckboxConfirmAlert(std::string title, std::string me
 }
 
 void editor::App::registerThreeButtonAlert(std::string title, std::string message, std::function<void()> onYes, std::function<void()> onNo, std::function<void()> onCancel) {
-    alert.needShow = true;
-    alertSerial++;
-    alertPendingChoice.clear();
+    newAlert();
     alert.title = title;
     alert.message = message;
     alert.note.clear();
@@ -7190,7 +7222,11 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      the same at a higher cost.
     // v90: the shadowed Lit programs read the shadows before the material, under their existing keys; the
     //      editor's views are one number in MESH bits 56-59, and bit 63 is the Low shadow tier ('Lim').
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v90";
+    // v91: a lit program without shadows in a scene of one light has a variant of its own (MESH bit 63 without
+    //      'Shw', 'Lim'), whose light loops turn once; an older cache has the Low shadow tier's meaning alone.
+    // v92: the unshadowed Lit programs add up their lights in one sum, under their existing keys; an older cache
+    //      draws the same at a higher cost.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v92";
 }
 
 void editor::App::pushTabNotificationStyle(){
@@ -7672,6 +7708,12 @@ void editor::App::cancelSaveDialogs() {
 
 void editor::App::processMainThreadTasks() {
     if (projectLoading) return;
+    // a layout (a project's as it opens) is applied later in this frame: a call that opens a panel waits for it.
+    // One frame, not until it is applied: a frame that shows no panels (the Project Hub) never holds them back
+    if (layouts.takeFrameBeforeApply()) {
+        requestRedraw();
+        return;
+    }
     // the assets that arrived while the editor was closed are imported first, a few per frame with
     // the bar saying so: what runs here next (an MCP call too) sees them imported, as after a load
     if (!project.applyOpenAssetChanges(OPEN_IMPORT_FRAME_MS)) {

@@ -19,6 +19,7 @@
 #include "render/shadow/ShadowTiers.h"
 #include "texture/MaterialPbr.h"
 #include "device/DeviceSettings.h"
+#include "device/PlatformDefaults.h"
 #include "pixelart/ScreenTransition.h"
 #include "debug/DebugOverlay.h"
 #include "render/GpuCreation.h"
@@ -105,6 +106,8 @@ namespace jasperengine::player {
         int bitmapTextCacheMiB = 0;
         // Project Settings > UI > Default Font (#984): assets-relative, "" the engine font
         std::string uiDefaultFont;
+        // Project Settings > UI > Keyboard Avoidance
+        bool uiKeyboardAvoidance = false;
 
         // loading
         uint32_t loadingScene = 0;         // 0: none
@@ -130,6 +133,8 @@ namespace jasperengine::player {
         bool simulateTouchFromMouse = false;
         float dragThreshold = 0.0f;         // Input > Drag Threshold, mm (Input::dragThreshold)
         bool linuxTouch = false;            // Input > Touch Screens on Linux: Touches (PlatformConfig::linuxTouch)
+        // Input > Mouse Delta: Raw (Input::setRawMouseDelta)
+        bool rawMouseDelta = false;
         // Project Settings > Time, seconds: the fixed step and the frame delta cap
         double fixedTimestep = 1.0 / 60.0;
         double maximumDeltaTime = 0.25;
@@ -159,6 +164,8 @@ namespace jasperengine::player {
         bool sdfPrimitives = true;
         bool transformAwareText = true;
         PbrTier mobilePbrTier = PbrTier::REDUCED;
+        // Project Settings > Quality > Platform Defaults: what the settings left automatic are worth
+        PlatformDefaultsMode platformDefaults = PlatformDefaultsMode::PER_PLATFORM;
         // Project Settings > Graphics > Light Mode
         LightMode lightMode = LightMode::AUTOMATIC;
         // Project Settings > Graphics > Screen Transitions (S48): "transitions", written when not the defaults

@@ -578,6 +578,9 @@ namespace jasperengine{
 		// every Light component of the scene is Directional (enabled or not, so a flashlight
 		// switched on keeps the variant): the 'Dlo' variant of Lit and of the forks that take it
 		bool directionalLightsOnly = false;
+		// the scene has one Light component at most (enabled or not): the lit variants without shadows
+		// loop over one light ('Lim', ShaderPool::getSingleLightProperty)
+		bool singleLight = false;
 		// S99: the scene has an Area Light / a light with an IES Profile (enabled or not): the
 		// built-in Lit's pixel-lit variants take USE_AREA_LIGHTS / USE_IES (in their builtin:lit
 		// reference); without them every variant stays the one it was
@@ -2262,6 +2265,10 @@ namespace jasperengine{
 		// every Light component is Directional (checkLightsAndShadow), and as the meshes loaded
 		bool directionalLightsOnly = false;
 		bool loadedDirectionalLightsOnly = false;
+		// two Light components were in the scene at once since load(), or a point or spot Light followed
+		// directional ones: the variants for several lights stay until the next load, and as the meshes loaded
+		bool severalLightsSeen = false;
+		bool loadedSeveralLights = false;
 		// docs/specs/baked-probes-and-indirect.md R21: the scene's bake has indirect light or probes
 		bool bakeLights = false;
 		bool loadedBakeLights = false;
@@ -3829,6 +3836,9 @@ namespace jasperengine{
 		// scene in draw(), the view's own in a secondary view
 		Framebuffer* targetFramebuffer() const;
 		Rect targetViewRect() const;
+		// a colour pass's viewport as gl_FragCoord sees it: in the window it is drawn higher while
+		// Keyboard Avoidance moves the image (SystemRender::setWindowShift)
+		static Rect windowViewport(const Rect& viewport, bool window);
 		bool isBaseLayer() const;
 		// shadow cameras of the pass being drawn, or of shadows
 		const LightCamera& lightCamera(int lightIndex, const LightComponent& light, int cameraIndex) const;

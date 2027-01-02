@@ -203,6 +203,8 @@ struct GameViewSettings {
     // the safe area outlined (safe-area spec 6.6)
     bool deviceOverlay = true;
     bool safeAreaOutline = false;
+    // a simulated device's on-screen keyboard opens while a text field of the game has the focus
+    bool onScreenKeyboard = false;
     CustomDeviceSettings custom{};
 
     bool operator==(const GameViewSettings& other) const {
@@ -215,7 +217,8 @@ struct GameViewSettings {
             && device == other.device && orientation == other.orientation && language == other.language
             && resolution == other.resolution && resolutionWidth == other.resolutionWidth
             && resolutionHeight == other.resolutionHeight && resolutionDpi == other.resolutionDpi
-            && deviceOverlay == other.deviceOverlay && safeAreaOutline == other.safeAreaOutline && custom == other.custom;
+            && deviceOverlay == other.deviceOverlay && safeAreaOutline == other.safeAreaOutline
+            && onScreenKeyboard == other.onScreenKeyboard && custom == other.custom;
     }
     bool operator!=(const GameViewSettings& other) const { return !(*this == other); }
 };

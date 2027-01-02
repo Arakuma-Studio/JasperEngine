@@ -3,11 +3,13 @@
 
 #include "ProjectNotices.h"
 
+#include "Generator.h"
 #include "Out.h"
 #include "Project.h"
 #include "Workspace.h"
 #include "command/CommandHistory.h"
 #include "command/type/DeviceSettingsCmd.h"
+#include "command/type/InputActionsCmd.h"
 #include "command/type/ProjectSettingsValuesCmd.h"
 #include "component/CharacterController2DComponent.h"
 #include "component/CharacterControllerComponent.h"
@@ -16,6 +18,7 @@
 #include "mcp/McpValues.h"
 #include "project/ProjectCook.h"
 #include "project/ProjectSettings.h"
+#include "settings/SettingsRegistry.h"
 #include "util/FileUtils.h"
 
 #include <algorithm>
@@ -84,6 +87,29 @@ namespace {
         };
         notice.restore = [](Project& project, const mcp::Json& before) {
             auto* command = new DeviceSettingsCmd(&project, deviceCutsBack(project, before));
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
+    // Play loads as the exported game does since new projects have Async Loading on: one with it off had
+    // its loads in the background in Play whatever the setting said
+    ProjectNotice asyncLoadingOff() {
+        ProjectNotice notice;
+        notice.id = "async-loading-off";
+        notice.raisedBy = [](const YAML::Node& root) {
+            return !root["loading"].IsDefined() || !root["loading"]["asyncLoading"].IsDefined();
+        };
+        notice.text = "Play now loads as the exported game does. With Async Loading off, as in this project, Play can start slower and "
+                      "pauses while a scene, model, texture or sound loads.";
+        notice.details = "Loads them in the background, in Play and in exported games: the game keeps running and objects appear once "
+                         "loaded. One undo step.";
+        notice.button = "Turn On Async Loading";
+        notice.setting = "player.async_loading";
+        notice.pending = [](const Project& project, const mcp::Json&) { return !project.settings().getLoadingSettings().asyncLoading; };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new ProjectSettingsValuesCmd(&project, {{"player.async_loading", mcp::Json(true)}}, "Turn On Async Loading");
             command->setNoMerge();
             project.getProjectCommandHistory()->addCommand(command);
         };
@@ -214,6 +240,23 @@ namespace {
         return notice;
     }
 
+    // The button gives a web setting the project never chose the value `button`; `asBefore`: it is still what
+    // an older project has without it (Exporter::webNoticesToRaise)
+    ProjectNotice webSetting(const std::string& id, const std::string& key, mcp::Json button, std::function<bool(const WebProjectSettings&)> asBefore) {
+        ProjectNotice notice;
+        notice.id = id;
+        notice.setting = key;
+        notice.pending = [asBefore](const Project& project, const mcp::Json&) {
+            return asBefore(project.settings().getWebProjectSettings());
+        };
+        notice.restore = [key, button](Project& project, const mcp::Json&) {
+            const SettingRow* row = SettingsRegistry::get().find(key);
+            project.getProjectCommandHistory()->addCommandNoMerge(
+                new ProjectSettingsValuesCmd(&project, {{key, button}}, std::string(button.is_boolean() ? "Turn On " : "Change ") + (row ? row->label : key)));
+        };
+        return notice;
+    }
+
     template <typename T>
     bool anyDrawnOnTheSteps(const Scene& scene) {
         const auto controllers = scene.getComponentArray<T>();
@@ -241,9 +284,81 @@ namespace {
         return notice;
     }
 
+    ProjectNotice webCanvasSolid() {
+        ProjectNotice notice = webSetting("web-canvas-solid", "web.transparent_canvas", true,
+                                          [](const WebProjectSettings& web) { return !web.transparentCanvas.value_or(false); });
+        notice.text = "The web game is now solid, as in Play: the page no longer shows through where a scene's background colour has an alpha below 1.";
+        notice.details = "Turns on Transparent Canvas: the page shows through the background again, as in this project's earlier web builds. One undo step.";
+        notice.button = "Show The Page";
+        return notice;
+    }
+
+    ProjectNotice webWheelStrength() {
+        ProjectNotice notice = webSetting("web-wheel-strength", "web.one_step_per_wheel_notch", true,
+                                          [](const WebProjectSettings& web) { return !web.oneStepPerWheelNotch.value_or(false); });
+        notice.text = "The mouse wheel is four times stronger in this project's web game than on desktop and in Play. New projects get the same strength everywhere.";
+        notice.details = "Turns on One Step Per Wheel Notch: the wheel scrolls and zooms as far on the web as on desktop. A web game tuned to the old "
+                         "strength then scrolls four times less. One undo step.";
+        notice.button = "Use Desktop Strength";
+        return notice;
+    }
+
+    ProjectNotice webPixelRatio() {
+        ProjectNotice notice = webSetting("web-pixel-ratio", "web.max_pixel_ratio", WebProjectSettings::NEW_PROJECT_MAX_PIXEL_RATIO,
+                                          [](const WebProjectSettings& web) { return web.maxPixelRatio.value_or(1.0f) == 1.0f; });
+        notice.text = "This project's web game is blurrier than its other builds on phones, Retina Macs and scaled displays: the browser enlarges a "
+                      "smaller picture. New projects draw at up to 2 pixels for one of the page's.";
+        notice.details = "Sets Max Pixel Ratio to 2: the web game is as sharp as the screen, and the GPU draws up to four times the pixels there. "
+                         "Screen.width and UI sized in pixels then count the screen's pixels, as on a phone. One undo step.";
+        notice.button = "Use Sharp Screens";
+        return notice;
+    }
+
+    // raised by Play, when the game of a project older than the setting captures the mouse (PlayInput)
+    ProjectNotice mouseDeltaCanvas() {
+        ProjectNotice notice;
+        notice.id = "mouse-delta-canvas";
+        notice.text = "This game looks around with the captured mouse, and turns slower in a larger window. Mouse Delta = Raw, the setting new projects start with, turns the same in every window.";
+        notice.details = "Sets Mouse Delta to Raw: Input.getMouseDelta() then gives the captured mouse's own movement, from the next Play on. The game turns at "
+                         "another speed than before, so adjust its mouse sensitivity afterwards. One undo step.";
+        notice.button = "Use Raw";
+        notice.setting = "input.mouse_delta";
+        notice.pending = [](const Project& project, const mcp::Json&) { return !project.settings().isMouseDeltaDeclared(); };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new MouseDeltaCmd(&project, true);
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
+    // A project made before Platform Defaults keeps its values per platform: said once, until it is equalized
+    ProjectNotice platformsDiffer() {
+        ProjectNotice notice;
+        notice.id = "platforms-differ";
+        notice.raisedBy = [](const YAML::Node& root) { return !root["platformDefaults"].IsDefined(); };
+        notice.raisedByEveryLoad = true;
+        notice.text = "This game looks different on phones and the web than on this computer. Window > General > Device Preview lists how.";
+        notice.details = "Gives every platform the same value for each quality setting that the project has not set itself: phones and the web "
+                         "draw more and work more than now, computers draw a little less. Memory limits stay per platform. One undo step.";
+        notice.button = "Equalize";
+        notice.setting = "quality.platform_defaults";
+        notice.pending = [](const Project& project, const mcp::Json&) {
+            return project.settings().getPlatformDefaults() == PlatformDefaultsMode::PER_PLATFORM;
+        };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new PlatformDefaultsCmd(&project, PlatformDefaultsMode::EQUAL);
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
     // (a list: find() hands out pointers)
     std::list<ProjectNotice>& noticeTable() {
-        static std::list<ProjectNotice> table = {deviceQualityOff(), dragThreshold(), linuxTouch(), microphoneVoiceProcessing(), characterInterpolationNone()};
+        static std::list<ProjectNotice> table = {deviceQualityOff(), asyncLoadingOff(), dragThreshold(), linuxTouch(), webCanvasSolid(), webWheelStrength(),
+                                                 webPixelRatio(), microphoneVoiceProcessing(), mouseDeltaCanvas(),
+                                                 characterInterpolationNone(), platformsDiffer()};
         return table;
     }
 
@@ -309,7 +424,7 @@ bool ProjectNotices::raise(const Project& project, const std::string& id, mcp::J
 
 bool ProjectNotices::isStored(const std::string& id) {
     const ProjectNotice* notice = find(id);
-    return !notice || !notice->button.empty();
+    return !notice || (!notice->button.empty() && !notice->raisedByEveryLoad);
 }
 
 bool ProjectNotices::isPending(const Project& project, const std::pair<std::string, mcp::Json>& entry) const {

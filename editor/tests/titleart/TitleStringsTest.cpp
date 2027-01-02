@@ -8,6 +8,8 @@
 
 #include <gtest/gtest.h>
 
+#include "cli/TitleArtCli.h"
+#include "io/watch/SharedFileReader.h"
 #include "titleart/TitleArtIO.h"
 #include "titleart/TitleArtOps.h"
 #include "titleart/TitleTranslations.h"
@@ -196,6 +198,43 @@ TEST_F(TitleStringsTest, MalformedFilesFailWithAMessage) {
     EXPECT_FALSE(parseTitleStringsXliff("<xliff version=\"3.0\"/>", out, error));
     EXPECT_FALSE(parseTitleStringsXliff("<notxliff/>", out, error));
     EXPECT_FALSE(parseTitleStringsXliff("<xliff", out, error));
+}
+
+// Cut after a whole row, a strings file still parses: what was read would be imported as all of it
+TEST_F(TitleStringsTest, AFileThatIsNotReadWholeChangesNoTitle) {
+    const std::string file = write("strings.csv", "file,key,en,de\nassets/titles/logo.titleart,logo.headline,BIG WIN,NEU\n" +
+                                                      std::string(static_cast<size_t>(kFaultChunkSize) * 2, '\n') +
+                                                      "assets/titles/other.titleart,logo.headline,BIG WIN,NEU\n");
+    write("project.yaml", "name: strings\nassetsDir: assets\n");
+    const std::string before = titleart::writeTitleArt(doc);
+    write("assets/titles/logo.titleart", before);
+    write("assets/titles/other.titleart", before);
+    const auto saved = [this](const char* name) {
+        std::string text;
+        return SharedFileReader::readAll(dir / "assets" / "titles" / name, text) ? text : std::string("unreadable");
+    };
+    const auto cli = [&] {
+        std::vector<std::string> args = {"import-title-art", file, "--project", dir.string()};
+        std::vector<char*> argv;
+        for (std::string& arg : args) argv.push_back(arg.data());
+        return TitleArtCli::runImport(static_cast<int>(argv.size()), argv.data(), "editor");
+    };
+
+    setReadFaultInjector([](const fs::path& path, uint64_t offset) { return path.filename() == "strings.csv" && offset == kFaultChunkSize; });
+    EXPECT_FALSE(import(file).ok);
+    // only the first read fails: the command reads the file for the titles it names, then once for each of them
+    int failures = 0;
+    setReadFaultInjector([&failures](const fs::path& path, uint64_t offset) {
+        return path.filename() == "strings.csv" && offset == kFaultChunkSize && failures++ == 0;
+    });
+    EXPECT_EQ(cli(), 1);
+    setReadFaultInjector(nullptr);
+    EXPECT_TRUE(saved("logo.titleart") == before);
+    EXPECT_TRUE(saved("other.titleart") == before);
+
+    EXPECT_EQ(cli(), 0);
+    EXPECT_NE(saved("logo.titleart").find("NEU"), std::string::npos);
+    EXPECT_NE(saved("other.titleart").find("NEU"), std::string::npos);
 }
 
 }  // namespace TitleStringsTest_cpp

@@ -332,6 +332,7 @@ Engine events (names valid for `RegisterEngineEvent`; handler arguments in order
 | `onBack` | `source` | Back that no menu document took ([html-ui.md](html-ui.md) "Back and menus"); one subscriber takes it. The engine never calls a script's `onBack` by name: the game's one handler subscribes through `Engine.onBack` and calls what it routes to |
 | `onVisibilityChanged` | `visible` | the window was hidden or shown again (minimized, unmapped, fully covered on macOS; a hidden web page): a hidden desktop game updates without drawing ([platform-services.md](platform-services.md)) |
 | `onOrientationChanged` | `orientation` (`ScreenOrientation`) | the interface rotated, after `onCanvasChanged` |
+| `onKeyboardAreaChanged` | none | `Screen.keyboardArea` changed: the on-screen keyboard opened, closed or changed its height |
 | `onSafeAreaChanged` | none | `Screen.safeArea` changed (rotation, platform insets, `Screen.setExtraInsets`), after `onCanvasChanged` / `onOrientationChanged` |
 | `onLowMemory` | none | the system is short of memory (Android, iOS); `Device.onLowMemory` follows at the next frame, after the engine cleared its caches |
 | `onUserDataChanged` | none | web only: another browser tab of the game stored files under `data://` and this tab has loaded them; read a save again before writing over it |
@@ -676,7 +677,8 @@ Unity-style polling with edges, touches and input actions (details: `jasper://do
 | `Input.getGamepadButtonDown(id, button)`, `getGamepadButtonUp(id, button)` | bool; `id` -1 any pad; `button` `Input.GAMEPAD_BUTTON_*` or a name |
 | `Input.anyKey`, `Input.anyKeyDown` (properties) | bool: any key, mouse or gamepad button held / pressed this frame. `Input.anyKeyDown()` works too (S22's spelling: a boolean called without arguments gives itself back) |
 | `Input.inputString` (property) | UTF-8 text typed this frame (`"\b"` backspace, `"\n"` return) |
-| `Input.mouseDelta`, `Input.mouseScrollDelta` (properties) | `Vector2`: movement this frame (canvas px, y down; works captured), wheel steps (y up) |
+| `Input.mouseDelta`, `Input.mouseScrollDelta` (properties) | `Vector2`: movement this frame (canvas px, y down; while captured by `rawMouseDelta`), wheel steps (y up) |
+| `Input.rawMouseDelta` (property) | rw bool: while the mouse is captured its delta is its own movement, not canvas px. Starts as Project Settings > Input > Mouse Delta (`jasper://docs/input`, Pointer lock) |
 | `Input.getKeyLabel(key)` | string: what the user's keyboard prints on the key, for prompts ("Z" for `"w"` on a French keyboard), else its name ("Space"). Letter keys are positions named by the US layout, on every platform: `"w"` is the key above S. nil for an unknown name. iOS, Android and some browsers know a letter once its key was pressed |
 | `Input.getPressedControl()` | string or nil: the first control pressed this frame (`"space"`, `"mouse_left"`, `"gamepad_a"`, `"left_x+"`) |
 | `Input.touchCount`, `Input.touches` (properties), `Input.getTouch(index)` (0-based), `Input.getTouchById(fingerId)` | Unity's touches this frame (ended/cancelled ones included in their last frame): `Touch` or nil |
@@ -1090,7 +1092,9 @@ for _, s in ipairs(SaveGame.list()) do Log.print(s.slot .. " " .. s.status) end
 ```
 
 - `write` encodes the value at once (later changes to the table are not saved) and a `read`
-  right after returns it, before it reaches the disk; `onComplete` runs in a later frame.
+  right after returns it, before it reaches the disk; `onComplete` runs in a later frame, and not at
+  all once the game has quit or Play has stopped (the save is written all the same). For a step that must
+  follow the last save, call `SaveGame.flush()` in `onApplicationQuit`: it returns when the save is written.
 - Many writes to one slot coalesce (one file write in flight, one waiting): saving every frame
   is safe, but save at checkpoints. App pause, quit and Play stop flush what is queued.
 - Big data: split it into namespaces (a write re-encodes only its namespace) or slots.
@@ -1155,6 +1159,8 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 | `Screen.extraInsets` | ro `EdgeInsets` | canvas units |
 | `Screen.setExtraInsets(l, t, r, b [, unit])` | fn | space kept free (a banner): `unit` `"canvas"` (default) or `"pixels"`; persists across scene loads |
 | `Screen.clearExtraInsets()` | fn | |
+| `Screen.keyboardArea` | ro `Rect` | what the on-screen keyboard covers, canvas units; all 0 when none is open |
+| `Screen.keyboardAvoidance` | rw | bool: the image moves up while the keyboard covers the focused text field (jasper://docs/safe-area) |
 
 Safe areas: the Safe Area component, HTML `env(safe-area-inset-*)`, editor device simulation:
 jasper://docs/safe-area.
@@ -1479,7 +1485,7 @@ Entities are plain integers (`0` = none).
 | `getEntityList()`, `getLastEntity()`, `isParentOf(a, b)`, `findOldestParent(e)` | |
 | `createEntity()`, `destroyEntity(e)` | low level; prefer `GameObject(self.scene)` / `GameObject.destroy` |
 | `camera` | rw property, Entity of the active camera (also when it is disabled: `Camera(scene, scene.camera).rendering` says whether it renders); `setCamera(cameraWrapperOrEntity)` |
-| `backgroundColor` (Vector4, rw); `setBackgroundColor(r,g,b[,a])` | |
+| `backgroundColor` (Vector4, rw); `setBackgroundColor(r,g,b[,a])` | the alpha only counts on the web with Project Settings > Web > Transparent Canvas (`web.transparent_canvas`): the page shows through |
 | `gravity2D` (Vector2, rw); `setGravity2D(x, y)` | |
 | `gravity3D` (Vector3, rw); `setGravity3D(x, y, z)` | |
 | `physicsInterpolation` (bool, rw) | bodies drawn between their last two fixed steps (default true); the scene setting `physics_interpolation` |

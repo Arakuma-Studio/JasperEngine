@@ -5,6 +5,7 @@
 
 #include "TitleLanguageNames.h"
 #include "TitleLanguageOps.h"
+#include "io/watch/SharedFileReader.h"
 #include "titleart/TitleArtOps.h"
 #include "titleart/TitleTranslations.h"
 #include "util/TitleArtLanguage.h"
@@ -12,10 +13,8 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <set>
-#include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -119,13 +118,7 @@ namespace {
         fs::path path = fs::path(file);
         if (!path.is_absolute() && ctx.options && !ctx.options->projectPath.empty()) path = fs::path(ctx.options->projectPath) / path;
         std::string text;
-        {
-            std::ifstream in(path, std::ios::binary);
-            if (!in) return ctx.fail("file_not_found", "cannot read '" + file + "'", "file");
-            std::ostringstream buffer;
-            buffer << in.rdbuf();
-            text = buffer.str();
-        }
+        if (!SharedFileReader::readAll(path, text)) return ctx.fail("file_not_found", "cannot read '" + file + "'", "file");
         TitleStringsFile strings;
         std::string error;
         if (!parseTitleStrings(text, op.value("format", std::string("auto")), strings, error)) return ctx.fail("bad_file", error, "file");

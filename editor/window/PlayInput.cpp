@@ -6,6 +6,7 @@
 #include "io/StrippedAssets.h"
 
 #include "Project.h"
+#include "ProjectNotices.h"
 #include "Engine.h"
 #include "Input.h"
 #include "backend/KeyPositions.h"
@@ -38,7 +39,7 @@ bool editor::PlayInput::escapeWentDown() {
     return escape && escape->Down && escape->DownDuration == 0.0f;
 }
 
-bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale, bool hovered, bool focused) {
+bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale, bool hovered, bool focused, bool hostFocus) {
     // the game's input callbacks run here: their loads are checked as the game's (PlayContentCheck)
     const StrippedAssets::GameScope gameScope;
     ImGuiIO& io = ImGui::GetIO();
@@ -64,10 +65,14 @@ bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale
     // A captured cursor reports a virtual position that leaves the view,
     // so the mouse follows window focus like the keyboard below.
     const bool capturedMouse = mouseMode == MouseMode::CAPTURED;
-    bool forwardMouse = capturedMouse ? focused && !cursorReleased : hovered;
+    // Without the editor's focus the host's pointer does nothing in the game, and ImGui has no position
+    // for it (-FLT_MAX) until it moves with the focus back.
+    bool forwardMouse = capturedMouse ? focused && !cursorReleased && hostFocus && ImGui::IsMousePosValid() : hovered;
     // the game's pointer is locked while the Game view has the focus (Input::getPointerLockState)
     if (capturedMouse) {
         Engine::systemPointerLockChanged(focused && !cursorReleased);
+        // a project without the setting: its developer is told once, now that it matters to the game
+        if (!project->settings().isMouseDeltaDeclared()) project->getNotices().raise(*project, "mouse-delta-canvas");
     }
 
     // The pointer belongs to an MCP agent until the real mouse does something here
@@ -116,14 +121,29 @@ bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale
         }
     }
 
+    if (!forwardMouse || !capturedMouse || !Input::isRawMouseDelta()) lookKnown = false;
     if (forwardMouse) {
         float x = (io.MousePos.x - canvasMin.x) * scale.x;
         float y = (io.MousePos.y - canvasMin.y) * scale.y;
+        // Project Settings > Input > Mouse Delta: the backends move a captured pointer by the mouse's
+        // own movement, which the game gets as a built one does (Engine::capturedMouseStep)
+        if (capturedMouse && Input::isRawMouseDelta()) {
+            // (the first frame only tells where the pointer is: what it did elsewhere is no movement)
+            if (!lookKnown) lookMouse = io.MousePos;
+            if (mouseSceneId == sceneId) {
+                const Vector2 moved(io.MousePos.x - lookMouse.x, io.MousePos.y - lookMouse.y);
+                const Vector2 step = Engine::capturedMouseStep(Vector2(moved.x * scale.x, moved.y * scale.y), moved);
+                x = mousePos.x + step.x;
+                y = mousePos.y + step.y;
+            }
+            lookKnown = true;
+            lookMouse = io.MousePos;
+        }
 
         // Engine::transformCoordPos maps the view rect onto the canvas and drops what
         // falls outside, so a button released out there is still down and needs the
         // synthetic up below. LETTERBOX insets the rect, so test it and not the widget.
-        const Rect view = Engine::getViewRect();
+        const Rect view = Engine::getDrawnViewRect();
         const bool accepted = capturedMouse || Engine::isAllowEventsOutCanvas() ||
             (x >= view.getX() && x <= view.getX() + view.getWidth() &&
              y >= view.getY() && y <= view.getY() + view.getHeight());
@@ -377,7 +397,7 @@ void editor::PlayInput::releaseKeys(int mods){
 
 void editor::PlayInput::releaseMouseButtons(int mods){
     // The engine drops events outside the view rect, so keep the synthetic release inside it
-    const Rect view = Engine::getViewRect();
+    const Rect view = Engine::getDrawnViewRect();
     const float x = std::clamp(mousePos.x, view.getX(), view.getX() + std::max(0.0f, view.getWidth()));
     const float y = std::clamp(mousePos.y, view.getY(), view.getY() + std::max(0.0f, view.getHeight()));
     for (int button : pressedMouseButtons){

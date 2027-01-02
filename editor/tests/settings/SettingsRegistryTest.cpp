@@ -13,6 +13,8 @@
 #include "window/dialog/SettingsCategoryList.h"
 #include "window/EditorModal.h"
 #include "texture/MaterialPbr.h"
+#include "project/PlatformDefaultValues.h"
+#include "terrain/TerrainQuality.h"
 #include "imgui.h"
 
 #include "support/EditorTestSupport.h"
@@ -25,6 +27,19 @@
 #include <sstream>
 #include <string>
 #include <vector>
+
+namespace jasperengine::editor {
+
+    // the rows of the open window, as a combo writes them
+    struct ProjectSettingsWindowTestAccess {
+        static int& shadowTier(ProjectSettingsWindow& window, int platform) { return window.m_shadowTiers[platform]; }
+        static int& atmosphere(ProjectSettingsWindow& window, int group) { return window.m_atmosphereQuality[group]; }
+        static int& foliage(ProjectSettingsWindow& window, int group) { return window.m_foliageQuality[group]; }
+        static int& terrainTier(ProjectSettingsWindow& window, int platform) { return window.m_terrainTiers[platform]; }
+        static TitleArtProjectSettings& titleArt(ProjectSettingsWindow& window) { return window.m_titleArt; }
+    };
+
+}
 
 namespace SettingsRegistryTest_cpp {
 
@@ -367,6 +382,50 @@ TEST(SettingsRegistry, MobilePbrTierReachesTheEditorsMaterials) {
     EXPECT_EQ(MaterialPbr::getMobileTier(), PbrTier::FULL);
     ASSERT_TRUE(row->set(ctx, mcp::Json("reduced"), true, error)) << error;
     EXPECT_EQ(MaterialPbr::getMobileTier(), PbrTier::REDUCED);
+}
+
+// Platform Defaults moves the quality rows at once, also of the open window: a row edited there and not applied yet
+// keeps its edit (red before: every row was read again, and the edit was gone without a word)
+TEST(SettingsRegistry, PlatformDefaultsKeepTheRowsBeingEdited) {
+    using namespace jasperengine;
+    using Rows = ProjectSettingsWindowTestAccess;
+    ensureEngine();
+    SettingsUi ui(ImVec2(1280, 720));
+    Project project;
+    PlatformDefaultValues::defaults(PlatformDefaultsMode::PER_PLATFORM).apply(project);
+    ProjectSettingsWindow window;
+    window.open(&project);
+    const int web = static_cast<int>(Platform::Web), android = static_cast<int>(Platform::Android);
+    Rows::shadowTier(window, web) = static_cast<int>(ShadowTier::ULTRA);
+    Rows::atmosphere(window, 0) = static_cast<int>(AtmosphereQuality::OFF);
+    Rows::foliage(window, 1) = static_cast<int>(FoliageQuality::LOW);
+    Rows::terrainTier(window, web) = static_cast<int>(terraincore::TerrainQuality::LOW);
+    *Rows::titleArt(window).realtime3DQuality.find("linux") = "low";
+
+    const PlatformDefaultValues equal = PlatformDefaultValues::defaults(PlatformDefaultsMode::EQUAL);
+    equal.apply(project);
+    const auto show = [&]() {
+        ui.frame([&]() {
+            window.showPage("Quality");
+            window.show();
+        });
+    };
+    show();
+    EXPECT_EQ(Rows::shadowTier(window, web), static_cast<int>(ShadowTier::ULTRA));
+    EXPECT_EQ(Rows::atmosphere(window, 0), static_cast<int>(AtmosphereQuality::OFF));
+    EXPECT_EQ(Rows::foliage(window, 1), static_cast<int>(FoliageQuality::LOW));
+    EXPECT_EQ(Rows::terrainTier(window, web), static_cast<int>(terraincore::TerrainQuality::LOW));
+    EXPECT_EQ(Rows::titleArt(window).realtime3DQuality.of("linux"), "low");
+    // the others show what the project has now: OK writes no old value back
+    EXPECT_EQ(Rows::shadowTier(window, android), static_cast<int>(equal.shadowTiers[android]));
+    EXPECT_EQ(Rows::atmosphere(window, 1), static_cast<int>(equal.atmosphereQuality[1]));
+    EXPECT_EQ(Rows::foliage(window, 2), static_cast<int>(equal.foliageQuality[2]));
+    EXPECT_EQ(Rows::terrainTier(window, android), static_cast<int>(equal.terrainQuality[android]));
+    EXPECT_EQ(Rows::titleArt(window).realtime3DQuality.of("android"), equal.realtime3DQuality.of("android"));
+
+    // opened again, it shows the project's
+    window.open(&project);
+    EXPECT_EQ(Rows::shadowTier(window, web), static_cast<int>(equal.shadowTiers[web]));
 }
 
 }  // namespace SettingsRegistryTest_cpp

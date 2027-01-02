@@ -1294,7 +1294,7 @@ void setNavigationSettingsTool(const CallPtr& call) {
     if (args.contains("carve_tiles_per_tick")) {
         const int tiles = args["carve_tiles_per_tick"].get<int>();
         if (tiles < 0 || tiles > 64) {
-            call->fail("carve_tiles_per_tick: 0 (Auto: 4 on desktop, 2 on Android, iOS and web) to 64.");
+            call->fail("carve_tiles_per_tick: 0 (Auto) to 64.");
             return;
         }
         settings.carveTilesPerTick = tiles;

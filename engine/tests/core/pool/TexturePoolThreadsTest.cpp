@@ -240,6 +240,29 @@ TEST(TextureDataPoolThreads, ABuildNobodyTakesFreesItsPixels){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// Async loading turned off (Play starts with the project's setting off) while an image still loads in
+// the background: the call loads it, and the load nobody takes leaves nothing behind
+TEST(TextureDataPoolThreads, ALoadInTheCallEndsTheBackgroundOneOfItsFile){
+    const bool wasAsync = Engine::isAsyncLoading();
+    const std::string id = "sync-after-async";
+    std::array<std::string, 6> paths;
+    paths[0] = UNCLAIMED_IMAGE;
+    Engine::setAsyncLoading(true);
+    EXPECT_EQ(TextureDataPool::loadFromFile(id, paths, 1).state, ResourceLoadState::Loading);
+    EXPECT_TRUE(TextureLoadTestAccess::pending(id));
+    Engine::setAsyncLoading(false);
+    EXPECT_EQ(TextureDataPool::loadFromFile(id, paths, 1).state, ResourceLoadState::Finished);
+    EXPECT_FALSE(TextureLoadTestAccess::pending(id));
+    EXPECT_FALSE(TextureDataPool::isLoading(id));
+    while (TextureLoadTestAccess::stoppingCount() > 0){
+        TextureDataPool::update();
+        std::this_thread::yield();
+    }
+    TextureDataPool::remove(id);
+    Engine::setAsyncLoading(wasAsync);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // A file changed while its first load runs (or before anything took it): the reload's image is the
 // one that stays. The load it overtook has no taker left: it is not waited for, it frees its pixels,
 // and a later read of the released image (a CPU reader after the upload) gets the new file.

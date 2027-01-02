@@ -6,8 +6,8 @@
 // Where a desktop game keeps its data:// (docs/saved-data.md, "Platforms and folders") when it is compiled, or its
 // Save Location is User Folder: the per-user folder named after its id. Its other prebuilt builds save in the
 // folder they are started in, always, and ask nothing here. While the per-user folder has no saves/, the slots those builds left are copied to a folder
-// beside it, which one rename then makes saves/: they are all there or none is, and then the next start tries
-// again. The old folder is only read.
+// beside it, which one rename then makes saves/: they appear together or not at all, and then the next start tries
+// again. Only a slot file that cannot be read stays behind alone; the log names it. The old folder is only read.
 
 #include "Export.h"
 
