@@ -495,6 +495,10 @@ void Input::resetMouseMovement(){
     state().hasLastMove = false;
 }
 
+bool Input::isMouseMovementKnown(){
+    return state().hasLastMove;
+}
+
 void Input::setMouseScroll(float xoffset, float yoffset){
     InputState& s = state();
     s.mouseScroll = Vector2(xoffset, yoffset);

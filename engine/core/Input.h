@@ -327,6 +327,8 @@ namespace jasperengine {
         static void addMouseDelta(float dx, float dy);
         // the next movement starts the delta from where it is (the pointer came back elsewhere)
         static void resetMouseMovement();
+        // false: the next movement only tells where the pointer is
+        static bool isMouseMovementKnown();
         // a wheel event: the deprecated sticky value and the window's sum
         static void setMouseScroll(float xoffset, float yoffset);
         // the part of it the UI did not consume
