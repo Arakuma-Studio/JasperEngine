@@ -562,6 +562,10 @@ TEST_F(ProjectShaderList, WhatAScriptMadeShipsAsIfItStoodInTheScene) {
     ASSERT_NE(open->scene, nullptr);
     Scene* scene = open->scene;
     project.settings().setShipAllTerrainTiers(true);
+    scene->setLitQuality(LitQuality::HIGH);
+    PostProcessingSettings post = scene->getPostProcessing();
+    post.tonemap = TonemapMode::ACES;   // a curve: the meshes apply the post colour
+    scene->setPostProcessing(post);
     using Made = std::vector<std::unique_ptr<GameObject>>;
     const auto sphere = [scene](Made& made, const std::function<void(Material&)>& change) {
         auto object = std::make_unique<Primitive>(scene);
@@ -582,8 +586,8 @@ TEST_F(ProjectShaderList, WhatAScriptMadeShipsAsIfItStoodInTheScene) {
         const char* shader;   // in the name of a variant the case is about
         std::function<void(Made&)> make;
     } cases[] = {
-        {"reduced lobes", "PBR_CLEARCOAT", [&](Made& made) { sphere(made, [](Material& material) { material.pbr.edit().clearcoat.enabled = true; material.pbr.edit().clearcoat.factor = 1; }); }},
-        {"Lit Quality", "USE_LIT_QUALITY", [&](Made& made) { sphere(made, [](Material&) {}); }},
+        {"lobes", "PBR_CLEARCOAT", [&](Made& made) { light(made, LightType::DIRECTIONAL); sphere(made, [](Material& material) { material.pbr.edit().clearcoat.enabled = true; material.pbr.edit().clearcoat.factor = 1; }); }},
+        {"Lit Quality", "USE_LIT_QUALITY", [&](Made& made) { light(made, LightType::DIRECTIONAL); sphere(made, [](Material&) {}); }},
         {"light count", "Shw", [&](Made& made) { sphere(made, [](Material&) {}); light(made, LightType::DIRECTIONAL); light(made, LightType::POINT); }},
         {"post colour", "Pcl", [&](Made& made) { sphere(made, [](Material& material) { material.blendMode = MaterialBlendMode::ALPHA; }); }},
         {"terrain tiers", "TERRAIN_QUALITY_LOW", [&](Made& made) {
