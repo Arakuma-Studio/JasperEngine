@@ -141,6 +141,23 @@ namespace {
     // the Pixel Scale choices (S41 R20): Auto, 1x .. 8x
     constexpr int MAX_PIXEL_SCALE = 8;
 
+    // A place of the game's image that no floating panel covers: ImGui's pointer stays there while the game has
+    // the mouse (call it in the canvas's window)
+    ImVec2 placeInCanvas(const ImVec2& min, const ImVec2& max) {
+        const ImGuiWindow* canvas = ImGui::GetCurrentWindow();
+        constexpr float places[] = {0.5f, 0.25f, 0.75f, 0.1f, 0.9f};
+        for (const float y : places) {
+            for (const float x : places) {
+                const ImVec2 at(min.x + (max.x - min.x) * x, min.y + (max.y - min.y) * y);
+                ImGuiWindow* under = nullptr;
+                ImGuiWindow* underMoving = nullptr;
+                ImGui::FindHoveredWindowEx(at, true, &under, &underMoving);
+                if (under == canvas) return at;
+            }
+        }
+        return ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
+    }
+
     bool isRunning(editor::ScenePlayState state) {
         return state == editor::ScenePlayState::PLAYING || state == editor::ScenePlayState::PAUSED;
     }
@@ -2153,8 +2170,10 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
                 ImGui::SetKeyOwner(ImGuiKey_Escape, ImGui::GetID("##GameCanvasKeys"));
             }
             const ImVec2 inputScale(engineScale.x / zoom, engineScale.y / zoom);
+            ImVec2 look = ImGui::GetIO().MouseDelta;
+            Backend::holdGamePointer(hovered ? ImGui::GetMousePos() : placeInCanvas(canvasMin, canvasMax), look);
             if (inputBlockedReason.empty()) {
-                playInput->forward(sceneId, imageMin, inputScale, hovered, focused, Backend::hasFocus());
+                playInput->forward(sceneId, imageMin, inputScale, hovered, focused, Backend::hasFocus(), look);
                 cursorInView = hovered;
             } else {
                 playInput->release(sceneId);
