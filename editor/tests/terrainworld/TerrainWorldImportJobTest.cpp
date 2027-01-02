@@ -908,6 +908,7 @@ TEST_F(TerrainWorldImportFailsTest, AFullDiskPutsTheTilesBack) {
     EXPECT_FALSE(result.ok);
     EXPECT_EQ(importFolderFiles(folder), before) << result.error;
     EXPECT_NE(result.error.find("Nothing was changed."), std::string::npos) << result.error;
+    EXPECT_EQ(result.error.find("Nothing was changed."), result.error.rfind("Nothing was changed.")) << "said twice: " << result.error;
     EXPECT_TRUE(nothingStaged());
 }
 
