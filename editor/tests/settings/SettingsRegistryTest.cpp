@@ -375,7 +375,7 @@ TEST(SettingsRegistry, PlatformDefaultsKeepTheRowsBeingEdited) {
     const int web = static_cast<int>(Platform::Web), android = static_cast<int>(Platform::Android);
     Rows::shadowTier(window, web) = static_cast<int>(ShadowTier::ULTRA);
     Rows::atmosphere(window, 0) = static_cast<int>(AtmosphereQuality::OFF);
-    Rows::foliage(window, 1) = static_cast<int>(FoliageQuality::HIGH);
+    Rows::foliage(window, 1) = static_cast<int>(FoliageQuality::LOW);
     Rows::terrainTier(window, web) = static_cast<int>(terraincore::TerrainQuality::LOW);
     *Rows::titleArt(window).realtime3DQuality.find("linux") = "low";
 
@@ -390,7 +390,7 @@ TEST(SettingsRegistry, PlatformDefaultsKeepTheRowsBeingEdited) {
     show();
     EXPECT_EQ(Rows::shadowTier(window, web), static_cast<int>(ShadowTier::ULTRA));
     EXPECT_EQ(Rows::atmosphere(window, 0), static_cast<int>(AtmosphereQuality::OFF));
-    EXPECT_EQ(Rows::foliage(window, 1), static_cast<int>(FoliageQuality::HIGH));
+    EXPECT_EQ(Rows::foliage(window, 1), static_cast<int>(FoliageQuality::LOW));
     EXPECT_EQ(Rows::terrainTier(window, web), static_cast<int>(terraincore::TerrainQuality::LOW));
     EXPECT_EQ(Rows::titleArt(window).realtime3DQuality.of("linux"), "low");
     // the others show what the project has now: OK writes no old value back

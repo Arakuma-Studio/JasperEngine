@@ -245,9 +245,21 @@ namespace {
         Plan plan;
         player::PlayerConfig config;
         ExporterTestAccess::gameConfig(&project, &settings, platform, config);
-        const nlohmann::json game = config.toJson();
+        nlohmann::json game = config.toJson();
+        // the open project's whatever the settings say, so a snapshot made the project would have others:
+        game.erase("scenes");                       // its scenes (GameConfigHasTheSceneListAndTheProfilesSettings)
+        game.erase("startScene");                   // one of them
+        game["window"].erase("storageId");          // where a prebuilt web game saves (webSaves below: the same with a profile)
+        game["window"].erase("olderStorageIds");    // where it saved before
         for (const auto& [key, value] : game.items()) plan[key] = value.dump();
         return plan;
+    }
+
+    // the folder a web build of the settings saves in, and those it looks for older saves in
+    std::string webSaves(Project& project, Project& settings) {
+        player::PlayerConfig config;
+        ExporterTestAccess::gameConfig(&project, &settings, BuildPlatform::Web, config);
+        return config.storageId + " < " + config.olderStorageIds;
     }
 
     Plan enginePlan(Project& project, Project& settings, BuildPlatform, const fs::path&) {
@@ -329,10 +341,10 @@ namespace {
         return folderContents(dir);
     }
 
-    // a finished build of 2 MB
+    // a finished build whose engine is 2 MB
     Plan budgetPlan(Project& project, Project& settings, BuildPlatform platform, const fs::path& dir) {
         fs::create_directories(dir);
-        std::ofstream(dir / "game.bin", std::ios::binary) << std::string(2u << 20, 'x');
+        std::ofstream(dir / "jasperengine-player", std::ios::binary) << std::string(2u << 20, 'x');
         ExportResult result;
         const bool goesOn = ExporterTestAccess::reportBudgets(&project, &settings, platform, dir, result);
         std::string budgets;
@@ -1048,12 +1060,14 @@ TEST(BuildProfileCompile, EveryOverridableRowReachesTheBuild) {
     openProjectWithIcon(dir, project);
     const std::vector<unsigned char> pixels(64 * 64 * 4, 200);
     ASSERT_TRUE(writePng(dir.path() / "art" / "icon.png", 64, 64, 4, pixels.data(), 64 * 4, io::Durability::Cache));
-    // what some rows only matter beside: a keystore for its alias, an adaptive icon for its background, a budget for its action
+    // what some rows only matter beside: a keystore for its alias, each half of an adaptive icon for the other, a budget for
+    // its action, a game that uses the microphone for its voice processing
     project.settings().getApplicationSettings().identifier = "com.studio.base";
+    project.settings().getApplicationSettings().microphoneUsageDescription = "Voice chat";
     AndroidProjectSettings& android = project.settings().getAndroidProjectSettings();
     android.keystorePath = "art/icon.png";
     android.keystoreAlias = "release";
-    android.adaptiveIconForeground = "art/icon.png";
+    android.adaptiveIconForeground = android.adaptiveIconBackground = "art/icon.png";
     project.settings().setSizeBudgets({{"all", "total", 1.0}});
     project.getAssetIndex().waitUntilReady();
     project.getAssetDatabase().waitForBackgroundWork();
@@ -1143,6 +1157,7 @@ TEST(BuildProfileCompile, EveryOverridableRowReachesTheBuild) {
         std::string error;
         const std::shared_ptr<Project> settings = resolveBuildSettings(project, &profile, warnings, error);
         ASSERT_NE(settings, nullptr) << error;
+        EXPECT_EQ(webSaves(project, *settings), webSaves(project, project)) << buildPlatformName(platform) << ": the profile moves the players' web saves";
         for (const PlanPart& part : planParts()) {
             if (part.ofContent || !isOf(part, platform)) continue;
             const Plan profiled = planOf(part, project, *settings, platform), alone = planOf(part, *settings, *settings, platform);

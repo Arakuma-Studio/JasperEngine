@@ -46,6 +46,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -202,10 +204,17 @@ TEST(ProjectTextureSources, ABuildProfilesTextureStrategyDecidesTheCookedSize) {
         const fs::path out = h.root / (settings ? "export-strategy-profile" : "export-strategy") / "assets";
         const TextureExportResult result = TextureExport::cookForExport(*h.project, inputs, {TextureFamily::Mobile}, out, 1, nullptr, nullptr, settings);
         ASSERT_TRUE(result.ok) << result.error;
-        std::ifstream in(out / CookedTextures::kCookedDir / textureFamilyName(TextureFamily::Mobile) / "index.json", std::ios::binary);
-        const nlohmann::json index = nlohmann::json::parse(in, nullptr, false);
+        const fs::path family = out / CookedTextures::kCookedDir / textureFamilyName(TextureFamily::Mobile);
+        const nlohmann::json index = nlohmann::json::parse(projectAssetFilesReadBytes(family / "index.json"), nullptr, false);
         ASSERT_TRUE(index.is_object() && index["textures"].contains("strategy/odd.png"));
-        EXPECT_EQ(index["textures"]["strategy/odd.png"].value("width", 0), settings ? 128 : 100);
+        // (the index keeps the source's size, which scripts read; the file has the cooked one, in its header)
+        const nlohmann::json& entry = index["textures"]["strategy/odd.png"];
+        EXPECT_EQ(entry.value("width", 0), 100);
+        const std::string ktx = projectAssetFilesReadBytes(family / entry.value("file", ""));
+        uint32_t width = 0;
+        ASSERT_GE(ktx.size(), 24u);
+        std::memcpy(&width, ktx.data() + 20, sizeof(width));
+        EXPECT_EQ(width, settings ? 128u : 100u);
 
         sprite::AtlasBuildInput atlas;
         sprite::SpriteAtlasBuilder::gather(*h.project, "strategy/ui.spriteatlas", sprite::SpriteAtlasDocument(), "mobile", atlas, settings);

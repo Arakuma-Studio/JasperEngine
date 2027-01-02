@@ -639,6 +639,7 @@ TEST_F(ShaderCostBudgetRunTest, BuildAction) {
 // profile's (red before: the open project's tier was measured, so Fail stopped or passed a build for another's shaders)
 TEST_F(ShaderCostBudgetRunTest, ABuildProfilesOwnTiersAreMeasured) {
     limit("Mali-G57", 8.0, 0.0);
+    project.settings().setShaderCostBuildAction(BudgetAction::Warn);
     const std::shared_ptr<Project> profile = Project::makeSettingsSnapshot(project);
     DeviceSettings devices = profile->settings().getDeviceSettings();
     devices.forcedTier[static_cast<size_t>(DevicePlatformGroup::Mobile)] = DeviceTier::Medium;

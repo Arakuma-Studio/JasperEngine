@@ -258,6 +258,7 @@ TEST(TitleArtRuntimeFonts, APlansScaleIsOfTheBuildsCanvas) {
     project.createNewScene("Hud", SceneType::SCENE_UI);
     SceneProject* hud = project.getSelectedScene();
     ASSERT_TRUE(hud && hud->scene);
+    hud->filepath = "Hud.scene";   // (a scene without a file is none of the build's)
     const Entity entity = hud->scene->createEntity();
     hud->entities.push_back(entity);
     TitleArtRendererComponent title;
