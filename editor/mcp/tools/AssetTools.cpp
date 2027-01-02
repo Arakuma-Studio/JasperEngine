@@ -643,7 +643,7 @@ Json materialToJson(Project* project, const Material& material) {
     McpValues::materialStochasticToJson(material, data);
     for (const auto& [name, member] : materialTextures()) {
         const Texture& texture = material.*member;
-        data[name] = texture.empty() ? Json(nullptr) : Json(McpValues::assetPathToJson(project, texture.getPath(0)));
+        data[name] = texture.empty() && texture.getPath(0).empty() ? Json(nullptr) : Json(McpValues::assetPathToJson(project, texture.getPath(0)));
     }
     for (const auto& [name, member] : materialTexCoords()) data[name] = material.*member;
     // shader library: the shader, its values and the render state

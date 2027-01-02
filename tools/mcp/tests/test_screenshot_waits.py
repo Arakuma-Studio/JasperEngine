@@ -110,6 +110,31 @@ async def test_timeout_names_the_pending_texture(ed: Editor):
     ed.check(share > 0.5, f"the Scene view shows the red texture after all ({share:.0%} of the centre red)")
 
 
+async def test_screenshot_waits_for_a_terrains_layers(ed: Editor):
+    """An opened scene's terrain is not drawn till its layers' images are decoded (#1365): the screenshot waits for it"""
+    layer = write_image(ed, "slow-ground", (30, 200, 30))
+    await ed.call("sync_files")
+    scene = (await ed.call("create_scene", name="SlowGround", type="3D", path="scenes/SlowGround"))["scene"]["id"]
+    land = (await ed.call("create_entity", scene=scene, type="terrain", name="Land", select=False))["entity_id"]
+    await ed.call("set_properties", scene=scene, entity=land, values={"terrain": {"terrainSize": 200, "maxHeight": 1}})
+    await ed.call("set_terrain_maps", scene=scene, entity=land, heightmap={"generate": "middle", "resolution": 33}, blendmap={"color": [1, 0, 0], "resolution": 4},
+                  layers=[{"index": 0, "color": layer, "uv_scale": [4, 4]}])
+    camera = (await ed.call("create_entity", scene=scene, type="camera", name="Camera", position=[0, 60, 0.1], rotation={"euler": [-90, 0, 0]}))["entity_id"]
+    await ed.call("set_main_camera", scene=scene, entity=camera)
+    await ed.call("create_entity", scene=scene, type="directional_light", name="Sun", rotation={"euler": [-60, 20, 0]}, select=False)
+    await ed.call("save_scene", scene=scene)
+    await ed.call("select_scene", scene=S["scene"])
+    await ed.call("close_scene", scene=scene)
+    opened = (await ed.call("open_scene", scene="scenes/SlowGround.scene"))["scene"]["id"]
+    r = await ed.call_raw("screenshot", {"view": "game", "scene": opened, "max_width": 256, "timeout_seconds": 120}, timeout=300)
+    ed.check(not r.is_error and r.images, f"the screenshot: {r.text[:600]}")
+    (ed.scratch.root / "slow-ground.png").write_bytes(r.images[0][0])
+    share = share_near(pngdiff.decode(r.images[0][0]), (30, 200, 30), tol=30)
+    ed.check(share > 0.9, f"the Game view shows the ground ({share:.0%} of the centre green)")
+    await ed.call("select_scene", scene=S["scene"])
+    await ed.call("close_scene", scene=opened)
+
+
 async def test_contact_sheet_waits_for_a_sprites_texture(ed: Editor):
     """A contact sheet measures and draws its target once the sprite's quad and texture are there: made while
     its texture loads, the sheet is the one a capture after the load gives, frame and pixels (it measured a

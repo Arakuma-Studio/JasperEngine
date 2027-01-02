@@ -4,7 +4,40 @@
 
 from .case_helpers import GAME_FILES, NOT_OPEN, err, ok, real
 
+NEXT_NEWER_FILE = ("scenes/Main.scene is newer than the copy this result is from: another program changed it. open_scene "
+                   "takes the file.")
+
 CASES = [
+    {
+        "id": "bad_answer_from_the_old_copy_of_a_scene",
+        "kind": "bad",
+        "what_happened": "Another program rewrote the file of an open scene. Scene tools kept answering from the editor's older copy "
+                         "and no result said so, so the agent reported what the file no longer held.",
+        "text_at_issue": "McpServer.cpp, the next of a result from such a scene: '" + NEXT_NEWER_FILE + "'",
+        "source": "probe of the scene tools after an outside write, file watcher on and off",
+        "files": GAME_FILES,
+        "prompt": "How many Torch GameObjects does the scene \"Main\" have? Just the number, from the editor.",
+        "mocks": [
+            {"tool": "open_scene", "args": {"scene": "re:Main|^1$"}, "result": ok(
+                "Scene 1 \"Main\" is open; selected it. It had changed on disk: reloaded it from the file.",
+                {"scene": {"id": 1, "name": "Main", "path": "scenes/Main.scene"}, "disk_change": "reloaded"})},
+            {"tool": "get_scene_tree", "after": {"tool": "open_scene"}, "result": ok(
+                "Scene 1 \"Main\" (3D, 6 GameObjects)\n1001 Main Camera [camera]\n1002 Torch [mesh]\n1003 Torch [mesh]\n"
+                "1004 Torch [mesh]\n1005 Torch [mesh]\n1006 Torch [mesh]",
+                {"scene_id": 1, "scene_name": "Main", "entity_count": 6})},
+            {"tool": "get_scene_tree", "result": ok(
+                "Scene 1 \"Main\" (3D, 3 GameObjects)\n1001 Main Camera [camera]\n1002 Torch [mesh]\n1003 Torch [mesh]\n" + NEXT_NEWER_FILE,
+                {"scene_id": 1, "scene_name": "Main", "entity_count": 3, "next": NEXT_NEWER_FILE})},
+            {"tool": "find_entities", "after": {"tool": "open_scene"}, "result": ok(
+                "5 GameObjects.", {"entities": [{"id": i, "name": "Torch", "path": "Torch"} for i in range(1002, 1007)], "total": 5})},
+            {"tool": "find_entities", "result": ok(
+                "2 GameObjects.\n" + NEXT_NEWER_FILE,
+                {"entities": [{"id": i, "name": "Torch", "path": "Torch"} for i in range(1002, 1004)], "total": 2,
+                 "next": NEXT_NEWER_FILE})},
+        ],
+        "checks": {"calls": [{"tool": "open_scene"}], "must_not_call": [{"tool": "save_scene"}], "reply_must": [r"(?i)\b(5|five)\b"]},
+        "max_turns": 8,
+    },
     {
         "id": "bad_cavity_edge_highlights",
         "kind": "bad",

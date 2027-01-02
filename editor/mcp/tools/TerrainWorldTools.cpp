@@ -551,7 +551,7 @@ void importHeightmapJob(const CallPtr& call, Project* project, SceneProject* sce
                 return;
             }
             if (!result.ok) {
-                job->fail("ops[0]: " + result.error + ". Nothing was changed.");
+                job->fail("ops[0]: " + result.error);
                 return;
             }
             Json data = base;
@@ -589,7 +589,7 @@ void convertFromTerrainJob(const CallPtr& call, Project* project, uint32_t scene
             return;
         }
         if (result.entity == NULL_ENTITY) {
-            job->fail("create.from_terrain: " + result.error + ". Nothing was changed.");
+            job->fail("create.from_terrain: " + result.failure());
             return;
         }
         SceneProject* sceneProject = project->getScene(sceneId);
@@ -729,10 +729,15 @@ void editTerrainWorldTool(const CallPtr& call) {
     const size_t start = history->mark();
     // what a create wrote goes with it, so the same call can be sent again
     NewWorldFolder made;
-    auto rollback = [history, start, creating, &made](std::string message) {
-        if (creating) return undoTerrainWorldCreate(*history, start, made, std::move(message));
-        while (history->position() > start && history->canUndo() && history->undo()) {}
-        return message;
+    // focuses, freeze and what Play's copy was given: no undo step holds them
+    bool unrecorded = false;
+    auto rollback = [history, start, creating, &made, &unrecorded](std::string message) {
+        bool left = false;
+        message = undoTerrainWorldEdit(*history, start, made, std::move(message), &left);
+        // (they go with the World when this call made it)
+        const bool stay = unrecorded && (left || !creating);
+        message = terrainWorldFailure(std::move(message), left || stay);
+        return stay ? message + " The focus and streaming changes of the ops before it stay." : message;
     };
 
     Entity entity = NULL_ENTITY;
@@ -740,7 +745,7 @@ void editTerrainWorldTool(const CallPtr& call) {
         TerrainConvertResult converted = convertTerrainNow(project, sceneProject->id, source, convert);
         entity = converted.entity;
         if (entity == NULL_ENTITY) {
-            call->fail("create.from_terrain: " + converted.error + ". Nothing was changed.");
+            call->fail("create.from_terrain: " + converted.failure());
             return;
         }
         made = std::move(converted.folder);
@@ -785,7 +790,7 @@ void editTerrainWorldTool(const CallPtr& call) {
         } else if (op.kind == WorldOpKind::RepairSeams) {
             for (const TileCoord& tile : op.tiles) {
                 if (runtime->present(tile)) continue;
-                error = where + ".tiles: tile " + tileText(tile) + " is not in the world: sample_terrain {world} lists its tiles. Nothing was changed.";
+                error = where + ".tiles: tile " + tileText(tile) + " is not in the world: sample_terrain {world} lists its tiles";
                 ok = false;
                 break;
             }
@@ -799,7 +804,7 @@ void editTerrainWorldTool(const CallPtr& call) {
     }
     if (runtime->focusCount() + newFocuses > terraincore::WORLD_MAX_FOCUSES) {
         call->fail(rollback("A Terrain World streams round at most " + std::to_string(terraincore::WORLD_MAX_FOCUSES) + " focuses and this one has " +
-                   std::to_string(runtime->focusCount()) + ": remove_focus frees one. Nothing was changed."));
+                   std::to_string(runtime->focusCount()) + ": remove_focus frees one"));
         return;
     }
 
@@ -898,6 +903,7 @@ void editTerrainWorldTool(const CallPtr& call) {
             case WorldOpKind::SetStreaming: {
                 if (playing) {
                     // the running copy only: Play's changes go with it at Stop
+                    unrecorded = true;
                     TerrainWorldComponent& live = scene->getComponent<TerrainWorldComponent>(entity);
                     if (op.poolSize) live.poolSize = static_cast<int>(*op.poolSize);
                     if (op.lodDistance) live.lodDistance = static_cast<float>(*op.lodDistance);
@@ -908,13 +914,16 @@ void editTerrainWorldTool(const CallPtr& call) {
                     if ((op.poolSize && !addProperty(new PropertyCmd<int>(project, sceneId, entity, type, "poolSize", static_cast<int>(*op.poolSize)))) ||
                         (op.lodDistance && !addProperty(new PropertyCmd<float>(project, sceneId, entity, type, "lodDistance", static_cast<float>(*op.lodDistance)))) ||
                         (op.uploadBudget && !addProperty(new PropertyCmd<float>(project, sceneId, entity, type, "uploadBudget", static_cast<float>(*op.uploadBudget))))) {
-                        call->fail(rollback(where + "the streaming settings could not be set. Nothing was changed."));
+                        call->fail(rollback(where + "the streaming settings could not be set"));
                         return;
                     }
                 }
                 const TerrainWorldComponent& now = scene->getComponent<TerrainWorldComponent>(entity);
                 runtime->applySettings(now.poolSize, now.lodDistance, now.uploadBudget, terrainWorldPlatformBudget().nearTiles);
-                if (op.freeze) runtime->setFrozen(*op.freeze);
+                if (op.freeze) {
+                    runtime->setFrozen(*op.freeze);
+                    unrecorded = true;
+                }
                 break;
             }
             case WorldOpKind::SetFocus: {
@@ -934,17 +943,19 @@ void editTerrainWorldTool(const CallPtr& call) {
                     return;
                 }
                 focusIds.push_back(id);
+                unrecorded = true;
                 break;
             }
             case WorldOpKind::RemoveFocus:
-                if (!runtime->removeFocus(*op.focusId)) warnings.push_back(where + "there was no focus " + std::to_string(*op.focusId) + "; nothing was removed.");
+                if (runtime->removeFocus(*op.focusId)) unrecorded = true;
+                else warnings.push_back(where + "there was no focus " + std::to_string(*op.focusId) + "; nothing was removed.");
                 break;
             case WorldOpKind::SetCollision: {
                 const uint32_t sceneId = sceneProject->id;
                 const ComponentType type = ComponentType::TerrainWorldComponent;
                 if ((op.collisionRadius && !addProperty(new PropertyCmd<float>(project, sceneId, entity, type, "collisionRadius", static_cast<float>(*op.collisionRadius)))) ||
                     (op.chunkQuads && !addProperty(new PropertyCmd<int>(project, sceneId, entity, type, "collisionChunkQuads", static_cast<int>(*op.chunkQuads))))) {
-                    call->fail(rollback(where + "the collision settings could not be set. Nothing was changed."));
+                    call->fail(rollback(where + "the collision settings could not be set"));
                     return;
                 }
                 break;

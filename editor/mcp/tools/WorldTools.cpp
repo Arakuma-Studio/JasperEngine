@@ -95,6 +95,7 @@
 #include "mcp/tools/ParticleShared.h"
 #include "util/Color.h"
 #include "util/ProjectUtils.h"
+#include "terrainworld/TerrainWorldEditor.h"
 #include "util/TerrainDetailRules.h"
 #include "component/PointsComponent.h"
 #include "component/PolygonComponent.h"
@@ -110,6 +111,7 @@
 #include "component/SpriteAnimationComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TerrainComponent.h"
+#include "component/TerrainWorldComponent.h"
 #include "component/TextComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/Transform.h"
@@ -135,6 +137,7 @@
 
 #include "stb_image.h"
 #include "util/AssetDatabase.h"
+#include "util/TerrainMapUtils.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
 #include "asset/AssetTypes.h"
@@ -696,16 +699,22 @@ void sculptTerrainTool(const CallPtr& call) {
         TerrainEditWindow::brushSizeLimits(scene->getComponent<TerrainComponent>(target.entity), minSize, maxSize);
         const bool sizeClamped = brush.size < minSize || brush.size > maxSize;
         int placed = 0;
-        if (!window->scriptedStroke(target.sceneId(), target.entity, brush, points, error, &placed)) {
+        size_t tilesLeftOut = 0;
+        if (!window->scriptedStroke(target.sceneId(), target.entity, brush, points, error, &placed, &tilesLeftOut)) {
             step.fail(call, where + ": " + error);
             return;
         }
         Json result = {{"mode", brush.trees ? modeName : nameOf(brushModes(), brush.mode)}, {"points", points.size()}};
         if (sizeClamped) {
-            result["warnings"] = Json::array({{{"code", "size_clamped"},
-                                               {"message", "size " + std::to_string(brush.size) + " is outside this terrain's " + std::to_string(minSize) +
-                                                           " to " + std::to_string(maxSize) + "; the stroke used " +
-                                                           std::to_string(std::clamp(brush.size, minSize, maxSize)) + "."}}});
+            result["warnings"].push_back({{"code", "size_clamped"},
+                                          {"message", "size " + std::to_string(brush.size) + " is outside this terrain's " + std::to_string(minSize) +
+                                                      " to " + std::to_string(maxSize) + "; the stroke used " +
+                                                      std::to_string(std::clamp(brush.size, minSize, maxSize)) + "."}});
+        }
+        if (tilesLeftOut > 0) {
+            result["warnings"].push_back({{"code", "tiles_left_out"},
+                                          {"message", "The stroke also reaches " + std::to_string(tilesLeftOut) + " tile(s) the Terrain World does not have. "
+                                                      "Auto Add Tiles is off, so nothing was painted there."}});
         }
         if (brush.mode == TerrainBrushMode::PlaceObject || brush.mode == TerrainBrushMode::EraseObject) {
             result[brush.mode == TerrainBrushMode::PlaceObject ? "placed" : "erased"] = placed;
@@ -1241,7 +1250,7 @@ void editTerrainDetailsTool(const CallPtr& call) {
     for (size_t i = 0; i < layers.size(); i++) {
         Json layer = detailLayerJson(project, layers[i]);
         layer["index"] = i;
-        if (layers[i].densityMap.empty()) {
+        if (!TerrainMapUtils::hasMap(layers[i].densityMap)) {
             notes.push_back("Layer " + std::to_string(i) + " has no density map, so it draws nothing: density_map {fill: 1} "
                             "makes a uniform one, or paint it with sculpt_terrain paint_density.");
         }
@@ -1274,8 +1283,18 @@ void sampleTerrainTool(const CallPtr& call) {
     const Matrix4 inverseModel = transform.modelMatrix.inverse();
     const bool world = stringOr(args, "space", "world") != "local";
 
+    // {world} and issues alone say why a World is off; the rest is read from its tiles
+    const int grid = intOr(args, "grid", has(args, "points") || sampleTerrainAsksExtras(args) ? 0 : 9);
+    if (grid >= 2 || has(args, "points") || has(args, "stats") || boolOr(args, "hash", false) || boolOr(args, "foliage", false)) {
+        std::string error;
+        if (!terrainMapsAreLive(scene, target.entity, error)) {
+            call->fail(error);
+            return;
+        }
+    }
+
     Json data = {{"terrain", entityJson(target, target.entity)}, {"info", terrainInfo(target.project, scene, target.entity)}};
-    if (!terrain.heightMap.hasData()) {
+    if (!terrain.heightMap.hasData() && !scene->findComponent<TerrainWorldComponent>(target.entity)) {
         data["warning"] = "The height map has no pixel data loaded (none yet, or still loading): heights read as 0.";
     }
     if (has(args, "points")) {
@@ -1308,7 +1327,6 @@ void sampleTerrainTool(const CallPtr& call) {
         data["samples"] = samples;
     }
     if (!sampleTerrainExtras(call, target.project, target.scene, target.entity, world, data)) return;
-    const int grid = intOr(args, "grid", has(args, "points") || sampleTerrainAsksExtras(args) ? 0 : 9);
     if (grid >= 2) {
         const int n = std::min(grid, 65);
         const float half = terrain.terrainSize * 0.5f;
@@ -1330,7 +1348,7 @@ void sampleTerrainTool(const CallPtr& call) {
         data["grid"] = {{"size", n}, {"rows_from", "local -z to +z"}, {"columns_from", "local -x to +x"},
                         {"world_heights", rows}, {"min", lo}, {"max", hi}, {"mean", sum / static_cast<float>(n * n)}};
     }
-    if (args.value("foliage", false)) {
+    if (boolOr(args, "foliage", false)) {
         // T5 R55: over T1's region (world or local, as the call's space)
         std::optional<FoliageRegionXZ> region;
         if (has(args, "region")) {

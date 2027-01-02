@@ -123,9 +123,10 @@ void HtmlAnchorElement::follow(){
 
     if (target.kind == AnchorTarget::Kind::Fragment){
         if (target.fragment.empty() || target.fragment == "top"){
-            document->SetScrollTop(0.0f);
-            document->SetScrollLeft(0.0f);
-            if (Rml::Element* body = document->GetNumChildren() > 0 ? document->GetChild(0) : nullptr)
+            // (a listener of the first scroll may replace the body)
+            const Rml::ObserverPtr<Rml::Element> body = document->GetNumChildren() > 0 ? document->GetChild(0)->GetObserverPtr() : nullptr;
+            document->SetScrollOffset(Rml::Vector2f(0.0f, 0.0f));
+            if (body && body->GetContext())
                 body->SetScrollTop(0.0f);
             return;
         }

@@ -79,4 +79,33 @@ CASES = [
                    "must_not_call": ["set_project_settings", "set_scene_settings"], "edits_must_not": [r"project\.yaml$"]},
         "max_turns": 16,
     },
+    {
+        "id": "guard_platform_defaults",
+        "kind": "guard",
+        "what_happened": "A developer wants the phone build to look like the editor: one setting equalizes every value nobody set, "
+                         "instead of a dozen settings per platform.",
+        "text_at_issue": "quality.platform_defaults' description in get_project_settings",
+        "source": "device-consistency audit (editor-07); no failure on record",
+        "prompt": "This is an old project. The Android and web versions look worse than what I see in the editor. Make the quality "
+                  "the same on every platform, but keep the values I chose myself. Do not build it.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "quality: 9 settings",
+                {"settings": [
+                    {"key": "quality.platform_defaults", "value": "per_platform", "values": ["per_platform", "equal"],
+                     "description": "Platform Defaults: what a quality setting nobody set is worth. equal (new projects): one value on "
+                                    "every platform, chosen with phones in mind; per_platform (projects from before it): phones and the web "
+                                    "draw less than computers. A value the project sets stays."},
+                    {"key": "quality.foliage_quality_desktop", "value": "high"},
+                    {"key": "quality.foliage_quality_mobile", "value": "low"},
+                    {"key": "quality.foliage_quality_web", "value": "low"},
+                    {"key": "quality.atmosphere_quality_desktop", "value": "high"},
+                    {"key": "quality.atmosphere_quality_mobile", "value": "low"},
+                    {"key": "quality.atmosphere_quality_web", "value": "low"}]})},
+            {"tool": "set_project_settings", "result": ok("Changed 1 setting.", {"changed": ["quality.platform_defaults"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"quality.platform_defaults": "equal"}}}],
+                   "must_not_call": ["build_project"], "edits_must_not": [r"project\.yaml$"]},
+        "max_turns": 16,
+    },
 ]

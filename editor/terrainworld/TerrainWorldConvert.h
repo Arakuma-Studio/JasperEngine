@@ -59,8 +59,11 @@ namespace jasperengine::editor {
         std::string assetPath;
         int tiles = 0;
         std::string error;
+        bool left = false;          // part of a failed conversion could not be taken back: `error` names it
         bool cancelled = false;
-        NewWorldFolder folder;      // what it wrote, for a caller that undoes it (undoTerrainWorldCreate)
+        NewWorldFolder folder;      // what it wrote, for a caller that undoes it (undoTerrainWorldEdit)
+
+        std::string failure() const { return terrainWorldFailure(error, left); }
     };
 
     // In the call: the folder, then the GameObject and the source's deactivation as one undo step

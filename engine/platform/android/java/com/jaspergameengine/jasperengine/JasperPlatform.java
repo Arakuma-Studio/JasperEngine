@@ -61,6 +61,9 @@ public final class JasperPlatform {
 	// with every change, so the game thread can compare one int a frame.
 	public static volatile int safeAreaRevision = 0;
 	public static volatile int[] safeAreaInfo = new int[]{0, 0, 0, 0, 0};
+	// Screen.keyboardArea: how much of the window's bottom the on-screen keyboard covers, in
+	// pixels; 0 when it is hidden or floats. A change raises safeAreaRevision too
+	public static volatile int keyboardHeight = 0;
 
 	// What one activity registered, removed through that activity only: a relaunch (a launcher's
 	// intent with CLEAR_TASK) creates the new activity before the old one's onDestroy, and the old
@@ -206,6 +209,14 @@ public final class JasperPlatform {
 				}
 			};
 			activity.getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(own.safeAreaGlobal);
+			// the keyboard changes the insets without a layout pass (Android 11 and later)
+			content.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+				@Override
+				public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+					updateSafeAreaInfo(activity);
+					return v.onApplyWindowInsets(insets);
+				}
+			});
 		}
 		own.orientation = new OrientationEventListener(activity) {
 			@Override
@@ -284,6 +295,7 @@ public final class JasperPlatform {
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Thermal.unregister(own);
 		if (own.content != null && own.safeArea != null) {
 			own.content.removeOnLayoutChangeListener(own.safeArea);
+			own.content.setOnApplyWindowInsetsListener(null);
 		}
 		if (own.safeAreaGlobal != null) {
 			ViewTreeObserver observer = activity.getWindow().getDecorView().getViewTreeObserver();
@@ -328,13 +340,28 @@ public final class JasperPlatform {
 			}
 			int[] info = new int[values.size()];
 			for (int i = 0; i < info.length; i++) info[i] = values.get(i);
-			if (!java.util.Arrays.equals(info, safeAreaInfo)) {
+			int keyboard = readKeyboardHeight(decor);
+			if (!java.util.Arrays.equals(info, safeAreaInfo) || keyboard != keyboardHeight) {
+				keyboardHeight = keyboard;
 				safeAreaInfo = info;
 				safeAreaRevision++;
 			}
 		} catch (RuntimeException e) {
 			Log.w(TAG, "Screen.safeArea: could not read the window's layout", e);
 		}
+	}
+
+	private static int readKeyboardHeight(View decor) {
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+			WindowInsets insets = decor.getRootWindowInsets();
+			return insets != null && insets.isVisible(WindowInsets.Type.ime()) ? insets.getInsets(WindowInsets.Type.ime()).bottom : 0;
+		}
+		// before Android 11 the system names no keyboard: what the window shows over it ends above the
+		// window's bottom. A navigation bar is far lower than a fifth of the window
+		Rect visible = new Rect();
+		decor.getWindowVisibleDisplayFrame(visible);
+		int covered = decor.getHeight() - visible.bottom;
+		return visible.bottom > 0 && covered > decor.getHeight() / 5 ? covered : 0;
 	}
 
 	@SuppressWarnings("deprecation")

@@ -3,7 +3,8 @@
 - inspect_ui {render_stats: true} and get_render_stats list the S92 statistics fields;
 - set_scene_settings carries html_ui_msaa_samples (0 = the project's, 1, 2, 4, 8) and
   html_ui_render_mode (overlay, camera), with undo; the screen document's target follows the
-  scene's count (render_stats samples), Auto (the project default) is 4 on desktop;
+  scene's count (render_stats samples), Auto (the project default) is 1 in a new project and 4 on
+  desktop with Platform Defaults per platform;
 - a texture-mode document's msaaSamples drives its own target; the same edit on a screen document
   returns a `next` naming the scene setting;
 - Lua's scene.htmlUiMsaaSamples and scene.htmlUiRenderMode in Play, printed back and seen in render_stats;
@@ -82,11 +83,17 @@ async def test_scene_settings_and_stats(ed: Editor):
     html_ui = (await ed.call("get_render_stats")).get("html_ui", {})
     ed.check(all(field in html_ui for field in S92_FIELDS), f"get_render_stats html_ui lists the S92 fields: {html_ui}")
 
-    # defaults: Screen Space - Overlay, the project's count (Auto: 4 on desktop)
+    # defaults: Screen Space - Overlay, the project's count (Auto: 1, as on a phone)
     ed.check_eq(await settings(ed), {"html_ui_msaa_samples": 0, "html_ui_render_mode": "overlay"})
     project = await ed.call("get_project_settings", keys=["graphics.html_ui_msaa_samples"])
     ed.check_in("0", str(project), "a new project is Auto")
-    ed.check_eq(got["samples"], 4, "Auto on desktop")
+    ed.check_eq(got["samples"], 1, "a new project's Auto is the same on every platform")
+
+    # a project whose platforms differ: Auto is 4 on desktop, so the scene's and the documents' counts show below
+    await ed.call("set_project_settings", values={"quality.platform_defaults": "per_platform"})
+    await render(ed, S["scene"])
+    await render(ed, S["scene"])
+    ed.check_eq((await stats(ed, S["screen"]))["samples"], 4, "Auto on desktop")
 
     # AC16: the scene's count drives the screen target; undo restores the project's
     await ed.call("set_scene_settings", scene=S["scene"], settings={"html_ui_msaa_samples": 1})

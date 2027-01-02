@@ -36,8 +36,8 @@ namespace {
     const uint64_t gbufferDroppable = shaderFallbackBits({16, 17, 8, 0});
 
     // every candidate a subset of properties, the bits outside droppable kept, none repeated,
-    // one per non-empty subset of the droppable bits present; `low`: with the Low shadow tier's own
-    // variant among them, which alone adds a bit
+    // one per non-empty subset of the droppable bits present, none the one-light variant; `low`: with the
+    // Low shadow tier's own variant among them, which alone adds a bit
     void expectWellFormed(ShaderType type, uint64_t properties, uint64_t droppable, bool low = false) {
         std::vector<uint64_t> candidates = ShaderPool::getFallbackProperties(type, properties);
         EXPECT_EQ(std::count(candidates.begin(), candidates.end(), properties | ShaderPool::getShadowsLowProperty()), low ? 1 : 0);
@@ -48,6 +48,7 @@ namespace {
             EXPECT_EQ(candidate & ~properties, 0u) << std::hex << candidate;
             EXPECT_EQ(candidate & ~droppable, properties & ~droppable) << std::hex << candidate;
             EXPECT_NE(candidate, properties);
+            EXPECT_FALSE(type == ShaderType::MESH && ShaderPool::isSingleLight(candidate)) << std::hex << candidate;
             EXPECT_TRUE(seen.insert(candidate).second) << std::hex << candidate;
         }
         int present = 0;
@@ -55,7 +56,11 @@ namespace {
             if (properties & droppable & shaderPropertyBit(bit))
                 present++;
         }
-        EXPECT_EQ(candidates.size(), (size_t(1) << present) - 1);
+        size_t expected = (size_t(1) << present) - 1;
+        // a lit Low shadow key: not the subsets that keep 'Lim' (63) without 'Shw' (4), the one-light variants
+        if (type == ShaderType::MESH && (properties & shaderFallbackBits({3, 28})) && (properties & shaderFallbackBits({4, 63})) == shaderFallbackBits({4, 63}))
+            expected -= size_t(1) << (present - 2);
+        EXPECT_EQ(candidates.size(), expected);
         // fewest dropped first
         int previous = 0;
         for (uint64_t candidate : candidates) {

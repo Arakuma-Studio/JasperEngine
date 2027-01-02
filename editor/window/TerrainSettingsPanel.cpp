@@ -7,6 +7,7 @@
 
 #include "TerrainEditWindow.h"
 #include "component/TerrainComponent.h"
+#include "component/TerrainWorldComponent.h"
 
 #include "App.h"
 #include "Backend.h"
@@ -54,6 +55,8 @@ using terraincore::MapId;
 using terraincore::MapKind;
 
 namespace {
+
+    constexpr const char* WORLD_HAS_NO_RULES_PREVIEW = "A Terrain World has no preview of its rules: Apply paints them, and Undo takes them back.";
 
     // T1 R67: the window's rules as the paint_by_rules op Apply and Preview run
     terraincore::Op paintByRulesOp(const TerrainEditorSettings& ts, const TerrainComponent& terrain) {
@@ -134,7 +137,8 @@ bool editor::TerrainEditWindow::setTerrainProperty(const char* property, const T
 }
 
 void editor::TerrainEditWindow::drawIssuesBanner(SceneProject* sceneProject, TerrainComponent& terrain){
-    std::vector<TerrainIssue> issues = TerrainIssues::check(terrain, TerrainMapFileWriter::get().failedCount());
+    const bool world = sceneProject->scene->findComponent<TerrainWorldComponent>(selectedEntity) != nullptr;
+    std::vector<TerrainIssue> issues = TerrainIssues::check(terrain, TerrainMapFileWriter::get().failedCount(), world);
     std::erase_if(issues, [](const TerrainIssue& issue){ return issue.severity == TerrainIssueSeverity::Info && issue.fix == TerrainIssueFix::None; });
     std::stable_sort(issues.begin(), issues.end(), [](const TerrainIssue& a, const TerrainIssue& b){ return a.severity > b.severity; });
     // Errors are always read. Past a couple of others they fold into one line, so the tools under
@@ -158,11 +162,10 @@ void editor::TerrainEditWindow::drawIssuesBanner(SceneProject* sceneProject, Ter
             std::string error;
             switch (issue.fix){
                 case TerrainIssueFix::CreateTerrain:
-                    createMapForTarget(TerrainMapTarget::HeightMap, heightMapResolution, heightMapResolution);
+                    if (!createMapForTarget(TerrainMapTarget::HeightMap, heightMapResolution, heightMapResolution, error)) Out::error("%s", error.c_str());
                     break;
                 case TerrainIssueFix::RetryLoad:
-                    terrain.heightMapLoaded = false;
-                    terrain.needUpdateTerrain = true;
+                    TerrainMapUtils::readAgain(sceneProject, selectedEntity, TerrainMapTarget::HeightMap);
                     break;
                 case TerrainIssueFix::RetryWrite:
                     TerrainMapFileWriter::get().flushAll();
@@ -188,6 +191,11 @@ bool editor::TerrainEditWindow::setTerrainHeight(SceneProject* sceneProject, flo
     const float before = terrain.maxHeight;
     if (height == before || height <= 0.0f || !std::isfinite(height)){
         return true;
+    }
+    if (keepWorldHeights && !sceneProject->scene->findComponent<TerrainWorldComponent>(selectedEntity) && TerrainMapUtils::isUnread(terrain.heightMap)){
+        // its heights cannot follow: once it is read, the surface would have moved
+        error = unreadTerrainMapError(MapId{MapKind::Height, 0}, terrain.heightMap.getPath(0));
+        return false;
     }
     CommandHistory* history = CommandHandle::get(sceneProject->id);
     const size_t start = history->mark();
@@ -274,10 +282,24 @@ void editor::TerrainEditWindow::drawSettingsTool(SceneProject* sceneProject, Ter
         for (size_t i = 0; i < terrain.foliageLayers.size(); i++) maps.push_back({MapId{MapKind::Density, static_cast<int>(i)}, "Details " + std::to_string(i)});
         for (const auto& [map, name] : maps){
             const terraincore::MapFormat format = store.format(map);
-            if (!format.exists) continue;
-            settingsRow(name.c_str());
             Texture* texture = terrainMapTexture(terrain, map);
             const std::string file = texture ? texture->getPath(0) : std::string();
+            if (!terrain.world && texture && TerrainMapUtils::isUnread(*texture)){
+                settingsRow(name.c_str(), "The map's file could not be read. Put it back and read it again, or remove the map.");
+                ImGui::PushID(name.c_str());
+                ImGui::BeginGroup();
+                ImGui::PushStyleColor(ImGuiCol_Text, severityColor(TerrainIssueSeverity::Error));
+                ImGui::TextWrapped("Could not be read: %s", file.c_str());
+                ImGui::PopStyleColor();
+                if (ImGui::SmallButton("Retry")) TerrainMapUtils::readAgain(sceneProject, selectedEntity, TerrainMapUtils::refOfMap(map));
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Remove")) deleteMapForTarget(TerrainMapUtils::refOfMap(map));
+                ImGui::EndGroup();
+                ImGui::PopID();
+                continue;
+            }
+            if (!format.exists) continue;
+            settingsRow(name.c_str());
             char size[64];
             std::snprintf(size, sizeof(size), "%d x %d, %d-bit", format.bounds.w, format.bounds.h, format.bitsPerChannel);
             ImGui::BeginGroup();
@@ -453,7 +475,7 @@ bool editor::TerrainEditWindow::resizeTerrainMap(Project* project, SceneProject*
                                                  int height, std::string& error){
     TerrainComponent& terrain = sceneProject->scene->getComponent<TerrainComponent>(entity);
     Texture* texture = TerrainMapUtils::findTexture(terrain, ref);
-    if (!texture || texture->empty()){
+    if (!texture || !TerrainMapUtils::hasMap(*texture)){
         error = "The terrain has no such map to resize.";
         return false;
     }
@@ -521,8 +543,8 @@ bool editor::TerrainEditWindow::importRawFile(SceneProject* sceneProject, std::s
     const terraincore::MapFormat format = store.format(MapId{MapKind::Height, 0});
     // R61: another size is a new map (the structural path); the same size is a delta
     if (!format.exists || format.bounds.w != p.width || format.bounds.h != p.height){
-        if (!createMapForTarget(TerrainMapTarget::HeightMap, p.width, p.height)){
-            error = "A " + std::to_string(p.width) + " x " + std::to_string(p.height) + " height map could not be made.";
+        if (!createMapForTarget(TerrainMapTarget::HeightMap, p.width, p.height, error)){
+            if (error.empty()) error = "A " + std::to_string(p.width) + " x " + std::to_string(p.height) + " height map could not be made.";
             rollback();
             return false;
         }
@@ -758,12 +780,17 @@ void editor::TerrainEditWindow::drawPaintByRules(SceneProject* sceneProject, Ter
     ts.paintRulesSeed = std::max(0, ts.paintRulesSeed);
     if (!samePaintRules(rules, rulesBefore) || ts.paintRulesSeed != seedBefore) TerrainOverlay::clearPreview(sceneProject->scene, selectedEntity);
 
-    ImGui::BeginDisabled(rules.empty() || terrain.heightMap.empty());
+    ImGui::BeginDisabled(rules.empty() || !canPaintByRules(sceneProject->scene, selectedEntity));
     // R67: Preview shows the result in the Layer Weights overlay from a run on a copy; any change ends it
     const bool previewing = TerrainOverlay::hasPreview(sceneProject->scene, selectedEntity);
+    const bool world = sceneProject->scene->findComponent<TerrainWorldComponent>(selectedEntity) != nullptr;
+    if (world) paintRulesPreview = false;
+    ImGui::BeginDisabled(world);
     if (ImGui::Checkbox("Preview", &paintRulesPreview)){
         if (!paintRulesPreview) TerrainOverlay::clearPreview(sceneProject->scene, selectedEntity);
     }
+    ImGui::EndDisabled();
+    if (world && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", WORLD_HAS_NO_RULES_PREVIEW);
     if (paintRulesPreview && !previewing){
         std::string error;
         if (previewPaintByRules(project, sceneProject, selectedEntity, paintByRulesOp(ts, terrain), blendMapResolution, error)){
@@ -777,24 +804,7 @@ void editor::TerrainEditWindow::drawPaintByRules(SceneProject* sceneProject, Ter
     if (ImGui::Button("Apply")){
         TerrainOverlay::clearPreview(sceneProject->scene, selectedEntity);
         paintRulesPreview = false;
-        const terraincore::Op op = paintByRulesOp(ts, terrain);
-        const std::vector<terraincore::Op> ops = {op};
-        terraincore::OpOptions options;
-        options.newMapResolution = blendMapResolution;
-        const terraincore::TerrainOpResult preview = previewTerrainOps(project, sceneProject, selectedEntity, ops, options);
-        CommandHistory* history = CommandHandle::get(sceneProject->id);
-        const size_t start = history->mark();
-        terraincore::TerrainOpResult reported;
-        std::string error;
-        if (preview.ok && applyTerrainOpsWithUndo(project, sceneProject, selectedEntity, ops, options, preview, "Paint by Rules", reported, error)){
-            history->groupSince(start, "Paint by Rules");
-            int64_t texels = 0;
-            for (const terraincore::MapChangeReport& change : reported.changed) texels += change.texels;
-            paintRulesMessage = "Painted " + std::to_string(texels) + " texels.";
-        }else{
-            while (history->position() > start && history->canUndo() && history->undo()){}
-            paintRulesMessage = preview.ok ? error : preview.error;
-        }
+        applyPaintByRules(project, sceneProject, selectedEntity, paintByRulesOp(ts, terrain), blendMapResolution, paintRulesMessage);
     }
     ImGui::EndDisabled();
     if (!paintRulesMessage.empty()){
@@ -802,11 +812,33 @@ void editor::TerrainEditWindow::drawPaintByRules(SceneProject* sceneProject, Ter
     }
 }
 
+bool editor::TerrainEditWindow::applyPaintByRules(Project* project, SceneProject* sceneProject, Entity entity, const terraincore::Op& op,
+                                                   int newMapResolution, std::string& message){
+    const std::vector<terraincore::Op> ops = {op};
+    terraincore::OpOptions options;
+    options.newMapResolution = newMapResolution;
+    const terraincore::TerrainOpResult preview = previewTerrainOps(project, sceneProject, entity, ops, options);
+    CommandHistory* history = CommandHandle::get(sceneProject->id);
+    const size_t start = history->mark();
+    terraincore::TerrainOpResult reported;
+    std::string error;
+    if (!preview.ok || !applyTerrainOpsWithUndo(project, sceneProject, entity, ops, options, preview, "Paint by Rules", reported, error)){
+        while (history->position() > start && history->canUndo() && history->undo()){}
+        message = preview.ok ? error : preview.error;
+        return false;
+    }
+    history->groupSince(start, "Paint by Rules");
+    int64_t texels = 0;
+    for (const terraincore::MapChangeReport& change : reported.changed) texels += change.texels;
+    message = "Painted " + std::to_string(texels) + " texels.";
+    return true;
+}
+
 bool editor::TerrainEditWindow::previewPaintByRules(Project* project, SceneProject* sceneProject, Entity entity, const terraincore::Op& op,
                                                      int newMapResolution, std::string& error){
     std::shared_ptr<TerrainOpsSnapshot> snapshot = snapshotTerrainMaps(project, sceneProject, entity);
     if (!snapshot || !snapshot->overlay){
-        error = "A Terrain World has no preview of its rules: Apply paints them, and Undo takes them back.";
+        error = WORLD_HAS_NO_RULES_PREVIEW;
         return false;
     }
     terraincore::OpOptions options;
