@@ -326,7 +326,7 @@ void editBuildProfileTool(const CallPtr& call) {
     if (action == "delete") {
         std::optional<std::string> text;
         if (!readStepText(entry->file, text, error)) {
-            call->fail(error + ".");
+            call->fail(error + DELETE_UNREADABLE_HINT + ".");
             return;
         }
         std::vector<EditBuildProfileCmd::FileChange> changes = {{entry->file, text, std::nullopt}};

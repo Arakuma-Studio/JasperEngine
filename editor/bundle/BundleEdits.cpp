@@ -129,7 +129,10 @@ std::unique_ptr<EditBundleCmd> bundleedits::remove(Project& project, const std::
         return nullptr;
     }
     std::optional<std::string> text;
-    if (!readStepText(entry->file, text, error)) return nullptr;
+    if (!readStepText(entry->file, text, error)) {
+        error += DELETE_UNREADABLE_HINT;
+        return nullptr;
+    }
     return bundleStep("Delete Bundle '" + entry->name + "'", {{entry->file, text, std::nullopt}});
 }
 

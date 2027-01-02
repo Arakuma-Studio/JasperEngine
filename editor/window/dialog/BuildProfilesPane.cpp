@@ -126,7 +126,10 @@ bool BuildProfilesPane::writeFiles(Project* project, const std::string& step, st
     std::vector<EditBuildProfileCmd::FileChange> changes;
     for (const fs::path& file : removes) {
         std::optional<std::string> before;
-        if (!readStepText(file, before, message)) return false;
+        if (!readStepText(file, before, message)) {
+            if (writes.empty()) message += DELETE_UNREADABLE_HINT;
+            return false;
+        }
         changes.push_back({file, std::move(before), std::nullopt});
     }
     for (auto& [file, text] : writes) {

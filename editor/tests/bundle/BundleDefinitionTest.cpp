@@ -384,6 +384,7 @@ TEST(BundleEdits, AFileThatIsNotReadWholeIsNotChanged) {
     };
     for (int goodReads : {0, 1}) {
         refused(goodReads, "arcade.bundle", [&] { return bundleedits::remove(p.project, "arcade", error); });
+        EXPECT_NE(error.find("delete it in the file manager"), std::string::npos) << error;
         refused(goodReads, "arcade.bundle", [&] { return bundleedits::rename(p.project, "arcade", "arcade-2", error); });
         refused(goodReads, "arcade.bundle", [&] { return bundleedits::set(p.project, edited, "Set Include In Build", error); });
     }
