@@ -20092,6 +20092,17 @@ void RenderSystem::needReloadMeshVariants() {
     }
 }
 
+void RenderSystem::forgetLightKinds() {
+    nonDirectionalLightSeen = false;
+    severalLightsSeen = false;
+    areaLightSeen = false;
+    iesProfileSeen = false;
+    patternLightSeen = false;
+    // (a sun before a point light reads as several lights, checkLightsAndShadow)
+    directionalLightsOnly = false;
+    checkLightsAndShadow();
+}
+
 SubmeshShaderInputs RenderSystem::getCurrentSubmeshInputs(Entity entity, const MeshComponent& mesh, unsigned int index, const TerrainComponent* terrain,
                                                           const InstancedMeshComponent* instmesh, bool hasMirror, const std::string& sceneMeshShader) const{
     SubmeshShaderInputs inputs = getSubmeshShaderInputs(mesh, mesh.submeshes[index], terrain, instmesh, hasMirror, sceneMeshShader);

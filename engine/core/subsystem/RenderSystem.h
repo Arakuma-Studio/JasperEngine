@@ -2266,7 +2266,8 @@ namespace jasperengine{
 		bool directionalLightsOnly = false;
 		bool loadedDirectionalLightsOnly = false;
 		// two Light components were in the scene at once since load(), or a point or spot Light followed
-		// directional ones: the variants for several lights stay until the next load, and as the meshes loaded
+		// directional ones: the variants for several lights stay until the next load (or forgetLightKinds,
+		// as the kinds below), and as the meshes loaded
 		bool severalLightsSeen = false;
 		bool loadedSeveralLights = false;
 		// docs/specs/baked-probes-and-indirect.md R21: the scene's bake has indirect light or probes
@@ -5203,6 +5204,11 @@ namespace jasperengine{
 		// as needReloadMeshes does. Once they are built, the loaded objects make their pipelines
 		// on the new variants and warm them (spec S32 R4, R8), and the reload waits for those too
 		void needReloadMeshVariants();
+		// The lights the scene had before count no more (the variants kept for them: a point light's, several
+		// lights', an Area Light's, an IES Profile's, a pattern's): the next update's variants are those of the
+		// lights it has now. For the editor's Stop; a running scene keeps them, so lights that come and go
+		// reload nothing
+		void forgetLightKinds();
 		void needReloadFogSliceVariants();
 		// the meshes with a submesh whose shader can ask for the Water Excluders or Wakes
 		void needReloadWaterVariants();
