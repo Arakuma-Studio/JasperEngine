@@ -336,6 +336,11 @@ TEST(AndroidProject, AsksForTheMicrophoneOnlyWhenTheGameDeclaresIt) {
         const std::shared_ptr<Project> settings = Project::makeSettingsSnapshot(*project);
         const std::vector<std::string> names = Exporter::androidManifestPermissions(*project, *settings, false, dir / "game", {}, false);
         EXPECT_EQ(std::count(names.begin(), names.end(), recordAudio), declared ? 1 : 0) << (declared ? "declared" : "undeclared");
+        // a Build Profile's own text decides its build, the other way round here
+        const std::shared_ptr<Project> profile = Project::makeSettingsSnapshot(*project);
+        profile->settings().getApplicationSettings().microphoneUsageDescription = declared ? "" : "Voice chat";
+        const std::vector<std::string> own = Exporter::androidManifestPermissions(*project, *profile, false, dir / "game", {}, false);
+        EXPECT_EQ(std::count(own.begin(), own.end(), recordAudio), declared ? 0 : 1) << "the profile's: " << (declared ? "undeclared" : "declared");
         settings->settings().getAndroidProjectSettings().permissions.insert("record_audio");
         const std::vector<std::string> listed = Exporter::androidManifestPermissions(*project, *settings, false, dir / "game", {}, false);
         EXPECT_EQ(std::count(listed.begin(), listed.end(), recordAudio), 1) << "the list's own, once";
