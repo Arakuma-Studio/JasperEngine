@@ -437,6 +437,12 @@ public:
 #endif
     }
 
+    // A path a person reads: the system's own separators, also where the path was made with '/' on Windows
+    // (the recent projects' list is saved so)
+    static std::string pathToShownUtf8(std::filesystem::path path) {
+        return pathToUtf8(path.make_preferred());
+    }
+
     // generic_string() in UTF-8: '/' separators on every platform
     static std::string pathToGenericUtf8(const std::filesystem::path& path) {
 #ifdef _WIN32
