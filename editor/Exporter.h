@@ -366,11 +366,13 @@ namespace jasperengine::editor {
         std::set<uint32_t> shippedScenes;
         bool prepareBuildProfile();
         bool prepareBuildProfileSettings();
-        // The first desktop build stores the name its players' data folder has, the one this build ships; the first
-        // compiled one, while Save Location is not chosen, that there was one
+        // The first desktop build stores the name its players' data folder has, the one this build ships
         void keepSaveFolder();
+        // The first compiled one, while Save Location is not chosen, stores that there was one. It reads `settings`:
+        // a Build Profile may have a Build Method of its own
+        void keepCompiledBuild();
         // Whether the method chosen, or what the project holds, compiles this build (Auto with no player installed
-        // may compile too: runPlayerBuild decides that)
+        // may compile too: runPlayerBuild decides that). Reads `settings`
         bool isCompiledBuild() const;
         bool savesInDesktopFolder() const;
         // The same for the name a web game saves under

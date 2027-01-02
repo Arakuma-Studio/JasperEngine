@@ -1236,6 +1236,9 @@ void editor::Exporter::startExport(Project* proj, const ExportConfig& cfg) {
     waitForExport();
 
     this->project = proj;
+    // an earlier build's are never read: prepareBuildProfile gives this one its own
+    this->settings = nullptr;
+    this->settingsHolder.reset();
     this->shaderSourceProject = nullptr;
     this->config = cfg;
     cancelRequested.store(false);
@@ -1274,6 +1277,9 @@ bool editor::Exporter::exportProject(Project* proj, const ExportConfig& cfg) {
     TerrainMapPersistence::get().flushAll();
 
     this->project = proj;
+    // an earlier build's are never read: prepareBuildProfile gives this one its own
+    this->settings = nullptr;
+    this->settingsHolder.reset();
     this->shaderSourceProject = nullptr;
     this->config = cfg;
     cancelRequested.store(false);
@@ -1303,16 +1309,13 @@ void editor::Exporter::keepSaveFolder() {
     // a project never saved has no name of its own yet
     if (!project || !savesInDesktopFolder() || project->isTempProject()) return;
     const std::string id = saveFolderOfNames(*project, project->getName());
-    const bool compiled = project->settings().getSaveGameSettings().location == SaveLocation::NotChosen &&
-                          !project->settings().isCompiledGameBuilt() && isCompiledBuild();
     if (const std::string& stored = project->settings().getSaveFolderId(); !stored.empty()) {
-        project->storeSaveFolder(stored, false, compiled);
         if (stored != id && saveFolderNotice(*project).empty())
             Out::info("Compiled builds keep the players' saves in the folder \"%s\" (Project Settings > Player > Saved Data > Save Folder), though the project's names "
                       "say \"%s\" now. If this project began as a copy of another game's folder, clear it before you release it.", stored.c_str(), id.c_str());
         return;
     }
-    if (isSaveFolderId(id) && project->storeSaveFolder(id, !hasOwnIdentifier(*project), compiled))
+    if (isSaveFolderId(id) && project->storeSaveFolder(id, !hasOwnIdentifier(*project), false))
         Out::info("Compiled builds keep the players' saves in the folder \"%s\" from now on, whatever the identifier or the name becomes: "
                   "project.yaml keeps it (Project Settings > Player > Saved Data > Save Folder). Commit the file.", id.c_str());
 }
@@ -1354,7 +1357,15 @@ bool editor::Exporter::isCompiledBuild() const {
     return method == BuildMethod::Compile || (method == BuildMethod::Auto && chooseBuildMethod(project, config, nullptr).method == BuildMethod::Compile);
 }
 
+void editor::Exporter::keepCompiledBuild() {
+    if (!project || !savesInDesktopFolder() || project->isTempProject() || project->settings().isCompiledGameBuilt()) return;
+    const std::string stored = project->settings().getSaveFolderId();
+    if (stored.empty() || project->settings().getSaveGameSettings().location != SaveLocation::NotChosen || !isCompiledBuild()) return;
+    project->storeSaveFolder(stored, false, true);
+}
+
 bool editor::Exporter::prepareBuildProfile() {
+    // before the build's settings are made: a Build Profile's are a copy of the project's
     keepSaveFolder();
     keepWebSaveFolder();
     // the build reads the project's shaders from the disk as they are now: a file changed a moment ago
@@ -1363,6 +1374,7 @@ bool editor::Exporter::prepareBuildProfile() {
     ShaderBuilder::dropSourceSnapshots();
     nativePlugins.reset();
     if (!prepareBuildProfileSettings()) return false;
+    keepCompiledBuild();
     if (!prepareNativePlugins()) return false;
     if (project && nativePluginsPlatform() == "web") project->getNotices().raise(*project, "microphone-voice-processing");
     prepareAndroidMinSdk();

@@ -38,6 +38,8 @@ namespace jasperengine::editor {
             exporter.resetResult();
             return exporter.prepareBuildProfile();
         }
+        // the project the last build's settings came from: the open one, or its Build Profile's own
+        static const Project* buildSettings(const Exporter& exporter) { return exporter.settings; }
         // what a build for `platform` says of the project's audio session
         static std::vector<BuildWarning> audioSessionWarnings(Project* project, BuildPlatform platform) {
             Exporter exporter;
