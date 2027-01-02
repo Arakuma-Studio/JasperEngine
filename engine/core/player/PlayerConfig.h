@@ -133,6 +133,8 @@ namespace jasperengine::player {
         bool simulateTouchFromMouse = false;
         float dragThreshold = 0.0f;         // Input > Drag Threshold, mm (Input::dragThreshold)
         bool linuxTouch = false;            // Input > Touch Screens on Linux: Touches (PlatformConfig::linuxTouch)
+        // Input > Mouse Delta: Raw (Input::setRawMouseDelta)
+        bool rawMouseDelta = false;
         // Project Settings > Time, seconds: the fixed step and the frame delta cap
         double fixedTimestep = 1.0 / 60.0;
         double maximumDeltaTime = 0.25;

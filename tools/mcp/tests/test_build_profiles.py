@@ -154,6 +154,17 @@ async def test_edit_build_profile(ed: Editor):
     await ed.call("edit_build_profile", action="activate", name=None)
     ed.check_eq((await ed.call("get_build_info"))["active_profile"], None)
 
+    # its own Build Method is in its entry: platforms[] is of a build without a profile
+    method = lambda info: next((p["method"], p["compile_reasons"]) for p in info["profiles"] if p["name"] == "Demo")
+    info = await ed.call("get_build_info")
+    ed.check_eq(method(info)[0], info["platforms"]["linux"]["method"])
+    await profile(ed, "Demo", action="set", overrides={"player.build_method": "compile"})
+    info = await ed.call("get_build_info")
+    ed.check_eq(method(info)[0], "compile")
+    ed.check_in("Compile chosen in Build Settings", method(info)[1])
+    ed.check_eq(info["build_method"], "auto", "the project's own")
+    await undo_once()
+
     # get: the stored values and where each value the build writes comes from
     r = await profile(ed, "Demo", action="get")
     ed.check_eq(r["values"]["product_name"], "Box Demo")

@@ -23,9 +23,11 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ProjectNoticesTest_cpp {
@@ -328,6 +330,32 @@ TEST_F(ProjectNoticesTest, RaisedAfterTheLoad) {
     EXPECT_TRUE(shown(dismissed).empty());
 }
 
+// A web build's notice: its button turns the setting on in one undo step, and an undo brings it back
+TEST_F(ProjectNoticesTest, WebSettingsNeverChosen) {
+    writeProject("formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Web\n" + CHOSEN);
+    const std::vector<std::pair<std::string, std::function<bool(const WebProjectSettings&)>>> notices = {
+        {"web-canvas-solid", [](const WebProjectSettings& web) { return web.transparentCanvas.value_or(false); }},
+        {"web-wheel-strength", [](const WebProjectSettings& web) { return web.oneStepPerWheelNotch.value_or(false); }},
+        {"web-pixel-ratio", [](const WebProjectSettings& web) { return web.maxPixelRatio.value_or(1.0f) == 2.0f; }},
+    };
+    for (const auto& [id, isOn] : notices) {
+        const auto on = [isOn = isOn](Project& project) { return isOn(project.settings().getWebProjectSettings()); };
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        EXPECT_TRUE(shown(project).empty()) << "a load never raises it";
+        ASSERT_TRUE(project.getNotices().raise(project, id));
+        EXPECT_EQ(shown(project), Ids{id});
+        ASSERT_TRUE(project.getNotices().restore(project, id));
+        EXPECT_TRUE(on(project));
+        EXPECT_TRUE(shown(project).empty());
+        project.getProjectCommandHistory()->undo();
+        EXPECT_FALSE(on(project));
+        EXPECT_EQ(shown(project), Ids{id});
+        ASSERT_TRUE(project.getNotices().dismiss(project, id));
+    }
+}
+
 // A project from before new ones had Async Loading on: Play now pauses for its loads as its exports do. Turning
 // it on is one undo step, and a project whose developer turned it off is not told
 TEST_F(ProjectNoticesTest, AProjectWithoutAsyncLoadingIsTold) {
@@ -578,6 +606,36 @@ TEST_F(ProjectNoticesTest, ACharacterDrawnOnTheStepsAmongSmoothBodies) {
     ASSERT_TRUE(again.loadProject(dir.path(), false));
     ASSERT_NE(again.getScene(4478)->scene, nullptr);
     EXPECT_TRUE(shown(again).empty()) << "dismissed for good";
+}
+
+// Mouse Delta came without a new format: an older project hears of it when its game captures the mouse
+// in Play, not at every load. A project that has chosen, also Canvas Units, never does
+TEST_F(ProjectNoticesTest, MouseDeltaIsTheUsersChoice) {
+    const std::string id = "mouse-delta-canvas";
+    const std::string older = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Older\n" + CHOSEN;
+    writeProject(older);
+    {
+        Project project;
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        EXPECT_TRUE(shown(project).empty()) << "a load never raises it";
+        ASSERT_TRUE(project.getNotices().raise(project, id));
+        EXPECT_EQ(shown(project), Ids{id});
+        ASSERT_TRUE(project.getNotices().restore(project, id));
+        EXPECT_TRUE(project.settings().isRawMouseDelta());
+        EXPECT_TRUE(shown(project).empty());
+        EXPECT_EQ(YAML::Load(readProject())["mouseDelta"].as<std::string>(), "raw") << readProject();
+        // undone, the project has not chosen: its file is without the field and the notice is back
+        project.getProjectCommandHistory()->undo();
+        EXPECT_FALSE(project.settings().isRawMouseDelta());
+        EXPECT_FALSE(YAML::Load(readProject())["mouseDelta"].IsDefined()) << readProject();
+        EXPECT_EQ(shown(project), Ids{id});
+        project.settings().setRawMouseDelta(false);
+        EXPECT_TRUE(shown(project).empty()) << "Canvas Units is an answer too";
+    }
+    writeProject(older + "mouseDelta: canvas\n");
+    Project chosen;
+    ASSERT_TRUE(chosen.loadProject(dir.path(), false));
+    EXPECT_FALSE(chosen.getNotices().raise(chosen, id));
 }
 
 // Another feature's notice: its own format, what it stores and its button; one this editor does not know

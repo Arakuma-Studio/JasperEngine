@@ -10,14 +10,13 @@
 #include "animation/AnimationClip.h"
 #include "animation/AnimationClipIO.h"
 #include "ecs/Entity.h"
+#include "io/watch/SharedFileReader.h"
 #include "registry/EntityRegistry.h"
 
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <vector>
 
@@ -171,12 +170,9 @@ namespace jasperengine::editor::clipui{
         return value;
     }
 
-    // the bytes of a file; false when it can't be opened
+    // the bytes of a file; false when it can't be opened or read to its end
     inline bool readWholeFile(const std::filesystem::path& path, std::string& content){
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        content.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        return true;
+        return SharedFileReader::readAll(path, content);
     }
 
 }

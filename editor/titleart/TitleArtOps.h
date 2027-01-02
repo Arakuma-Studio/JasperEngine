@@ -189,6 +189,10 @@ namespace jasperengine::editor {
         // applies `ops` (an array of op objects, or one op object) to a copy of `doc`
         static TitleOpsResult apply(const titleart::TitleArtDoc& doc, const TitleJson& ops, const TitleOpsOptions& options = {});
 
+        // writes and deletes a batch's files that join no undo step, in their order. The first that fails ends it, so
+        // a deletion never goes ahead of its copy in the trash; `error` names the file
+        static bool writeFilesOutsideUndo(const std::vector<TitleOpFile>& files, std::string& error);
+
         // the ops S80 implements, in the order the agent docs list them
         static const std::vector<std::string>& s80Ops();
         // one of S80's ops inside a registered op's batch (apply_recipe adds its effect through

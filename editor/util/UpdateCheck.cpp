@@ -7,6 +7,7 @@
 #include "EditorVersion.h"
 #include "htmlui/HttpClient.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 #include "jobs/JobSystem.h"
 
 #include "json.hpp"
@@ -15,9 +16,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
-#include <fstream>
 #include <mutex>
-#include <sstream>
 
 namespace jasperengine::editor::updates {
 
@@ -61,15 +60,6 @@ namespace {
             }
         }
         return false;
-    }
-
-    bool readFile(const fs::path& file, std::string& out) {
-        std::ifstream in(file, std::ios::binary);
-        if (!in) return false;
-        std::ostringstream text;
-        text << in.rdbuf();
-        out = text.str();
-        return !in.bad();
     }
 
     bool envFlag(const char* name) {
@@ -137,7 +127,7 @@ fs::path stateFile() {
 State readState(const fs::path& file) {
     State state;
     std::string text;
-    if (!readFile(file, text)) return state;
+    if (!SharedFileReader::readAll(file, text)) return state;
     const Json json = Json::parse(text, nullptr, false);
     if (!json.is_object()) return state;
     if (json.value("checked_at", Json()).is_number_integer()) state.checkedAt = json["checked_at"].get<int64_t>();
@@ -250,7 +240,7 @@ void Checker::update() {
         Fetch fetch = [responseFile]() -> std::optional<std::string> {
             std::string body;
             if (!responseFile.empty()) {
-                if (!readFile(fs::path(responseFile), body)) return std::nullopt;
+                if (!SharedFileReader::readAll(fs::path(responseFile), body)) return std::nullopt;
                 return body;
             }
             if (htmlui::HttpClient::mirrorDirectory().empty() && !htmlui::HttpClient::available()) return std::nullopt;

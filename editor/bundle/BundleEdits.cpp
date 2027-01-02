@@ -6,13 +6,12 @@
 #include "Project.h"
 #include "asset/Guid.h"
 #include "command/CommandHistory.h"
+#include "command/StepFiles.h"
 #include "util/AssetDatabase.h"
 #include "util/FileUtils.h"
 
 #include <algorithm>
-#include <fstream>
 #include <optional>
-#include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -20,15 +19,6 @@ using namespace jasperengine::editor;
 namespace fs = std::filesystem;
 
 namespace {
-
-    std::optional<std::string> bundleFileText(const fs::path& file) {
-        std::error_code ec;
-        if (!fs::is_regular_file(file, ec)) return std::nullopt;
-        std::ifstream stream(file, std::ios::binary);
-        std::ostringstream text;
-        text << stream.rdbuf();
-        return text.str();
-    }
 
     const char* const kBaseIsImplicit =
         "base is the implicit bundle: it holds the start scene, the loading scene and every Scenes In Build scene no bundle names, "
@@ -117,7 +107,8 @@ std::unique_ptr<EditBundleCmd> bundleedits::rename(Project& project, const std::
     const std::vector<BundleEntry> entries = bundles::list(projectPath);
     const BundleEntry* entry = editedEntry(entries, projectPath, name, error);
     if (!entry || !freeBundleName(entries, newName, entry, error)) return nullptr;
-    const std::optional<std::string> text = bundleFileText(entry->file);
+    std::optional<std::string> text;
+    if (!readStepText(entry->file, text, error)) return nullptr;
     // the old file removed first: on a case-insensitive disk a change of letter case is one file
     return bundleStep("Rename Bundle '" + entry->name + "'",
                       {{entry->file, text, std::nullopt}, {BundleFile::pathOf(projectPath, newName), std::nullopt, text}});
@@ -130,14 +121,19 @@ std::unique_ptr<EditBundleCmd> bundleedits::remove(Project& project, const std::
         error = kBaseIsImplicit;
         return nullptr;
     }
-    // an unreadable file can still be deleted
+    // one that does not parse can still be deleted
     const BundleEntry* entry = bundles::find(entries, name);
     if (!entry) {
         BundleDefinition probe;
         bundles::load(projectPath, name, probe, error);
         return nullptr;
     }
-    return bundleStep("Delete Bundle '" + entry->name + "'", {{entry->file, bundleFileText(entry->file), std::nullopt}});
+    std::optional<std::string> text;
+    if (!readStepText(entry->file, text, error)) {
+        error += DELETE_UNREADABLE_HINT;
+        return nullptr;
+    }
+    return bundleStep("Delete Bundle '" + entry->name + "'", {{entry->file, text, std::nullopt}});
 }
 
 std::unique_ptr<EditBundleCmd> bundleedits::set(Project& project, const BundleDefinition& edited, const std::string& stepName, std::string& error) {
@@ -164,7 +160,9 @@ std::unique_ptr<EditBundleCmd> bundleedits::set(Project& project, const BundleDe
         error = refused;
         return nullptr;
     }
-    return bundleStep(stepName, {{entry->file, bundleFileText(entry->file), BundleFile::encode(next)}});
+    std::optional<std::string> text;
+    if (!readStepText(entry->file, text, error)) return nullptr;
+    return bundleStep(stepName, {{entry->file, text, BundleFile::encode(next)}});
 }
 
 std::unique_ptr<EditBundleCmd> bundleedits::setScenes(Project& project, const std::string& name, const std::vector<std::string>& scenes, std::string& error) {
@@ -230,7 +228,8 @@ std::unique_ptr<EditBundleCmd> bundleedits::editKeys(Project& project, const std
     const fs::path file = bundlekeys::publicKeysFile(project.getProjectPath());
     BundleSigningFile keys;
     if (!bundlekeys::read(project.getProjectPath(), keys, error)) return nullptr;
-    const std::optional<std::string> before = bundleFileText(file);
+    std::optional<std::string> before;
+    if (!readStepText(file, before, error)) return nullptr;
     if (!edit(keys, error)) return nullptr;
     std::vector<EditBundleCmd::FileChange> changes;
     changes.push_back({file, before, bundlekeys::encode(keys)});

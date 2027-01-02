@@ -6,6 +6,7 @@
 #include "component/ScriptComponent.h"
 #include "io/watch/LinkedFolders.h"
 #include "io/watch/FileWatcher.h"
+#include "io/watch/SharedFileReader.h"
 #include "EditorModal.h"
 
 #include "reload/HotReloadService.h"
@@ -32,7 +33,6 @@
 #include "window/vcs/VcsUi.h"
 #include "asset/ExcludedFolders.h"
 #include "project/ProjectScripts.h"
-#include <fstream>
 #include <sstream>
 #include <algorithm>
 #include <regex>
@@ -51,13 +51,17 @@ namespace {
 using ProjectSymbol = editor::CustomTextEditor::ProjectSymbol;
 
 bool readFile(const fs::path& path, std::string& out) {
-    std::ifstream file(path);
-    if (!file.is_open()) return false;
-
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-    out = buffer.str();
-
+    std::string bytes;
+    if (!SharedFileReader::readAll(path, bytes)) return false;
+#ifdef _WIN32
+    // as text, whose lines end in "\n" alone (a save keeps the file's line endings)
+    size_t length = 0;
+    for (size_t i = 0; i < bytes.size(); i++) {
+        if (bytes[i] != '\r' || i + 1 == bytes.size() || bytes[i + 1] != '\n') bytes[length++] = bytes[i];
+    }
+    bytes.resize(length);
+#endif
+    out = std::move(bytes);
     return true;
 }
 
@@ -1559,6 +1563,7 @@ void editor::CodeEditor::openFile(const std::string& filepath, bool dockToCentra
             lastFocused = nullptr;
         }
         editors.erase(key);
+        Out::error("Couldn't open \"%s\": it can't be read.", key.c_str());
         return;
     }
 

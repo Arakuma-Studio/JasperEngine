@@ -6,14 +6,17 @@
 #       prints "<tag> <commit>" of the newest published nightly-YYYYMMDD release (nothing when none)
 #   tools/ci/release.sh publish <nightly|stable> <version> <commit> <asset dir> [--dry-run]
 #       writes <asset dir>/SHA256SUMS from the files there, creates the release as a draft (or takes
-#       the draft a failed run left), uploads every file with --clobber, checks the draft holds each
-#       one at its size, then publishes it (a nightly as a prerelease, never "latest"; a stable as
+#       the draft a failed run left), uploads every file in groups of UPLOAD_GROUP, each sent again when it
+#       fails (tools/ci/retry.sh), checks the draft holds each one at its size, then publishes it (a nightly as a prerelease, never "latest"; a stable as
 #       "latest"). Refused when an editor package of §12.3 or every player archive is missing.
 #       --dry-run stops at the complete draft, tagged <version>-dry-run-<GITHUB_RUN_ID> (the assets keep
 #       the version's names). With ARCHIVE_RECORDS=<dir> (the player jobs' records, tools/players/write_hashes.py)
 #       nothing is created unless every player and engine library archive has the hash recorded there, the
 #       one the editors were built with. The body: GitHub's generated notes and
 #       "Opening unsigned builds". A release already published for another commit is refused.
+#   tools/ci/release.sh upload <tag> <asset dir> <file>...
+#       one group of publish, which may be sent again: what an upload that broke off left of these files goes
+#       first, then `gh release upload --clobber` replaces those that are on the release already
 #   tools/ci/release.sh check <nightly|stable> <version> <commit>
 #       exits 2 unless the version suits the channel (nightly-YYYYMMDD, vX.Y.Z) and the commit is a full SHA
 #   tools/ci/release.sh prune <keep> [<current version>]
@@ -24,9 +27,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REPO="${GITHUB_REPOSITORY:-}"
 NIGHTLY='^nightly-[0-9]{8}$'
 STABLE='^v[0-9]+\.[0-9]+\.[0-9]+$'
+# files in one `gh release upload`: gh sends 5 at a time, and one file that fails ends the whole call
+UPLOAD_GROUP=10
 
 usage() {
-    echo "usage: tools/ci/release.sh check <nightly|stable> <version> <commit> | newest-nightly | publish <nightly|stable> <version> <commit> <asset dir> [--dry-run] | prune <keep> [<current version>]" >&2
+    echo "usage: tools/ci/release.sh check <nightly|stable> <version> <commit> | newest-nightly | publish <nightly|stable> <version> <commit> <asset dir> [--dry-run] | upload <tag> <asset dir> <file>... | prune <keep> [<current version>]" >&2
     exit 2
 }
 
@@ -74,6 +79,24 @@ check() {
         *) echo "release: the channel is nightly or stable (got $channel)" >&2; exit 2 ;;
     esac
     [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "release: the commit is a full 40-hex SHA (got $commit)" >&2; exit 2; }
+}
+
+upload() {
+    [[ $# -ge 3 ]] || usage
+    local tag="$1" dir="$2"
+    shift 2
+    # GitHub keeps the asset of an upload that broke off, in state "starter". It holds the file's name, and
+    # only the asset list shows it: the release gh reads has no such asset, so --clobber does not delete it
+    local release broken id name
+    release="$(gh release view "$tag" --repo "$REPO" --json databaseId --jq .databaseId)"
+    broken="$(gh api "repos/$REPO/releases/$release/assets?per_page=100" --paginate \
+        --jq '.[] | select(.state != "uploaded") | "\(.id) \(.name)"')"
+    while read -r id name; do
+        [[ -n "$id" && " $* " == *" $name "* ]] || continue
+        echo "release: deleting what a broken upload left of $name"
+        gh api "repos/$REPO/releases/assets/$id" -X DELETE
+    done <<< "$broken"
+    (cd "$dir" && gh release upload "$tag" --repo "$REPO" --clobber -- "$@")
 }
 
 publish() {
@@ -132,7 +155,13 @@ publish() {
         # (a draft left by another run, a dry run's of a branch too, is taken at this run's commit)
         gh release edit "$tag" --repo "$REPO" --target "$commit" --notes-file "$notes"
     fi
-    (cd "$dir" && gh release upload "$tag" --repo "$REPO" --clobber -- "${files[@]}")
+    # by size, so that the files of a group take about as long as each other
+    local by_size=() i
+    while IFS= read -r -d '' f; do by_size+=("${f#* }"); done \
+        < <(find "$dir" -maxdepth 1 -type f -printf '%s %f\0' | sort -zn)
+    for ((i = 0; i < ${#by_size[@]}; i += UPLOAD_GROUP)); do
+        tools/ci/retry.sh tools/ci/release.sh upload "$tag" "$dir" "${by_size[@]:i:UPLOAD_GROUP}"
+    done
 
     # every file at its size: a release is a draft until all of it is there
     local listed f size
@@ -181,6 +210,7 @@ case "$command" in
     check) check "$@" ;;
     newest-nightly) [[ $# -eq 0 ]] || usage; newest_nightly ;;
     publish) publish "$@" ;;
+    upload) upload "$@" ;;
     prune) prune "$@" ;;
     *) usage ;;
 esac

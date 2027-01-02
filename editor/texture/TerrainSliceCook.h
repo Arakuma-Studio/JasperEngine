@@ -50,15 +50,16 @@ namespace jasperengine::editor {
     };
 
     // The layer sources a script may load itself, by a name or a path it builds: no slice stands for those.
-    // Asset-relative. Main thread
-    std::set<std::string> terrainSourcesOfScripts(const Project& project, const TerrainLayerArrays& arrays);
+    // Asset-relative. `settings`: a Build Profile's (its Always Include), none: the project's. Main thread
+    std::set<std::string> terrainSourcesOfScripts(const Project& project, const TerrainLayerArrays& arrays, const Project* settings = nullptr);
 
     // Any thread. Adds the slices of the arrays that ship to inputs, written as lossless PNGs under the project's
     // cache. Arrays that share a slice are all cooked at the size of the largest: a slice has one size, and the
     // player refuses an array of slices that differ. Nothing is taken out of inputs. False with error when a file
-    // cannot be written.
+    // cannot be written. `settings`: a Build Profile's (Compress Terrain Layers), none: the project's
     bool gatherTerrainSliceInputs(Project& project, const TerrainLayerArrays& arrays, const std::set<std::string>& scriptSources,
-                                  std::map<std::string, TextureCookInputs>& inputs, TerrainSliceCook& cook, std::string& error);
+                                  std::map<std::string, TextureCookInputs>& inputs, TerrainSliceCook& cook, std::string& error,
+                                  const Project* settings = nullptr);
 
     // The rule an export leaves a layer source out by: every slice that replaces it is in `cooked`, the files
     // that ship cooked for each texture family of the build

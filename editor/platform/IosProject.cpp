@@ -6,6 +6,7 @@
 #include "Exporter.h"
 #include "Out.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 #include "platform/ExternalTools.h"
 #include "util/PngWriter.h"
 
@@ -14,7 +15,6 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <fstream>
 #include <utility>
 
 using namespace jasperengine;
@@ -32,13 +32,12 @@ namespace {
 
     bool rewrite(const fs::path& path, const IosProjectSettings& settings, std::string& error,
                  std::string (*fill)(std::string, const IosProjectSettings&) = fillIosTemplate) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) {
-            error = "the iOS template has no " + path.filename().string();
+        std::string text;
+        if (!SharedFileReader::readAll(path, text)) {
+            std::error_code ec;
+            error = fs::exists(path, ec) ? "cannot read " + path.string() : "the iOS template has no " + path.filename().string();
             return false;
         }
-        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        in.close();
         if (!io::writeFileAtomic(path, fill(text, settings)).ok()) {
             error = "cannot write " + path.string();
             return false;

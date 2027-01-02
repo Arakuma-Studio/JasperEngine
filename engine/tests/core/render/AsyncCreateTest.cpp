@@ -576,14 +576,14 @@ void main(){
 
 }
 
-// A list recorded at a desk names the general shadowed variant; a phone at the Low tier draws with that
-// tier's own, so that is the one its replay makes (and the general one again for a scene of Medium shadows)
+// A list names the shadowed variants of the tier it was recorded at, a desk's the High filters' ('Shq'). The
+// replay makes the one the running tier draws with: a phone at the Low tier that tier's own, a scene of
+// Medium shadows the general one, a desk the High filters', whichever the list holds
 TEST_F(AsyncCreateGpu, WarmupMakesTheShadowVariantTheTierDrawsWith){
     JASPER_REQUIRE_GPU();
     const uint64_t general = shaderPropertyBit(3) | shaderPropertyBit(4) | shaderPropertyBit(6);   // Puc, Shw, Nor
     const uint64_t low = general | ShaderPool::getShadowsLowProperty();
-    const std::string list = R"({"version":1,"shaders":[{"key":")" + ShaderPool::getShaderKeyText(ShaderPool::getShaderKey(ShaderType::MESH, general)) +
-                             R"(","custom":""}],"pipelines":[]})";
+    const uint64_t high = general | ShaderPool::getShadowsHQProperty();
     std::vector<uint64_t> asked;
     ShaderPool::setShaderBuilder([&asked](ShaderKey key){
         asked.push_back(ShaderPool::getPropertiesFromKey(key));
@@ -591,13 +591,15 @@ TEST_F(AsyncCreateGpu, WarmupMakesTheShadowVariantTheTierDrawsWith){
     });
     Scene scene;
     Engine::setScene(&scene);
-    const auto replay = [&](Platform platform, ShadowQuality quality){
+    const auto replay = [&](uint64_t recorded, Platform platform, ShadowQuality quality){
+        const std::string list = R"({"version":1,"shaders":[{"key":")" + ShaderPool::getShaderKeyText(ShaderPool::getShaderKey(ShaderType::MESH, recorded)) +
+                                 R"(","custom":""}],"pipelines":[]})";
         DeviceSimulation simulation;
         simulation.platform = platform;
         Device::setSimulation(simulation);
         scene.setShadowQuality(quality);
-        ShaderPool::remove(ShaderType::MESH, general);
-        ShaderPool::remove(ShaderType::MESH, low);
+        for (uint64_t properties : {general, low, high})
+            ShaderPool::remove(ShaderType::MESH, properties);
         asked.clear();
         std::string error;
         EXPECT_TRUE(ShaderWarmup::loadFromString(list, &error)) << error;
@@ -606,13 +608,18 @@ TEST_F(AsyncCreateGpu, WarmupMakesTheShadowVariantTheTierDrawsWith){
         ShaderWarmup::end();
         return asked.empty() ? 0 : asked.front();
     };
-    EXPECT_EQ(replay(Platform::Android, ShadowQuality::AUTO), low);
-    EXPECT_EQ(replay(Platform::Android, ShadowQuality::MEDIUM), general);
-    EXPECT_EQ(replay(Platform::Windows, ShadowQuality::LOW), general);
+    for (uint64_t recorded : {general, low, high}){
+        SCOPED_TRACE(ShaderPool::getShaderStr(ShaderType::MESH, recorded));
+        EXPECT_EQ(replay(recorded, Platform::Android, ShadowQuality::AUTO), low);
+        EXPECT_EQ(replay(recorded, Platform::Android, ShadowQuality::MEDIUM), general);
+        EXPECT_EQ(replay(recorded, Platform::Windows, ShadowQuality::LOW), general);
+        EXPECT_EQ(replay(recorded, Platform::Windows, ShadowQuality::HIGH), high);
+        EXPECT_EQ(replay(recorded, Platform::Windows, ShadowQuality::NONE), general) << "Hard Only has no soft filter";
+    }
     Device::setSimulation({});
     ShaderPool::setShaderBuilder(nullptr);
-    ShaderPool::remove(ShaderType::MESH, general);
-    ShaderPool::remove(ShaderType::MESH, low);
+    for (uint64_t properties : {general, low, high})
+        ShaderPool::remove(ShaderType::MESH, properties);
     Engine::removeScene(&scene);
     ShaderWarmup::clear();
 }

@@ -7,6 +7,7 @@
 
 #include "cli/CommandLine.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 
 #include "json.hpp"
 
@@ -16,8 +17,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
-#include <iterator>
 #include <optional>
 #include <ostream>
 #include <span>
@@ -579,13 +578,6 @@ namespace jasperengine::editor::pixelart::aseprite {
                 return "after the last frame";
             }
 
-            bool readBytes(const std::filesystem::path& path, std::vector<uint8_t>& bytes) {
-                std::ifstream in(path, std::ios::binary);
-                if (!in) return false;
-                bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-                return !in.bad();
-            }
-
             int runResave(int argc, char** argv, const std::string& commandName, std::ostream& out, std::ostream& err) {
                 ParsedArgs args;
                 std::string error;
@@ -607,7 +599,7 @@ namespace jasperengine::editor::pixelart::aseprite {
                 const std::filesystem::path outPath = CommandLine::absoluteArgPath(args.positional[1]);
 
                 std::vector<uint8_t> input;
-                if (!readBytes(inPath, input)) {
+                if (!SharedFileReader::readAll(inPath, input)) {
                     CodecError e;
                     e.kind = "import_failed";
                     e.message = "cannot open " + inPath.generic_string();

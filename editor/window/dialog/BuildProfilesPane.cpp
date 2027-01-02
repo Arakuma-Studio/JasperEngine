@@ -19,15 +19,14 @@
 #include "imgui.h"
 #include "util/AssetDatabase.h"
 #include "command/CommandHistory.h"
+#include "command/StepFiles.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <optional>
-#include <sstream>
 
 namespace jasperengine::editor {
 
@@ -40,15 +39,6 @@ namespace {
 
     void copyText(char* buffer, size_t size, const std::string& text) {
         std::snprintf(buffer, size, "%s", text.c_str());
-    }
-
-    std::optional<std::string> paneFileText(const fs::path& file) {
-        std::error_code ec;
-        if (!fs::is_regular_file(file, ec)) return std::nullopt;
-        std::ifstream stream(file, std::ios::binary);
-        std::ostringstream text;
-        text << stream.rdbuf();
-        return text.str();
     }
 
     void beginPaneRow(const char* label) {
@@ -134,7 +124,14 @@ bool BuildProfilesPane::writeFiles(Project* project, const std::string& step, st
                                    std::vector<fs::path> removes, const std::string& mergeKey,
                                    const std::optional<std::pair<std::string, std::string>>& activeNameChange) {
     std::vector<EditBuildProfileCmd::FileChange> changes;
-    for (const fs::path& file : removes) changes.push_back({file, paneFileText(file), std::nullopt});
+    for (const fs::path& file : removes) {
+        std::optional<std::string> before;
+        if (!readStepText(file, before, message)) {
+            if (writes.empty()) message += DELETE_UNREADABLE_HINT;
+            return false;
+        }
+        changes.push_back({file, std::move(before), std::nullopt});
+    }
     for (auto& [file, text] : writes) {
         // a file the step also removes (a rename to another letter case, on a case-insensitive
         // filesystem) did not exist before under its new name
@@ -142,7 +139,9 @@ bool BuildProfilesPane::writeFiles(Project* project, const std::string& step, st
             std::error_code ec;
             return fs::equivalent(gone, file, ec);
         });
-        changes.push_back({file, removed ? std::nullopt : paneFileText(file), std::move(text)});
+        std::optional<std::string> before;
+        if (!removed && !readStepText(file, before, message)) return false;
+        changes.push_back({file, std::move(before), std::move(text)});
     }
     auto* command = new EditBuildProfileCmd(step, std::move(changes));
     if (activeNameChange) command->setActiveNameChange(project->getProjectPath(), activeNameChange->first, activeNameChange->second);
@@ -216,10 +215,11 @@ void BuildProfilesPane::drawList(Project* project, float height) {
                     std::string why;
                     const std::string target = renameBuffer;
                     const BuildProfileEntry* taken = buildprofiles::find(view.entries, target);
+                    std::optional<std::string> text;
                     if (!BuildProfileFile::isValidName(target, &why)) message = why;
                     else if (taken && taken->name != entry.name) message = "Build Profile '" + taken->name + "' exists already";
-                    else {
-                        std::vector<std::pair<fs::path, std::string>> writes = {{BuildProfileFile::pathOf(projectPath, target), paneFileText(entry.file).value_or("")}};
+                    else if (readStepText(entry.file, text, message)) {
+                        std::vector<std::pair<fs::path, std::string>> writes = {{BuildProfileFile::pathOf(projectPath, target), text.value_or("")}};
                         // publishing.json targets naming it follow the rename (Risks)
                         publish::PublishingConfig publishing;
                         std::string error;
@@ -253,8 +253,10 @@ void BuildProfilesPane::drawList(Project* project, float height) {
                 if (ImGui::MenuItem("Duplicate")) {
                     std::string copy = entry.name + " Copy";
                     for (int n = 2; buildprofiles::find(view.entries, copy); n++) copy = entry.name + " Copy " + std::to_string(n);
-                    if (writeFiles(project, "Duplicate Build Profile '" + entry.name + "'",
-                                   {{BuildProfileFile::pathOf(projectPath, copy), paneFileText(entry.file).value_or("")}}, {}))
+                    std::optional<std::string> text;
+                    if (readStepText(entry.file, text, message) &&
+                        writeFiles(project, "Duplicate Build Profile '" + entry.name + "'",
+                                   {{BuildProfileFile::pathOf(projectPath, copy), text.value_or("")}}, {}))
                         selected = copy;
                 }
                 if (ImGui::MenuItem("Rename")) {

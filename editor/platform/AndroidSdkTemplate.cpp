@@ -12,6 +12,7 @@
 #include "util/CppIdentifier.h"
 #include "util/NativePluginMerge.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 #include "platform/AndroidIcons.h"
 #include "platform/AndroidPackager.h"
 #include "util/CommandRunner.h"
@@ -29,8 +30,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
-#include <fstream>
-#include <iterator>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -44,10 +43,7 @@ namespace jasperengine::editor::platform::androidtemplate {
 namespace {
 
     bool templateReadText(const fs::path& path, std::string& out) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        return true;
+        return SharedFileReader::readAll(path, out);
     }
 
     bool templateWrite(const fs::path& path, const std::string& text, std::string& error) {
@@ -307,7 +303,7 @@ bool projectInputs(const Project& project, const Project& settings, bool develop
     inputs.applicationId = Exporter::applicationIdOf(settings, BuildPlatform::Android, appName) +
                            (own.keystorePath.empty() ? own.debugPackageSuffix : std::string());
     // the template is built before the content is cooked: the code it scans is the project's own (#1133)
-    inputs.permissions = Exporter::androidManifestPermissions(project, own, development, project.getProjectPath(),
+    inputs.permissions = Exporter::androidManifestPermissions(project, settings, development, project.getProjectPath(),
                                                               Exporter::webSourceRoots(&project), report);
     for (const std::string& permission : inputs.settings.extraPermissions) inputs.permissions.push_back(permission);
     inputs.astc = !settings.settings().getTextureSettings().androidEtc2Fallback;
@@ -998,7 +994,10 @@ bool runGradle(const GradleBuild& build, CommandRunner& runner, const std::funct
     {
         const fs::path properties = workspace / "gradle.properties";
         std::string text;
-        templateReadText(properties, text);
+        if (!templateReadText(properties, text) && fs::exists(properties, ec)) {
+            error = "cannot read " + properties.string();
+            return false;
+        }
         const std::vector<std::string> lines =
             gradleMemoryLines(gradleMemoryFor(HostServices::systemMemoryMiB(), std::thread::hardware_concurrency()), build.inputs.settings.gradleProperties);
         if (!lines.empty() && !templateWrite(properties, NativeExportAndroid::withGradleProperties(text, lines), error)) return false;

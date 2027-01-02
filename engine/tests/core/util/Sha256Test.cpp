@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include "io/watch/SharedFileReader.h"
 #include "util/Sha256.h"
 #include "htmlui/compat/Hash.h"
 #include "TempDir.h"
@@ -83,6 +84,14 @@ TEST(Sha256, FileDigestAndSize) {
     std::string error;
     EXPECT_FALSE(sha256File(dir.path() / "missing.bin", hex, &error));
     EXPECT_NE(error.find("missing.bin"), std::string::npos);
+
+    // a disk error in the middle gives no digest of the part before it
+    hex = "none";
+    setReadFaultInjector([](const std::filesystem::path& read, uint64_t offset) { return read.filename() == "big.bin" && offset == 2u * 1024 * 1024; });
+    EXPECT_FALSE(sha256File(path, hex, &error, &size));
+    setReadFaultInjector(nullptr);
+    EXPECT_EQ(hex, "none");
+    EXPECT_NE(error.find("read error in"), std::string::npos) << error;
 }
 
 // R28: publish verify hashes at >= 200 MB/s on one core (enforced with JASPER_TEST_PERF_SLACK,

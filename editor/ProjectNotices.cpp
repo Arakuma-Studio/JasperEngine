@@ -9,6 +9,7 @@
 #include "Workspace.h"
 #include "command/CommandHistory.h"
 #include "command/type/DeviceSettingsCmd.h"
+#include "command/type/InputActionsCmd.h"
 #include "command/type/ProjectSettingsValuesCmd.h"
 #include "component/CharacterController2DComponent.h"
 #include "component/CharacterControllerComponent.h"
@@ -17,6 +18,7 @@
 #include "mcp/McpValues.h"
 #include "project/ProjectCook.h"
 #include "project/ProjectSettings.h"
+#include "settings/SettingsRegistry.h"
 #include "util/FileUtils.h"
 
 #include <algorithm>
@@ -238,6 +240,23 @@ namespace {
         return notice;
     }
 
+    // The button gives a web setting the project never chose the value `button`; `asBefore`: it is still what
+    // an older project has without it (Exporter::webNoticesToRaise)
+    ProjectNotice webSetting(const std::string& id, const std::string& key, mcp::Json button, std::function<bool(const WebProjectSettings&)> asBefore) {
+        ProjectNotice notice;
+        notice.id = id;
+        notice.setting = key;
+        notice.pending = [asBefore](const Project& project, const mcp::Json&) {
+            return asBefore(project.settings().getWebProjectSettings());
+        };
+        notice.restore = [key, button](Project& project, const mcp::Json&) {
+            const SettingRow* row = SettingsRegistry::get().find(key);
+            project.getProjectCommandHistory()->addCommandNoMerge(
+                new ProjectSettingsValuesCmd(&project, {{key, button}}, std::string(button.is_boolean() ? "Turn On " : "Change ") + (row ? row->label : key)));
+        };
+        return notice;
+    }
+
     template <typename T>
     bool anyDrawnOnTheSteps(const Scene& scene) {
         const auto controllers = scene.getComponentArray<T>();
@@ -261,6 +280,54 @@ namespace {
                     return true;
             }
             return false;
+        };
+        return notice;
+    }
+
+    ProjectNotice webCanvasSolid() {
+        ProjectNotice notice = webSetting("web-canvas-solid", "web.transparent_canvas", true,
+                                          [](const WebProjectSettings& web) { return !web.transparentCanvas.value_or(false); });
+        notice.text = "The web game is now solid, as in Play: the page no longer shows through where a scene's background colour has an alpha below 1.";
+        notice.details = "Turns on Transparent Canvas: the page shows through the background again, as in this project's earlier web builds. One undo step.";
+        notice.button = "Show The Page";
+        return notice;
+    }
+
+    ProjectNotice webWheelStrength() {
+        ProjectNotice notice = webSetting("web-wheel-strength", "web.one_step_per_wheel_notch", true,
+                                          [](const WebProjectSettings& web) { return !web.oneStepPerWheelNotch.value_or(false); });
+        notice.text = "The mouse wheel is four times stronger in this project's web game than on desktop and in Play. New projects get the same strength everywhere.";
+        notice.details = "Turns on One Step Per Wheel Notch: the wheel scrolls and zooms as far on the web as on desktop. A web game tuned to the old "
+                         "strength then scrolls four times less. One undo step.";
+        notice.button = "Use Desktop Strength";
+        return notice;
+    }
+
+    ProjectNotice webPixelRatio() {
+        ProjectNotice notice = webSetting("web-pixel-ratio", "web.max_pixel_ratio", WebProjectSettings::NEW_PROJECT_MAX_PIXEL_RATIO,
+                                          [](const WebProjectSettings& web) { return web.maxPixelRatio.value_or(1.0f) == 1.0f; });
+        notice.text = "This project's web game is blurrier than its other builds on phones, Retina Macs and scaled displays: the browser enlarges a "
+                      "smaller picture. New projects draw at up to 2 pixels for one of the page's.";
+        notice.details = "Sets Max Pixel Ratio to 2: the web game is as sharp as the screen, and the GPU draws up to four times the pixels there. "
+                         "Screen.width and UI sized in pixels then count the screen's pixels, as on a phone. One undo step.";
+        notice.button = "Use Sharp Screens";
+        return notice;
+    }
+
+    // raised by Play, when the game of a project older than the setting captures the mouse (PlayInput)
+    ProjectNotice mouseDeltaCanvas() {
+        ProjectNotice notice;
+        notice.id = "mouse-delta-canvas";
+        notice.text = "This game looks around with the captured mouse, and turns slower in a larger window. Mouse Delta = Raw, the setting new projects start with, turns the same in every window.";
+        notice.details = "Sets Mouse Delta to Raw: Input.getMouseDelta() then gives the captured mouse's own movement, from the next Play on. The game turns at "
+                         "another speed than before, so adjust its mouse sensitivity afterwards. One undo step.";
+        notice.button = "Use Raw";
+        notice.setting = "input.mouse_delta";
+        notice.pending = [](const Project& project, const mcp::Json&) { return !project.settings().isMouseDeltaDeclared(); };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new MouseDeltaCmd(&project, true);
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
         };
         return notice;
     }
@@ -289,8 +356,9 @@ namespace {
 
     // (a list: find() hands out pointers)
     std::list<ProjectNotice>& noticeTable() {
-        static std::list<ProjectNotice> table = {deviceQualityOff(), asyncLoadingOff(), dragThreshold(), linuxTouch(), microphoneVoiceProcessing(),
-                                               characterInterpolationNone(), platformsDiffer()};
+        static std::list<ProjectNotice> table = {deviceQualityOff(), asyncLoadingOff(), dragThreshold(), linuxTouch(), webCanvasSolid(), webWheelStrength(),
+                                                 webPixelRatio(), microphoneVoiceProcessing(), mouseDeltaCanvas(),
+                                                 characterInterpolationNone(), platformsDiffer()};
         return table;
     }
 

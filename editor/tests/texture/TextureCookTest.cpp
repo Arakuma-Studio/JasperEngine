@@ -18,6 +18,7 @@
 #include "component/TerrainComponent.h"
 #include "io/AssetIOService.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 #include "jobs/JobSystem.h"
 #include "object/TerrainEdit.h"
 #include "pool/TextureDataPool.h"
@@ -1271,6 +1272,28 @@ TEST(TextureCookDeterminism, SameBytesAtAnyConcurrencyAndTwice){
                 EXPECT_TRUE(first[id] == bytes) << id << " differs on run " << run;
         }
     }
+}
+
+// Half a PNG does not decode, half a JPEG does (the rest is grey): a disk error in the middle of one must not
+// give a cooked texture of its first part
+TEST(TextureCook, AnImageThatIsNotReadWholeIsNotCooked){
+    CookBench bench("texture-cook-unreadable");
+    const fs::path photo = fs::path(JASPER_TEST_REPO_DIR) / "editor" / "tests" / "fixtures" / "pixelart" / "cleanup" / "photo.jpg";
+    const fs::path file = bench.scratch.path / "photo.jpg";
+    fs::copy_file(photo, file);
+    std::ifstream in(photo, std::ios::binary);
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    TextureData half;
+    half.setDataOwned(true);
+    EXPECT_TRUE(half.loadTextureFromMemory(bytes.data(), (unsigned int)bytes.size() / 2)) << "the decoder does not notice by itself";
+
+    std::array<TextureData, 6> faces;
+    std::string error;
+    setReadFaultInjector([](const fs::path& path, uint64_t) { return path.filename() == "photo.jpg"; });
+    EXPECT_EQ(TextureCooker::decodeSource(file, false, faces, error), 0);
+    setReadFaultInjector(nullptr);
+    EXPECT_EQ(error, "cannot read photo.jpg whole");
+    EXPECT_EQ(TextureCooker::decodeSource(file, false, faces, error), 1) << error;
 }
 
 // a file name that is not UTF-8 is never cooked (it could not be a key of the cache's tables or

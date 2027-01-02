@@ -138,8 +138,10 @@ namespace jasperengine::editor {
         // Profile's Scene List as scene ids (absent: Scenes In Build)
         BundleClosureInput closureInput(Project& project, const std::vector<BundleEntry>& entries, const BuildContentFilter* filter,
                                         const std::optional<std::vector<uint32_t>>& profileScenes);
-        // definitions, closure and findings (main thread)
-        BundlePlan plan(Project& project, const BuildContentFilter* filter, const std::optional<std::vector<uint32_t>>& profileScenes);
+        // definitions, closure and findings (main thread). `stripping`, `loadingScene`: a Build
+        // Profile's own (absent: the project's)
+        BundlePlan plan(Project& project, const BuildContentFilter* filter, const std::optional<std::vector<uint32_t>>& profileScenes,
+                        std::optional<AssetStrippingSettings> stripping = {}, std::optional<uint32_t> loadingScene = {});
         // what a cook of `names` ships
         BundleCook cookOf(const BundlePlan& plan, const std::vector<std::string>& names, bool bundleOnly);
 

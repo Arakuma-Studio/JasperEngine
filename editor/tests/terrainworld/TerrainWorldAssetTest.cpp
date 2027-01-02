@@ -17,6 +17,7 @@
 #include "export/ExportFiles.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "terrain/world/TerrainTileFormat.h"
+#include "io/watch/SharedFileReader.h"
 #include "terrain/world/TerrainWorldData.h"
 #include "terrainworld/TerrainWorldFiles.h"
 #include "util/AssetDatabase.h"
@@ -243,6 +244,22 @@ TEST(TerrainWorldCook, AFolderInTheLongFormCooksTheSame) {
         EXPECT_TRUE(fs::exists(dir.path / "long" / name)) << name;
         EXPECT_EQ(readScratchFile(dir.path / "plain" / name), readScratchFile(dir.path / "long" / name)) << name;
     }
+}
+
+// A disk error while a tile's trees are read: the game does not ship some of them
+TEST(TerrainWorldCook, TreesThatAreNotReadWholeAreNotShipped) {
+    TerrainWorldAssetScratchDir dir;
+    WorldManifest manifest = smallManifest();
+    std::string error;
+    const fs::path folder = dir.path / "W.terrainworld";
+    ASSERT_TRUE(createWorldFolder(folder, manifest, {TileCoord(0, 0)}, error)) << error;
+    ASSERT_TRUE(writeTreeBytes(folder, TileCoord(0, 0), "trees", error)) << error;
+    TerrainWorldCookReport report;
+    setReadFaultInjector([](const fs::path& path, uint64_t) { return path.extension() == ".jetrees"; });
+    const bool cooked = TerrainWorldCooker::cook(folder, dir.path / "out", TerrainWorldWebLimits::None, report, error);
+    setReadFaultInjector(nullptr);
+    EXPECT_FALSE(cooked);
+    EXPECT_NE(error.find("0_0.jetrees"), std::string::npos) << error;
 }
 
 // R38: a web world past the limits starts, so a prebuilt web build says it and goes on (red before: not a

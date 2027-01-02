@@ -7,6 +7,7 @@
 #include "bundle/BundleContentCipher.h"
 #include "bundle/BundleSigning.h"
 #include "cook/BuildReportHistory.h"
+#include "io/watch/SharedFileReader.h"
 #include "util/FileUtils.h"
 #include "util/Sha256.h"
 
@@ -15,8 +16,6 @@
 #include <algorithm>
 #include <cstdlib>
 #include <ctime>
-#include <fstream>
-#include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -33,15 +32,6 @@ namespace {
         return std::any_of(begin, end, [&](const char* known) { return key == known; });
     }
 
-    bool keysReadText(const fs::path& path, std::string& out) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        std::ostringstream text;
-        text << in.rdbuf();
-        out = text.str();
-        return !in.bad();
-    }
-
     // inside the project's folder (lexically, after both are made absolute)
     bool keysInsideProject(const fs::path& projectPath, const fs::path& file) {
         std::error_code ec;
@@ -55,7 +45,7 @@ namespace {
     // version adds are kept)
     bool keysReadSecret(const fs::path& path, nlohmann::json& out, std::string& error) {
         std::string text;
-        if (!keysReadText(path, text)) {
+        if (!SharedFileReader::readAll(path, text)) {
             error = "cannot be read";
             return false;
         }
@@ -393,7 +383,7 @@ bool bundlekeys::read(const fs::path& projectPath, BundleSigningFile& out, std::
         return true;
     }
     std::string text;
-    if (!keysReadText(file, text)) {
+    if (!SharedFileReader::readAll(file, text)) {
         error = "EditorSettings/BundleSigning.yaml cannot be read";
         return false;
     }

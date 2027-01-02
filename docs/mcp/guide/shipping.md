@@ -105,7 +105,9 @@ placed model, which ships so; the scene's file still has them: tell the user bef
 `W-UI-SCREEN-SHAPES` (Android, iOS, Web: UI of a scene that a 20:9, 16:9 or 4:3 screen cuts; other builds, and what
 only a phone's camera cutout covers, in `notes`:
 `check_level {rules: ["screen_shapes"]}` on that scene lists each element and its fix), `W-SHADER-FORK-MISSING` (variants of a deleted
-fork left out), `W-UNREADABLE-FOLDER`, `W-SCRIPT-SHADER-VARIANTS` (`graphics.runtime_shaders` off and
+fork left out), `W-UNREADABLE-FOLDER`,
+`W-WEB-CANVAS-SOLID` (a scene's background alpha is below 1 and `web.transparent_canvas` is off: ask the
+user whether the page should show through), `W-SCRIPT-SHADER-VARIANTS` (`graphics.runtime_shaders` off and
 a script can make objects whose shader variants the build may lack: `next` names the three fixes),
 `W-SCENE-UNREADABLE` (built without a scene whose file cannot be read; a file damaged since the project opened fails the build without `allow_missing_assets`),
 `W-D3D11-SOURCE` (built off Windows: a player's first start compiles the shaders; tell the user), and one

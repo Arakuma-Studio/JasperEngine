@@ -172,6 +172,9 @@ namespace jasperengine::editor {
     std::shared_ptr<Project> resolveBuildSettings(Project& project, const BuildProfile* profile, std::vector<BuildWarning>& warnings,
                                                   std::string& error);
 
+    // The same by the profile's name ("": the project itself); null with `error` when it cannot be read or does not validate
+    std::shared_ptr<Project> settingsOfProfile(Project& project, const std::string& name, std::string& error);
+
     // The project scenes a profile ships, as scene GUIDs in its order (absent list: none, the
     // project's Scenes In Build apply)
     std::vector<std::string> profileSceneGuids(const BuildProfile& profile);

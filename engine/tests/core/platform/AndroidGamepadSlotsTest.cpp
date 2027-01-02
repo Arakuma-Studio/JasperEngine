@@ -149,4 +149,17 @@ TEST_F(AndroidGamepadSlots, TheEndOfARunIsSilentAndTheNextOneConnectsAgain) {
     EXPECT_EQ(taken(), Events{"connect 0 Pad"});
 }
 
+// the button icons of a run follow the controllers of that run
+TEST_F(AndroidGamepadSlots, TheNextRunShowsTheIconsOfItsOwnController) {
+    present({{7, "Pad", true}, {8, "Other", true}});
+    present({{8, "Other", true}});
+    slots.clear();
+
+    InputSchemeTracker::reset(false);   // what Engine::systemInit does
+    present({{9, "Wireless Controller", true, 0x054c}});
+    EXPECT_EQ(slots.slotOf(9), 0);
+    InputSchemeTracker::latch();
+    EXPECT_EQ(InputSchemeTracker::getGamepadFamily(), GamepadFamily::PlayStation);
+}
+
 }

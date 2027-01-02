@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ImportManifestWriter.h"
+#include "command/StepFiles.h"
 #include "io/AtomicFile.h"
 #include "util/FileUtils.h"
 #include "util/SafeWrite.h"
@@ -12,9 +13,8 @@
 #include <atomic>
 #include <chrono>
 #include <ctime>
-#include <fstream>
 #include <mutex>
-#include <sstream>
+#include <optional>
 #include <thread>
 
 using namespace jasperengine;
@@ -40,18 +40,28 @@ fs::path ImportManifestWriter::path() const{
 
 ImportManifest ImportManifestWriter::read() const{
     ImportManifest manifest;
-    std::ifstream file(path(), std::ios::binary);
-    if (!file)
-        return manifest;
-    std::ostringstream stream;
-    stream << file.rdbuf();
-    ImportManifest::parse(stream.str(), manifest, nullptr);
+    readForEdit(manifest, nullptr);
     return manifest;
+}
+
+bool ImportManifestWriter::readForEdit(ImportManifest& manifest, std::string* error) const{
+    std::optional<std::string> text;
+    std::string failure;
+    if (!editor::readStepText(path(), text, failure)){
+        if (error)
+            *error = failure;
+        return false;
+    }
+    if (text)
+        ImportManifest::parse(*text, manifest, nullptr);
+    return true;
 }
 
 bool ImportManifestWriter::add(const std::vector<ImportEntry>& entries, std::string* error){
     std::lock_guard<std::mutex> lock(manifestMutex());
-    ImportManifest manifest = read();
+    ImportManifest manifest;
+    if (!readForEdit(manifest, error))
+        return false;
     for (ImportEntry entry : entries){
         entry.url = ImportManifest::normalizeUrl(entry.url);
         manifest.add(std::move(entry));
@@ -61,7 +71,9 @@ bool ImportManifestWriter::add(const std::vector<ImportEntry>& entries, std::str
 
 bool ImportManifestWriter::remove(const std::vector<std::string>& urls, std::string* error){
     std::lock_guard<std::mutex> lock(manifestMutex());
-    const ImportManifest current = read();
+    ImportManifest current;
+    if (!readForEdit(current, error))
+        return false;
     ImportManifest kept;
     for (const ImportEntry& entry : current.entries()){
         bool removed = false;

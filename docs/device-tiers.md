@@ -220,7 +220,9 @@ the table of the platform's family. Auto is what an exported game does there: th
 that family, else the tier the simulated phone detects from its GPU (the project's Device Detection rules, then the database), else none. With no tier too, Play takes the quality the project gives that
 platform: shadow tier, Light Mode's Automatic, Atmosphere Quality, Foliage Quality and Distance,
 Terrain Quality, Mobile PBR Tier, HTML UI MSAA's Auto and Realtime 3D Quality (`Device::getQualityPlatform`;
-a game always reads its own platform). It is the platform's quality, not its GPU or speed. The Stats
+a game always reads its own platform). It is the platform's quality, not its GPU or speed. A simulated phone whose platform is
+Web also gets the web game's resolution: its screen's pixels up to Project Settings > Player > Web > Max Pixel
+Ratio, which is what a tier's Render Scale then multiplies. The Stats
 overlay shows the tier in effect, the platform and the thermal state. Play's end
 ends the simulation; the toolbar keeps its choice for the next Play.
 
@@ -357,8 +359,11 @@ quality), never content. Every change is logged. Lua sees the platform's state a
 
 A low-memory warning comes from Android's `onTrimMemory` (RUNNING_LOW and above, every level of a
 backgrounded app but UI_HIDDEN), iOS's `didReceiveMemoryWarning`, or on the web from a heap
-heuristic: the wasm heap above 90% of its maximum, or Chromium's `performance.memory` above 90% of
-its limit. At the next frame the engine:
+heuristic: the wasm heap above 90% of its budget (and again for each further 10%), or Chromium's
+`performance.memory` above 90% of its limit. A phone's browser reloads a page that uses too much and
+tells it nothing first, so the budget is Project Settings > Web > Memory Budget (`web.memory_budget_mb`;
+Automatic: 768 MB on phones and tablets, an estimate, elsewhere all a page may have). At the next
+frame the engine:
 
 - clears the pools' unused entries: the model and texture CPU copies that can be loaded again,
   unused shaders, sounds and fonts (`Engine::clearUnusedPools`),
