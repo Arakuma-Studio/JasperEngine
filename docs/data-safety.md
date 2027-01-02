@@ -37,6 +37,12 @@ goes wrong, and the rules code that writes files or adds serialized data follows
   voxel volume without them is read again at once. Until the answer it is not written, by a save of the scene or by
   the write that follows a paint stroke, and the scene is not saved. Reload reads the file and drops the edits
   and their undo steps. Play runs from memory, as above.
+- **A `.meta` that can't be read is left alone.** One that can't be opened, does not parse or holds a
+  merge conflict is not written by the editor, and the Console names it. Until it reads, its asset keeps its
+  GUID (from the file's own `guid:` line, or as the project knew it) and has default import settings. When
+  nothing tells its GUID it has none, so a reference to it stores only its path. An export treats such an asset
+  as a missing one. Fix the file, and it is taken without a restart; delete it to start fresh.
+  An empty one, or one that lost its `guid:` line, gets the GUID the project knew back, and the Console says so.
 - **A file that is there but cannot be read is not written over** (no permission, a disk error, a lock of another
   program): it may still hold the work. A scene, a prefab and `project.yaml` ask as above, a material's save fails
   and names the file. An auto-saved copy that cannot be read moves to `.jasperengine/backup/stale/`.

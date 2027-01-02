@@ -23,6 +23,7 @@
 
 #include "stb_image.h"
 #include "asset/AssetIndex.h"
+#include "asset/AssetMeta.h"
 #include "project/ProjectSettings.h"
 #include "pixelart/PixelArtSettings.h"
 
@@ -1212,7 +1213,8 @@ void TextureCookQueue::writeInferredSettings(){
         const fs::path absolute = absoluteOf(assetPath);
         // the sidecar S04 made with the GUID; none yet: inferred again next time
         std::error_code ec;
-        if (!fs::exists(SetAssetMetaCmd::metaPathOf(absolute), ec))
+        const fs::path meta = SetAssetMetaCmd::metaPathOf(absolute);
+        if (!fs::exists(meta, ec) || !AssetMeta::damageOfFile(meta).empty())
             continue;
         StoredImport stored;
         std::string error;
