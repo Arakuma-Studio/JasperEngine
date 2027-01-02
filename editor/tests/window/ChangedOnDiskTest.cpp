@@ -218,13 +218,22 @@ namespace {
 
 }
 
-// A streambuf iterator throws on it, and the editor closed: it opens as a file does on Linux and macOS
+// It opens as a file does on Linux and macOS, and fails at the first read
 TEST_F(ChangedOnDisk, AFolderInAFilesPlaceIsNotRead) {
     std::string bytes = "before";
     EXPECT_FALSE(DocumentFiles::readBytes(dir.path(), bytes));
     EXPECT_EQ(bytes, "before");
     EXPECT_EQ(DocumentFiles::fileSha1(dir.path()), "");
 }
+
+#ifdef __linux__
+// Nothing is mapped at 0: the file opens and its first read fails, as on a disk error
+TEST_F(ChangedOnDisk, AReadErrorIsNotTheEndOfTheFile) {
+    std::string bytes = "before";
+    EXPECT_FALSE(DocumentFiles::readBytes("/proc/self/mem", bytes));
+    EXPECT_EQ(bytes, "before");
+}
+#endif
 
 #ifndef _WIN32
 // Written to but not read: the mode a writer does not refuse by itself (no write permission: read-only)

@@ -10,8 +10,7 @@
 #include "util/SHA1.h"
 #include "Out.h"
 #include "StreamPreserved.h"
-
-#include <fstream>
+#include "io/watch/SharedFileReader.h"
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -19,17 +18,21 @@ using namespace jasperengine::editor;
 namespace fs = std::filesystem;
 
 bool DocumentFiles::readBytes(const fs::path& path, std::string& bytes) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
+    // not std::ifstream: on a read error libc++'s takes what it has for the whole file, and libstdc++'s
+    // streambuf iterator throws. (A folder opens as a file does on Linux and macOS)
+    SharedFileReader in;
+    if (!in.open(path))
         return false;
-    // (read() marks the stream bad on a read error, where a streambuf iterator throws: a folder opens
-    // as a file does on Linux and macOS)
     std::string read;
     char block[65536];
-    while (in.read(block, sizeof(block)) || in.gcount() > 0)
-        read.append(block, static_cast<size_t>(in.gcount()));
-    if (in.bad())
-        return false;
+    for (;;) {
+        const int64_t got = in.read(block, sizeof(block));
+        if (got < 0)
+            return false;
+        if (got == 0)
+            break;
+        read.append(block, static_cast<size_t>(got));
+    }
     bytes = std::move(read);
     return true;
 }
