@@ -15,7 +15,9 @@
 
 #include "AppSettings.h"
 #include "EditorHost.h"
+#include "DocumentFile.h"
 #include "Project.h"
+#include "asset/AssetFileWrite.h"
 #include "asset/EditedAssetFiles.h"
 #include "graph/GraphRegistry.h"
 #include "localization/StringTableEditCmd.h"
@@ -211,6 +213,7 @@ void HotReloadService::detach() {
     held.clear();
     applied.clear();
     externallyChangedScenes.clear();
+    changedSceneFiles.clear();
     projectFileChanged = false;
     deferredScripts.clear();
     deferredLinkedMaps.clear();
@@ -999,6 +1002,25 @@ Json HotReloadService::lastReloadJson() const {
 
 bool HotReloadService::hasExternalChange(uint32_t sceneId) const {
     return externallyChangedScenes.count(sceneId) > 0;
+}
+
+bool HotReloadService::sceneFileChanged(uint32_t sceneId) {
+    if (hasExternalChange(sceneId)) return true;
+    SceneProject* scene = project ? project->getScene(sceneId) : nullptr;
+    if (!scene || !scene->scene || scene->filepath.empty() || scene->diskSha1.empty()) return false;
+    const fs::path file = project->getProjectPath() / scene->filepath;
+    const assetio::ReadStamp stamp = assetio::stampOf(file);
+    if (!stamp.exists || stamp == scene->diskStamp) return false;
+    const auto known = changedSceneFiles.find(sceneId);
+    if (known != changedSceneFiles.end() && known->second.stamp == stamp && known->second.since == scene->diskSha1) return true;
+    // (one another program holds open says nothing yet)
+    if (DocumentFiles::fileSha1(file).empty()) return false;
+    if (project->isSceneFileAsRead(*scene)) {
+        scene->diskStamp = stamp;
+        return false;
+    }
+    changedSceneFiles[sceneId] = {stamp, scene->diskSha1};
+    return true;
 }
 
 void HotReloadService::keepMine(uint32_t sceneId) {

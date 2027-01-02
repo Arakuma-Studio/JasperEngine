@@ -7,6 +7,7 @@
 #include "../../../Include/RmlUi/Core/Input.h"
 #include "../../../Include/RmlUi/Core/Profiling.h"
 #include "../Clock.h"
+#include "../EventNesting.h"
 
 namespace Rml {
 
@@ -608,9 +609,13 @@ float WidgetSlider::SetValueInternal(float new_value, bool force_submit_change_e
 
 	if (force_submit_change_event || value_changed)
 	{
-		Dictionary parameters;
-		parameters["value"] = value;
-		GetParent()->DispatchEvent(EventId::Change, parameters);
+		EventNesting nesting(GetParent(), "change");
+		if (!nesting.IsRefused())
+		{
+			Dictionary parameters;
+			parameters["value"] = value;
+			GetParent()->DispatchEvent(EventId::Change, parameters);
+		}
 	}
 
 	if (value_changed)

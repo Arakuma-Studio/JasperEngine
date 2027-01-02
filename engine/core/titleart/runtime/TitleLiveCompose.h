@@ -81,7 +81,8 @@ namespace jasperengine::titleart {
 
     // R9: one title's live budget on a platform group (desktop 1 ms, mobile and web 0.5 ms)
     JASPERENGINE_API double titleLiveBudgetMs(DevicePlatformGroup group);
-    // S83's tier on a device: Mobile on S56's Mobile and Web groups and on its Low tier
-    JASPERENGINE_API FxTier titleFxTierFor(DevicePlatformGroup group, std::optional<DeviceTier> tier);
+    // S83's tier on a device: the project's Effects Quality for its platform group
+    // (TitleArtRuntimeSettings::fullEffects), and Mobile on S56's Low tier
+    JASPERENGINE_API FxTier titleFxTierFor(bool fullEffects, std::optional<DeviceTier> tier);
 
 }

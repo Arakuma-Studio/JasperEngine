@@ -4,7 +4,7 @@ image of docker/runtime.Dockerfile:
 
     tools/build.sh linux                      # the editor install (build/linux/editor-install)
     tools/build.sh players                    # Linux runtimes; PLAYER_PLATFORM=web for the web ones
-    tools/build.sh exec runtime python3 tools/ci/test_player_cli.py [--only linux,input-exit,audio,components,variants,web,bundles-web,bundles-off,bundles-lite,model-capacity,fallback]
+    tools/build.sh exec runtime python3 tools/ci/test_player_cli.py [--only linux,input-exit,audio,components,variants,web,web-storage,bundles-web,bundles-off,bundles-lite,model-capacity,fallback]
 
 - linux (AC1): `jasperengine-editor build --platform linux` of tools/fixtures/unified-lighting
   with each Linux backend whose runtime is installed (--backends), timed (R28: <= 20 s with a warm
@@ -23,6 +23,10 @@ image of docker/runtime.Dockerfile:
   COOP/COEP headers (pthreads player), without them (the service worker isolates the page after
   one reload: pthreads player), without them and with the service worker blocked (single-thread
   player), and a build with Web: Multithreaded off has no -mt files and runs single-thread.
+- web-storage (docs/saved-data.md): three games on one site write the same names (a file, a slot, a
+  setting): an existing project's keeps the places older builds use, two whose webSaveFolder ends in
+  ._web, as a new project's does, each have a place of their own and see nothing of the others, at the
+  first start and at the next. The stored keys are compared whole.
 - variants (S34 AC3, AC5): tools/fixtures/unified-lighting (scripts that build meshes: no HTML UI),
   physics-placement (static primitives, no scripts, no physics components, no start scene in its
   project.yaml: no HTML UI, no runtime shader compiler) and the upgrade fixture
@@ -475,6 +479,92 @@ def check_web(args, players: Path, out: Path) -> None:
     print("ok: web.multithreaded false: no -mt files, single-thread player")
 
 
+WEB_STORAGE_GAME = """local Menu = {}
+function Menu:start()
+    local found = Json.readFile("data://progress.json") or {}
+    local slot = SaveGame.read("slot1") or {}
+    print(string.format("[storage] file %s, slot %s, setting %s", found.game or "none", slot.game or "none", UserSettings.getStringForKey("game", "none")))
+    Json.writeFile("data://progress.json", {game = "@NAME@"})
+    UserSettings.setStringForKey("game", "@NAME@")
+    -- its completion comes after the IndexedDB sync
+    SaveGame.write("slot1", {game = "@NAME@"}, {onComplete = function(ok) print("[storage] stored " .. tostring(ok)) end})
+end
+return Menu
+"""
+# plays the games one after another in a frame, then says what the site's storage holds
+WEB_STORAGE_PAGE = """<!doctype html><meta charset="utf-8"><title>site</title><script>
+localStorage.setItem("game", "older build");
+async function play(folder) {
+  const frame = document.createElement("iframe"), lines = [];
+  frame.width = 640; frame.height = 360;
+  document.body.appendChild(frame);
+  addEventListener("message", (event) => lines.push(event.data));
+  frame.src = folder + "/index.html";
+  while (!lines.some((line) => line.includes("[storage] stored"))) await new Promise((r) => setTimeout(r, 100));
+  frame.remove();
+  console.log("play " + folder + ": " + lines.filter((line) => line.includes("[storage]")).join("; "));
+}
+function keys() {
+  return new Promise((resolve) => {
+    indexedDB.open("/datafs").onsuccess = (opened) => {
+      opened.target.result.transaction("FILE_DATA").objectStore("FILE_DATA").getAllKeys().onsuccess = (event) => resolve(event.target.result);
+    };
+  });
+}
+addEventListener("load", async () => {
+  for (const folder of ["shared", "own1", "own2", "own1", "own2", "shared"]) await play(folder);
+  console.log("storage: " + JSON.stringify({files: (await keys()).sort(), settings: Object.keys(localStorage).filter((k) => !k.includes("jasperengine:")).sort()}));
+});
+</script><body>
+"""
+
+
+def check_web_storage(args, players: Path, out: Path) -> None:
+    site = out / "web-storage"
+    shutil.rmtree(site, ignore_errors=True)
+    site.mkdir(parents=True)
+    # (one name for all, as on a site with three prototypes)
+    places = {"shared": "", "own1": "My_Game-00000001._web", "own2": "My_Game-00000002._web"}
+    for folder, place in places.items():
+        project = fresh_copy(FIXTURES / "bundles", out / f"web-storage-{folder}-project")
+        shutil.rmtree(project / "EditorSettings", ignore_errors=True)
+        (project / "Menu.lua").write_text(WEB_STORAGE_GAME.replace("@NAME@", folder))
+        text = (project / "project.yaml").read_text(encoding="utf-8").replace("name: Bundles Fixture", "name: My Game")
+        (project / "project.yaml").write_text(text + (f"webSaveFolder: {place}\n" if place else ""), encoding="utf-8")
+        set_web_threads(project, False)
+        result = build(args.editor, players, project, site / folder, "web")
+        if lines(result, "method") != ["prebuilt"]:
+            raise Failure(f"web-storage: {folder} was not built with the prebuilt player:\n{result.stdout}")
+        # its console reaches the page around it
+        page = site / folder / "index.html"
+        page.write_text(page.read_text(encoding="utf-8").replace("<head>", "<head><script>(() => { const log = console.log; console.log = (...a) => {"
+                        " log(...a); parent.postMessage(a.join(' '), '*'); }; })();</script>", 1), encoding="utf-8")
+    (site / "index.html").write_text(WEB_STORAGE_PAGE, encoding="utf-8")
+    result = run([sys.executable, REPO / "tools/web/browser_gate.py", "--root", site, "--page", "index.html", "--no-isolation",
+                  "--until-line", "storage: ", "--seconds", "300", "--expect", "storage: ", "--transcript", out / "web-storage.log"], timeout=600, check=False)
+    log = (out / "web-storage.log").read_text() if (out / "web-storage.log").is_file() else ""
+    if result.returncode != 0:
+        raise Failure(f"web-storage: the browser gate failed:\n{result.stdout[-5000:]}\n{result.stderr[-2000:]}")
+    # in the order played; the shared game reads the setting without a prefix, which a build before the prefix wrote
+    found = re.findall(r"play (\w+): .*?file (\w+), slot (\w+), setting ([\w ]+)", log)
+    expected = [("shared", "none", "none", "older build")] + [(name, was, was, was) for name, was in (
+        ("own1", "none"), ("own2", "none"), ("own1", "own1"), ("own2", "own2"), ("shared", "shared"))]
+    if found != expected:
+        raise Failure(f"web-storage: what each game found, expected {expected}:\n{found}")
+    storage = json.loads(re.search(r"storage: (\{.*\})", log).group(1))
+    own = [place for place in places.values() if place]
+    files = ["/datafs/progress.json"]
+    for place in ("My_Game", *own):
+        files += [f"/datafs/{place}{path}" for path in ("", "/saves", "/saves/slot1")]
+    files = sorted(files + [f"/datafs/{place}/files{path}" for place in own for path in ("", "/progress.json")])
+    # (a slot's generations: slot1.g1.jsave, slot1.g2.jsave)
+    if sorted({re.sub(r"\.g\d+\.jsave$", "", path) for path in storage["files"]}) != files:
+        raise Failure(f"web-storage: the stored files, expected {files}:\n{storage['files']}")
+    if storage["settings"] != sorted(["game", "My_Game/game"] + [f"{place}/game" for place in own]):
+        raise Failure(f"web-storage: the stored settings: {storage['settings']}")
+    print("ok: web-storage: two new projects have places of their own beside an existing one, whose places are the older builds'")
+
+
 def check_variants(args, players: Path, out: Path) -> None:
     full_id = "linux-x64-glcore-release"
     if not (players / full_id).is_dir():
@@ -873,7 +963,7 @@ def main() -> int:
     parser.add_argument("--players", type=Path, default=REPO / "build/players")
     parser.add_argument("--out", type=Path, default=REPO / "build/player-cli")
     parser.add_argument("--backends", default="glcore,gles3,vulkan")
-    parser.add_argument("--only", default="linux,input-exit,audio,components,variants,web,bundles-web,bundles-off,bundles-lite,model-capacity,fallback")
+    parser.add_argument("--only", default="linux,input-exit,audio,components,variants,web,web-storage,bundles-web,bundles-off,bundles-lite,model-capacity,fallback")
     parser.add_argument("--skip", default="", help="checks of --only left out (audio without a development player)")
     parser.add_argument("--write-goldens", action="store_true")
     parser.add_argument("--titleart-off-build", type=Path, default=REPO / "build/linux/engine-titleart-off",
@@ -883,7 +973,7 @@ def main() -> int:
         print(f"no editor at {args.editor}: run tools/build.sh linux", file=sys.stderr)
         return 1
     args.out.mkdir(parents=True, exist_ok=True)
-    checks = {"linux": check_linux, "input-exit": check_input_exit, "audio": check_audio, "components": check_components, "variants": check_variants, "web": check_web,
+    checks = {"linux": check_linux, "input-exit": check_input_exit, "audio": check_audio, "components": check_components, "variants": check_variants, "web": check_web, "web-storage": check_web_storage,
               "bundles-web": check_bundles_web, "bundles-off": check_bundles_off, "bundles-lite": check_bundles_lite, "model-capacity": check_model_capacity, "fallback": check_fallback, "titleart-off": check_titleart_off}
     try:
         skipped = [name for name in args.skip.split(",") if name]

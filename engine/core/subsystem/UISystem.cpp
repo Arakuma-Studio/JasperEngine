@@ -4473,6 +4473,27 @@ bool UISystem::getTypingInputFieldTraits(TextEntryTraits& traits) const{
     return false;
 }
 
+bool UISystem::getTypingInputFieldArea(Rect& area) const{
+    auto inputfields = scene->getComponentArray<InputFieldComponent>();
+    for (size_t i = 0; i < inputfields->size(); i++){
+        const Entity entity = inputfields->getEntity(i);
+        const Signature signature = scene->getSignature(entity);
+        if (!signature.test(scene->getComponentId<UIComponent>()) || !signature.test(scene->getComponentId<RectTransformComponent>()) ||
+            !signature.test(scene->getComponentId<Transform>()))
+            continue;
+        if (!scene->getComponent<UIComponent>(entity).focused || !isUIActive(entity, signature) || !isInteractable(entity))
+            continue;
+        const Transform& transform = scene->getComponent<Transform>(entity);
+        const RectTransformComponent& layout = scene->getComponent<RectTransformComponent>(entity);
+        const Vector2 min = scene->uiToCanvas(Vector2(transform.worldPosition.x, transform.worldPosition.y));
+        const Vector2 max = scene->uiToCanvas(Vector2(transform.worldPosition.x + std::abs(layout.width * transform.worldScale.x),
+                                                      transform.worldPosition.y + std::abs(layout.height * transform.worldScale.y)));
+        area = Rect(min.x, min.y, max.x - min.x, max.y - min.y);
+        return true;
+    }
+    return false;
+}
+
 bool UISystem::eventOnCharInput(char32_t codepoint){
     // what the event handlers destroy goes when the dispatch is over
     StructuralDeferScope deferScope(*scene);

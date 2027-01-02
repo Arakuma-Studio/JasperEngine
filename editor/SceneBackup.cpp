@@ -238,24 +238,33 @@ SceneBackupInfo SceneBackups::scan(const fs::path& projectPath, const fs::path& 
         return info;
     }
 
+    const auto setStale = [&](const char* why) {
+        const fs::path target = stalePath(projectPath, source);
+        if (moveFile(backup, target)) {
+            moveFile(sidecarPath(backup), sidecarPath(target));
+            info.backup = target;
+            Out::warning("The auto-saved copy of \"%s\" %s and was set aside: %s",
+                         genericUtf8(source).c_str(), why, FileUtils::pathToUtf8(target).c_str());
+        }
+        info.status = BackupStatus::Stale;
+    };
+
     std::string fileBytes;
     const bool fileExists = DocumentFiles::readBytes(projectPath / source, fileBytes);
     const std::string fileSha1 = fileExists ? DocumentFiles::sha1(fileBytes) : std::string();
     if (!fileExists || fileSha1 != info.baseSha1) {
         // the file changed since the backup was made (a pull, another editor): set aside
-        const fs::path target = stalePath(projectPath, source);
-        if (moveFile(backup, target)) {
-            moveFile(sidecarPath(backup), sidecarPath(target));
-            info.backup = target;
-            Out::warning("The auto-saved copy of \"%s\" is older than the file and was set aside: %s",
-                         genericUtf8(source).c_str(), FileUtils::pathToUtf8(target).c_str());
-        }
-        info.status = BackupStatus::Stale;
+        setStale("belongs to a file that is gone, changed or cannot be read");
         return info;
     }
 
     std::string backupBytes;
-    if (!DocumentFiles::readBytes(backup, backupBytes) || backupBytes == fileBytes) {
+    if (!DocumentFiles::readBytes(backup, backupBytes)) {
+        // it may hold the only copy of unsaved work, and the next auto save would write over it here
+        setStale("cannot be read");
+        return info;
+    }
+    if (backupBytes == fileBytes) {
         // nothing in it the file does not have
         discard(backup);
         info.status = BackupStatus::None;

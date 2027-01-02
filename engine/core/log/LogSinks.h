@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -157,11 +158,15 @@ namespace jasperengine {
         };
 
         mutable std::mutex mutex;
-        std::vector<char> arena;
+        // both are written before they are read, never cleared: the system backs a page once an entry
+        // is written there, so a quiet Console costs what it holds and not its limit
+        std::unique_ptr<char[]> arena;
+        size_t arenaBytes = 0;
         size_t arenaHead = 0;    // the oldest entry's bytes
         size_t arenaTail = 0;    // where the next goes
         size_t arenaUsed = 0;
-        std::vector<Slot> slots;  // a ring of maxEntries
+        std::unique_ptr<Slot[]> slots;  // a ring of maxEntries
+        size_t maxEntries = 0;
         size_t first = 0;
         size_t count = 0;
 

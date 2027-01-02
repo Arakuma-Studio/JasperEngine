@@ -82,6 +82,9 @@ namespace jasperengine::editor {
         };
         static Estimate estimateFor(int tier, const TerrainComponent& terrain, uint64_t detailVisibleHigh, uint64_t treesVisible, uint64_t treesStored, uint32_t draws);
 
+        // The prototype and its trees as one undo step; false, with why and everything as it was, when a tree could not go
+        bool removePrototype(SceneProject* sceneProject, Entity entity, int index, std::string& error);
+
     private:
         void drawPrototypeGrid(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain);
         void drawPrototypeFoldout(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain);
@@ -95,7 +98,6 @@ namespace jasperengine::editor {
         bool setPrototypes(SceneProject* sceneProject, Entity entity, const std::vector<TerrainTreePrototype>& prototypes, const std::string& name);
         void addPrototype(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain, const std::string& meshPath);
         void addDropped(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain, const std::vector<std::string>& files);
-        void removePrototype(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain, int index);
         void commitStamp(SceneProject* sceneProject, Entity entity, terraincore::TreeDelta&& delta);
         bool stampWorld(TerrainComponent& terrain, const Vector3& local, float brushSize);
         // the record a paint stamp makes at a point, after its surface: size, turn, tint (one draw order for both kinds of Terrain)

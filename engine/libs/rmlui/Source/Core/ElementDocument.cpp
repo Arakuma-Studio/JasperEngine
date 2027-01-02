@@ -637,6 +637,7 @@ void ElementDocument::UpdateDocument()
 	{
 		// (as in Context::Update: FX-REMOVE)
 		const ElementReleaseDeferral deferral(context);
+		const Context::ScrollEventHold hold(context);
 		Update(dp_ratio, vp_dimensions);
 	}
 	UpdateLayout();
@@ -671,6 +672,7 @@ void ElementDocument::UpdateLayout()
 		bool& flag;
 		~LayoutScope() { flag = false; }
 	} layout_scope{in_layout};
+	const Context::ScrollEventHold hold(context);
 	// CSS counters (phase 3): the texts of the pseudo-elements and list markers that show them, before formatting.
 	ElementCascade::ResolveCounters(*this);
 	bool laid_out = false;

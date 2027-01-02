@@ -821,6 +821,9 @@ void RenderSystem::updateParticleRenders(uint16_t pipelines){
         if (!particles.state || !particles.state->effect)
             continue;
         particles::ParticleRenderData& rd = particles.state->render;
+        // (a menu's and a loading screen's play on)
+        if (groundPending && !rd.loaded && !isUIParticle(entity))
+            continue;
         if (!rd.loaded || rd.needReload || rd.loadedKey != particleRenderKey(*particles.state->effect))
             loadParticles(entity, particles, pipelines);
         const particles::EmitterRuntime& runtime = particles.state->runtime;

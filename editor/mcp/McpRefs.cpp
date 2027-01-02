@@ -40,6 +40,12 @@ bool hasEntity(SceneProject* scene, Entity entity) {
 }
 
 thread_local std::vector<std::string>* resolveNoteSink = nullptr;
+thread_local std::set<uint32_t>* resolvedSceneSink = nullptr;
+
+SceneProject* resolved(SceneProject* scene) {
+    if (scene && resolvedSceneSink) resolvedSceneSink->insert(scene->id);
+    return scene;
+}
 
 // A path names the first of same-named siblings when it has no "#N": "Ctl" also fits "Ctl#1", a
 // GameObject made again under the same name (a rebuilt scene). It resolves as before, and the
@@ -141,7 +147,7 @@ SceneProject* McpRefs::resolveScene(Project* project, const Json& ref, std::stri
     if (ref.is_null()) {
         SceneProject* selected = project->getSelectedScene();
         if (!selected) error = "No scene is selected. Pass scene (id or name). Scenes: " + sceneListText(project) + ".";
-        return selected;
+        return resolved(selected);
     }
     if (ref.is_object()) {
         // what sceneJson returns: the id wins
@@ -168,7 +174,7 @@ SceneProject* McpRefs::resolveScene(Project* project, const Json& ref, std::stri
     if (isDigits(text)) {
         const uint32_t id = static_cast<uint32_t>(std::stoul(text));
         for (SceneProject* scene : project->getScenesAndPrefabStages()) {
-            if (scene->id == id) return scene;
+            if (scene->id == id) return resolved(scene);
         }
         // a Play copy of a child scene answers to an id of its own while the game runs
         if (project->isPlayRuntimeScene(id)) {
@@ -192,7 +198,7 @@ SceneProject* McpRefs::resolveScene(Project* project, const Json& ref, std::stri
             if (stored == wanted || relative == wanted) matches.push_back(scene);
         }
     }
-    if (matches.size() == 1) return matches[0];
+    if (matches.size() == 1) return resolved(matches[0]);
     if (matches.empty()) {
         error = "No scene named or at \"" + text + "\". Scenes: " + sceneListText(project) + ".";
     } else {
@@ -344,12 +350,15 @@ Entity McpRefs::resolveEntity(SceneProject* scene, const Json& ref, std::string&
     return NULL_ENTITY;
 }
 
-McpRefs::NoteScope::NoteScope(std::vector<std::string>& sink) : previous(resolveNoteSink) {
+McpRefs::NoteScope::NoteScope(std::vector<std::string>& sink, std::set<uint32_t>& scenes)
+    : previous(resolveNoteSink), previousScenes(resolvedSceneSink) {
     resolveNoteSink = &sink;
+    resolvedSceneSink = &scenes;
 }
 
 McpRefs::NoteScope::~NoteScope() {
     resolveNoteSink = previous;
+    resolvedSceneSink = previousScenes;
 }
 
 bool McpRefs::resolveEntities(SceneProject* scene, const Json& refs, std::vector<Entity>& out, std::string& error) {

@@ -511,6 +511,7 @@ TEST(TitleArtSettingsTest, ABuildGetsTheSettingsTheGameReads) {
     settings.releaseDelaySeconds = {20.0, 5.0, 6.0};
     settings.cacheBudgetMiB = {32.0, 8.0, 12.0};
     settings.referenceHeight = 1440;
+    settings.effectsQuality = {false, true, false};
     titleart::TitleArtRuntimeSettings read;
     ASSERT_TRUE(titleart::parseTitleArtRuntimeSettings(titleArtRuntimeSettingsText(settings), read));
     EXPECT_EQ(read.frameBudgetMs[(size_t)DevicePlatformGroup::Desktop], 3.5);
@@ -519,6 +520,9 @@ TEST(TitleArtSettingsTest, ABuildGetsTheSettingsTheGameReads) {
     EXPECT_EQ(read.releaseDelaySeconds[(size_t)DevicePlatformGroup::Desktop], 20.0);
     EXPECT_EQ(read.cacheBudgetMiB[(size_t)DevicePlatformGroup::Web], 12.0);
     EXPECT_EQ(read.referenceHeight, 1440);
+    EXPECT_FALSE(read.fullEffects[(size_t)DevicePlatformGroup::Desktop]);
+    EXPECT_TRUE(read.fullEffects[(size_t)DevicePlatformGroup::Mobile]);
+    EXPECT_FALSE(read.fullEffects[(size_t)DevicePlatformGroup::Web]);
     titleart::TitleArtRuntimeSettings kept;
     EXPECT_FALSE(titleart::parseTitleArtRuntimeSettings("{\"version\": 2}", kept)) << "a newer file is refused";
     EXPECT_EQ(kept.frameBudgetMs[0], 4.0) << "and changes nothing";
@@ -542,6 +546,27 @@ TEST(TitleArtSettingsTest, Realtime3DQualityPerPlatform) {
     std::vector<std::string> warnings;
     const TitleArtProjectSettings bad = TitleArtProjectSettings::decode(YAML::Load("{realtime3DQuality: {web: ultra}}"), &warnings);
     EXPECT_EQ(bad.realtime3DQuality.of("web"), "low");
+    EXPECT_EQ(warnings.size(), 1u);
+}
+
+TEST(TitleArtSettingsTest, EffectsQualityPerPlatformGroup) {
+    // full on computers, mobile elsewhere; only a changed group is written, against the project's own defaults
+    const TitleArtProjectSettings defaults;
+    EXPECT_TRUE(defaults.effectsQuality.of("desktop"));
+    EXPECT_FALSE(defaults.effectsQuality.of("mobile"));
+    EXPECT_FALSE(defaults.effectsQuality.of("web"));
+    TitleArtProjectSettings changed;
+    changed.effectsQuality.webFull = true;
+    const YAML::Node node = changed.encode();
+    ASSERT_TRUE(node["effectsQuality"]);
+    EXPECT_EQ(node["effectsQuality"].size(), 1u);
+    EXPECT_EQ(node["effectsQuality"]["web"].as<std::string>(), "full");
+    EXPECT_TRUE(TitleArtProjectSettings::decode(YAML::Load(YAML::Dump(node))) == changed);
+    const TitleArtEffectsQuality allMobile{false, false, false};
+    EXPECT_EQ(defaults.encode({}, allMobile)["effectsQuality"]["desktop"].as<std::string>(), "full");
+    EXPECT_TRUE(TitleArtProjectSettings::decode(YAML::Load("{}"), nullptr, {}, allMobile).effectsQuality == allMobile);
+    std::vector<std::string> warnings;
+    EXPECT_TRUE(TitleArtProjectSettings::decode(YAML::Load("{effectsQuality: {web: ultra}}"), &warnings) == defaults);
     EXPECT_EQ(warnings.size(), 1u);
 }
 

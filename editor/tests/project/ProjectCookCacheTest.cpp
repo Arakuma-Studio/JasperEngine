@@ -77,6 +77,12 @@ using namespace jasperengine::editor::test;
 
 namespace {
 
+    // When a wait for a save or a cook pass gives up: only one that hangs gets there
+    const int HANG_SECONDS = static_cast<int>(testsupport::hangGuardSeconds());
+    std::chrono::steady_clock::time_point hangDeadline() {
+        return std::chrono::steady_clock::now() + std::chrono::seconds(HANG_SECONDS);
+    }
+
     class ProjectCookCacheTest : public FileOpsProjectTest {
     protected:
         void prepare() override {
@@ -165,7 +171,7 @@ namespace {
         // the frames of a pass until it ends (a closed scene's frame waits for the job reading its
         // file): bounded, the pass still active if it never does
         void finishPass() {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+            const auto deadline = hangDeadline();
             while (project->cook().getCookProgress().active && std::chrono::steady_clock::now() < deadline) {
                 project->cook().updateGeneratedSources();
                 std::this_thread::yield();
@@ -206,7 +212,7 @@ TEST_F(ProjectCookPassTest, AScenePerFrameWritesWhatOneFrameDid) {
         for (const auto& entry : fs::directory_iterator(abs(".jasperengine/cooked/scenes"), listError)) names.push_back(entry.path().filename().string());
         return names;
     };
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    const auto deadline = hangDeadline();
     while (firstCooked().empty() && project->cook().getCookProgress().active && std::chrono::steady_clock::now() < deadline) {
         project->cook().updateGeneratedSources();
     }
@@ -386,7 +392,7 @@ namespace {
 
         // a pass's steps until it ends; `between` after each one (bounded, as finishPass)
         void runPass(FarDecodes& decodes, const std::function<void()>& between = {}) {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+            const auto deadline = hangDeadline();
             project->cook().markGeneratedSourcesDirty();
             do {
                 decodes.step++;
@@ -1090,7 +1096,7 @@ namespace {
                 *result = {true, success};
             });
             int rounds = 0;
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+            const auto deadline = hangDeadline();
             while (!result->first && std::chrono::steady_clock::now() < deadline) {
                 ImportPrefabCmd instantiate(project.get(), edited, "prefabs/Enemy.prefab", NULL_ENTITY, false);
                 instantiate.setQuiet(true);
@@ -1108,12 +1114,12 @@ namespace {
         bool saveInTheBackground(uint32_t id) {
             auto result = std::make_shared<std::pair<bool, bool>>(false, false);
             project->saveSceneToPathAsync(id, project->getScene(id)->filepath, [result](bool success) { *result = {true, success}; });
-            return host.runUntil(result->first) && result->second;
+            return host.runUntil(result->first, HANG_SECONDS) && result->second;
         }
 
         // the cook pass's steps until it ends (bounded), as the frames run it
         void runCookPass() {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+            const auto deadline = hangDeadline();
             do {
                 project->cook().updateGeneratedSources();
                 std::this_thread::yield();
@@ -1259,7 +1265,7 @@ TEST_F(SceneSaveWhileEditingTest, AnEditWhileTheSaveWaitsForTheDiskIsNotInTheFil
     ASSERT_TRUE(instantiate.execute());
     release.set_value();
     earlier.wait();
-    ASSERT_TRUE(host.runUntil(result->first)) << "the save ended";
+    ASSERT_TRUE(host.runUntil(result->first, HANG_SECONDS)) << "the save ended";
     EXPECT_TRUE(result->second);
     EXPECT_EQ(text("Main Scene.scene"), before) << "the file holds the scene as the save found it, without the later Enemy";
     EXPECT_EQ(project->getScene(id)->playState, ScenePlayState::STOPPED);
@@ -1298,7 +1304,7 @@ TEST_F(SceneSaveWhileEditingTest, EditsOfPlainGameObjectsWhileTheSaveRunsAreNotI
     HostScope scope(host);
     auto result = std::make_shared<std::pair<bool, bool>>(false, false);
     project->saveSceneToPathAsync(id, saved->filepath, [result](bool success) { *result = {true, success}; });
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    const auto deadline = hangDeadline();
     int rounds = 0;
     while (!result->first && std::chrono::steady_clock::now() < deadline) {
         rounds++;
@@ -1338,7 +1344,7 @@ TEST_F(SceneSaveWhileEditingTest, AFileChangedWithoutATraceIsNotWrittenOver) {
         return result;
     };
     const auto first = save();
-    ASSERT_TRUE(host.runUntil(first->first));
+    ASSERT_TRUE(host.runUntil(first->first, HANG_SECONDS));
     ASSERT_TRUE(first->second);
 
     const fs::path file = dir.path() / "Main Scene.scene";
@@ -1359,7 +1365,7 @@ TEST_F(SceneSaveWhileEditingTest, AFileChangedWithoutATraceIsNotWrittenOver) {
     const uint64_t refused = project->getRefusedChangedSaves();
     const auto second = save();
     EXPECT_FALSE(second->first) << "not read on the main thread";
-    ASSERT_TRUE(host.runUntil(second->first)) << "the save ended";
+    ASSERT_TRUE(host.runUntil(second->first, HANG_SECONDS)) << "the save ended";
     EXPECT_FALSE(second->second);
     EXPECT_EQ(text("Main Scene.scene"), others) << "the other program's file is left";
     EXPECT_EQ(project->getRefusedChangedSaves(), refused + 1);
@@ -1374,7 +1380,7 @@ TEST_F(SceneSaveWhileEditingTest, AFileChangedWithoutATraceIsNotWrittenOver) {
     // Keep Mine
     project->keepSceneFile(id);
     const auto fourth = save();
-    ASSERT_TRUE(host.runUntil(fourth->first));
+    ASSERT_TRUE(host.runUntil(fourth->first, HANG_SECONDS));
     EXPECT_TRUE(fourth->second);
     EXPECT_NE(text("Main Scene.scene"), others);
 }
@@ -1398,7 +1404,7 @@ TEST_F(SceneSaveWhileEditingTest, AFileChangedWhileTheSaveWaitsForTheDiskIsNotWr
         dir.write("Main Scene.scene", bytes);
         release.set_value();
         earlier.wait();
-        EXPECT_TRUE(host.runUntil(result->first)) << "the save ended";
+        EXPECT_TRUE(host.runUntil(result->first, HANG_SECONDS)) << "the save ended";
         return result->second;
     };
     std::string crlf;
@@ -1452,7 +1458,7 @@ TEST_F(SceneSaveWhileEditingTest, ASaveThatCannotMakeTheFileSaysSoAndWritesNothi
     HostScope scope(host);
     auto result = std::make_shared<std::pair<bool, bool>>(false, true);
     project->saveSceneToPathAsync(id, saved->filepath, [result](bool success) { *result = {true, success}; });
-    ASSERT_TRUE(host.runUntil(result->first)) << "the save ended";
+    ASSERT_TRUE(host.runUntil(result->first, HANG_SECONDS)) << "the save ended";
     EXPECT_FALSE(result->second);
     EXPECT_EQ(text("Main Scene.scene"), before);
     ASSERT_EQ(host.alerts.size(), 1u);
@@ -1479,7 +1485,7 @@ TEST_F(SceneSaveWhileEditingTest, AThrowWhileTheSaveMakesTheFileLeavesTheSceneTo
     auto failed = std::make_shared<std::pair<bool, bool>>(false, true);
     EXPECT_NO_THROW(project->saveSceneToPathAsync(id, saved->filepath, [failed](bool success) { *failed = {true, success}; }));
     host.throwsLeft = 0;
-    ASSERT_TRUE(host.runUntil(failed->first)) << "the save ended";
+    ASSERT_TRUE(host.runUntil(failed->first, HANG_SECONDS)) << "the save ended";
     EXPECT_FALSE(failed->second);
     EXPECT_EQ(project->getScene(id)->playState, ScenePlayState::STOPPED);
     EXPECT_TRUE(project->getScene(id)->isModified);
@@ -1489,7 +1495,7 @@ TEST_F(SceneSaveWhileEditingTest, AThrowWhileTheSaveMakesTheFileLeavesTheSceneTo
 
     auto again = std::make_shared<std::pair<bool, bool>>(false, false);
     project->saveSceneToPathAsync(id, saved->filepath, [again](bool success) { *again = {true, success}; });
-    ASSERT_TRUE(host.runUntil(again->first)) << "the next save ended";
+    ASSERT_TRUE(host.runUntil(again->first, HANG_SECONDS)) << "the next save ended";
     EXPECT_TRUE(again->second);
     EXPECT_FALSE(project->getScene(id)->isModified);
 }
@@ -1519,7 +1525,7 @@ TEST_F(SceneSaveWhileEditingTest, AChangeWhileTheFileIsWrittenStaysUnsavedWithIt
     saved->isModified = true;
     release.set_value();
     earlier.wait();
-    ASSERT_TRUE(host.runUntil(result->first)) << "the save ended";
+    ASSERT_TRUE(host.runUntil(result->first, HANG_SECONDS)) << "the save ended";
     EXPECT_TRUE(result->second);
     EXPECT_EQ(text("Main Scene.scene").find("Renamed while saving"), std::string::npos);
     EXPECT_TRUE(project->getScene(id)->isModified) << "the change is not in the file";
@@ -1545,7 +1551,7 @@ TEST_F(SceneSaveWhileEditingTest, ASceneStaysUnsavedUntilItsFileIsWritten) {
     EXPECT_TRUE(project->hasSceneUnsavedChanges(id)) << "while its write waits";
     release.set_value();
     earlier.wait();
-    ASSERT_TRUE(host.runUntil(written->first)) << "the save ended";
+    ASSERT_TRUE(host.runUntil(written->first, HANG_SECONDS)) << "the save ended";
     EXPECT_TRUE(written->second);
     EXPECT_FALSE(project->hasSceneUnsavedChanges(id)) << "after its file is written";
 
@@ -1556,7 +1562,7 @@ TEST_F(SceneSaveWhileEditingTest, ASceneStaysUnsavedUntilItsFileIsWritten) {
     fs::permissions(file, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
     auto failed = std::make_shared<std::pair<bool, bool>>(false, true);
     project->saveSceneToPathAsync(id, saved->filepath, [failed](bool success) { *failed = {true, success}; });
-    const bool ended = host.runUntil(failed->first);
+    const bool ended = host.runUntil(failed->first, HANG_SECONDS);
     fs::permissions(file, permissions, fs::perm_options::replace);
     ASSERT_TRUE(ended) << "the failed save ended";
     EXPECT_FALSE(failed->second);
@@ -1859,7 +1865,7 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksADiscardedNestedPrefabChang
     project->cook().markGeneratedSourcesDirty();
     const OneNodeAStep budget;
     bool changed = false;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    const auto deadline = hangDeadline();
     do {
         project->cook().updateGeneratedSources();
         std::this_thread::yield();
@@ -1956,7 +1962,7 @@ TEST_F(SceneSaveWhileEditingTest, AReadFromBeforeABackgroundSaveIsNotCooked) {
     ASSERT_TRUE(waiting) << "the read of the scene's file is queued";
     ASSERT_EQ(project->cook().getCookProgress().mostNodesInAStep, 0u);
     // the old file is read, whole, before the save
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    const auto deadline = hangDeadline();
     while (project->cook().getCookProgress().reading && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
     ASSERT_FALSE(project->cook().getCookProgress().reading) << "the read ended";
 
@@ -2065,7 +2071,7 @@ void SceneSaveFrameBenchSlow::saveLargeScene(bool cubes) {
         const double call = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - callStart).count();
         // the longest main-thread task until the save ends: its end
         double longest = 0;
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+        const auto deadline = hangDeadline();
         while (!result->first && host.waitForTask(deadline)) {
             const auto taskStart = std::chrono::steady_clock::now();
             host.processMainThreadTasks();

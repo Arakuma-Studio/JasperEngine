@@ -200,7 +200,7 @@ void JasperEngineApple::setMouseCursor(jasperengine::CursorType type){
 
 void JasperEngineApple::setMouseMode(jasperengine::MouseMode mode){
 #if defined(TARGET_OS_IPHONE) && !TARGET_OS_IPHONE
-    // macOS has no built-in cursor confinement, so CONFINED behaves as NORMAL.
+    // CONFINED: MacInputRouter puts a pointer that left the view back.
     const bool locked = (mode == jasperengine::MouseMode::CAPTURED);
     if (appleMouseLocked != locked){
         CGAssociateMouseAndMouseCursorPosition(!locked);

@@ -15,8 +15,10 @@
 #include "hb.h"
 #include "support/AllocationCounter.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 
 namespace TitleTextLayoutTest_cpp {
 
@@ -396,18 +398,26 @@ TEST_F(TitleTextLayoutTest, Budget) {
         TitleTextLayout warm(&assets);
         warm.layout(layer);
     }
-    TitleTextLayout layout(&assets);
-    const auto start = std::chrono::steady_clock::now();
-    const LaidOutText& t = layout.layout(layer);
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-    ASSERT_EQ(t.clusters.size(), 64u);
-    for (const LaidOutCluster& c : t.clusters) EXPECT_FALSE(c.glyphs[0].outline.empty());
-    const auto cachedStart = std::chrono::steady_clock::now();
-    layout.layout(layer);
-    const double cachedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cachedStart).count();
+    // the best of several, each in a layout of its own: one sample of either can hold a pause of the machine
+    const auto timed = [&layer](TitleTextLayout& layout) {
+        const auto start = std::chrono::steady_clock::now();
+        layout.layout(layer);
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    };
+    double ms = std::numeric_limits<double>::max();
+    double cachedMs = ms;
+    for (int i = 0; i < 9; i++) {
+        TitleTextLayout layout(&assets);
+        ms = std::min(ms, timed(layout));
+        cachedMs = std::min(cachedMs, timed(layout));
+        const LaidOutText& t = layout.layout(layer);
+        ASSERT_EQ(t.clusters.size(), 64u);
+        for (const LaidOutCluster& c : t.clusters) EXPECT_FALSE(c.glyphs[0].outline.empty());
+    }
     std::printf("[ budget   ] 64 CJK glyphs, two fallback fonts: %.3f ms, cached %.3f ms\n", ms, cachedMs);
     // a wall-clock budget: enforced where perfSlack() asks for it (the benchmark run); the
-    // cached layout's being the cheaper is a ratio, checked everywhere
+    // cached layout's being the cheaper is a ratio, checked everywhere: about a tenth, where a layout
+    // built again with only its outlines kept costs nearly as much as a new one
     if (const double slack = testsupport::perfSlack(); slack > 0.0) {
 #ifdef NDEBUG
         EXPECT_LE(ms, 6.0 * slack);
@@ -415,7 +425,7 @@ TEST_F(TitleTextLayoutTest, Budget) {
         EXPECT_LE(ms, 60.0 * slack);
 #endif
     }
-    EXPECT_LT(cachedMs, ms);
+    EXPECT_LT(cachedMs, ms * 0.5);
 }
 
 }  // namespace TitleTextLayoutTest_cpp

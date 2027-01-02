@@ -835,6 +835,22 @@ bool editor::EntityClipboard::copyComponent(Project* project, uint32_t sceneId, 
     return true;
 }
 
+std::shared_ptr<editor::ComponentClip> editor::EntityClipboard::valuesClip(Project* project, uint32_t sceneId, Entity entity, ComponentType type,
+                                                                            YAML::Node value) {
+    auto clip = std::make_shared<ComponentClip>();
+    clip->project = projectKey(project);
+    clip->sceneId = sceneId;
+    clip->type = type;
+    clip->entity = entity;
+    clip->value = std::move(value);
+    if (SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr; sceneProject && sceneProject->scene) {
+        for (Entity other : sceneProject->entities) {
+            if (sceneProject->scene->isEntityCreated(other)) clip->externalNames[other] = sceneProject->scene->getEntityName(other);
+        }
+    }
+    return clip;
+}
+
 editor::EntityClipboard::Kind editor::EntityClipboard::getKind(const Project* project) {
     if (!probedOnce) {
         refresh();

@@ -187,6 +187,40 @@ namespace {
         return store.blocksOf(map, rect, shape.bounds(place));
     }
 
+    // Whether a shape reaches a part of its bounding box: a grid over the part, never coarser than an
+    // eighth of it, so only a sliver at a part's corner can be missed
+    bool shapeReaches(const ShapeEvaluator& shape, const MapLattice& lattice, const TexelRect& part) {
+        constexpr int STEPS = 8;
+        for (int j = 0; j <= STEPS; j++) {
+            const float z = lattice.z(part.y + (part.h - 1) * j / STEPS);
+            for (int i = 0; i <= STEPS; i++) {
+                if (shape.sample(lattice.x(part.x + (part.w - 1) * i / STEPS), z).inside) return true;
+            }
+        }
+        return false;
+    }
+
+    // What an op's shape reaches of the tiles its store lacks and will not make. all: it reaches nothing else
+    std::vector<TexelRect> leftOutOfOp(const TerrainMapStore& store, const Op& op, MapId map, const MapFormat& format, const ShapeEvaluator& shape,
+                                       const TexelRect& rect, bool& all) {
+        all = false;
+        LocalBounds place;
+        if (isHoleOp(op.type) || op.type == OpType::PlaceObjects || op.type == OpType::EraseObjects || !shape.bounds(place)) return {};
+        std::vector<TexelRect> parts = store.leftOutOf(map, rect);
+        if (parts.empty()) return parts;
+        const MapLattice lattice = latticeOf(store, map, format);
+        const auto missed = [&](const TexelRect& part) { return !shapeReaches(shape, lattice, part); };
+        const std::vector<TexelRect> held = store.blocksOf(map, rect, true);
+        if (held.empty() && std::all_of(parts.begin(), parts.end(), missed)) {
+            // a brush under a texel reaches the nearest one, which is in one of these
+            all = true;
+            return parts;
+        }
+        std::erase_if(parts, missed);
+        all = !parts.empty() && std::all_of(held.begin(), held.end(), missed);
+        return parts;
+    }
+
     int blendMapCountOf(const TerrainMapStore& store) {
         int count = 0;
         while (count < MAX_BLEND_MAPS_SCANNED && store.format(MapId{MapKind::Blend, count}).exists) {
@@ -459,12 +493,22 @@ namespace {
             const ShapeEvaluator evaluator(op.shape);
             const TexelRect rect = shapeTexels(store, map, format, evaluator);
             if (rect.empty()) {
-                return fail("shape", "lies wholly outside the terrain, whose bounds are " +
-                                     mapBoundsText(localBoundsOf(latticeOf(store, map, format), format)));
+                fail("shape", "lies wholly outside the terrain, whose bounds are " +
+                              mapBoundsText(localBoundsOf(latticeOf(store, map, format), format)));
+                errors.back().outside = true;
+                return false;
             }
             std::string why;
             if (store.format(map).exists && !store.canWrite(map, rect, &why)) {
                 return fail("shape", why.empty() ? "the store refused this rectangle" : why);
+            }
+            bool all = false;
+            std::vector<TexelRect> leftOut = leftOutOfOp(store, op, map, format, evaluator, rect, all);
+            if (all) {
+                fail("shape", "reaches only " + std::to_string(leftOut.size()) + " tile(s) the Terrain World does not have, and its Auto Add Tiles is off: turn it on, or add the tiles first");
+                errors.back().outside = true;
+                errors.back().leftOut = std::move(leftOut);
+                return false;
             }
             return true;
         }
@@ -1674,6 +1718,10 @@ namespace {
         if (entry.clippedLow > 0) warn("clipped_low", std::to_string(entry.clippedLow) + " texels were clamped at height 0.");
         if (entry.clippedHigh > 0) warn("clipped_high", std::to_string(entry.clippedHigh) + " texels were clamped at the terrain's maximum height.");
         if (entry.outside > 0) warn("outside_terrain", "Part of the shape lies outside the terrain.");
+        if (!entry.leftOut.empty()) {
+            warn("tiles_left_out", "The shape also reaches " + std::to_string(entry.leftOut.size()) +
+                                   " tile(s) the Terrain World does not have. Auto Add Tiles is off, so nothing was done there.");
+        }
         if (op.filter.active() && entry.changedTexels == 0 && entry.filteredOut > 0) {
             warn("filter_excluded_all", "The filter excluded every texel in the shape.");
         } else if (entry.changedTexels == 0 && op.type != OpType::PlaceObjects && op.type != OpType::EraseObjects &&
@@ -1698,6 +1746,8 @@ namespace {
         int64_t raw = 0;
         const TexelRect rect = shapeTexels(store, map, format, shape, &raw);
         entry.outside = std::max<int64_t>(0, raw - rect.area());
+        bool all = false;
+        entry.leftOut = leftOutOfOp(store, op, map, format, shape, rect, all);
     }
 
     void reportOverlay(const OverlayMapStore& overlay, TerrainOpResult& result, float maxHeight) {
