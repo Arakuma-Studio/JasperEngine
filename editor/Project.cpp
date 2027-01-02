@@ -5446,6 +5446,17 @@ void editor::ProjectShaders::collectSceneShaderKeys(const SceneProject* scenePro
                     if (mesh.submeshes[s].gbufferShader) {
                         keys.insert(ShaderPool::getShaderKey(ShaderType::GBUFFER, mesh.submeshes[s].gbufferShaderProperties));
                     }
+                    // and the instanced ones Play drew batches with. Every mesh that can batch loads them:
+                    // one that drew nothing ships alone (collectPlayedShaderKeys)
+                    if (includeRuntimeEntities && mesh.submeshes[s].batch) {
+                        const SubmeshBatchVariants& batch = *mesh.submeshes[s].batch;
+                        if (batch.render.hasDrawnBatch()) {
+                            keys.insert(ShaderPool::getShaderKey(ShaderType::MESH, batch.shaderProperties, batch.shaderId));
+                        }
+                        if (batch.depthRender.hasDrawnBatch()) {
+                            keys.insert(ShaderPool::getShaderKey(ShaderType::DEPTH, batch.depthShaderProperties, batch.depthShaderId));
+                        }
+                    }
                     // the extra pass as loaded: its variant and the reference it was loaded with (the
                     // build-fail state does not matter; the material may name another pass by now
                     // if the mesh has not reloaded yet)
@@ -5816,22 +5827,57 @@ void editor::ProjectShaders::collectRequiredShaderKeys(const SceneProject* scene
     collectRequiredShaderKeys(sceneProject, keys, *gatherShaderKeyPrefabs());
 }
 
+void editor::ProjectShaders::collectContentShaderKeys(Scene* scene, const std::vector<Entity>& entities, const Project::ShaderKeyPrefabs& prefabs,
+                                                     std::set<ShaderKey>& keys) const {
+    ShaderVariantContent sceneContent;
+    sceneContent.registry = scene;
+    sceneContent.entities = entities;
+    const bool scriptsPost = scriptsSetPostProcessing();
+    ShaderVariantCollector::collectScene(scene, sceneContent, prefabs.prefabContents, keys, facade().getProjectPath(), scriptsSetLightCapacity(),
+                                         scriptsPost, scriptsPost ? scriptsPostProcessingFields() : std::vector<std::string>(),
+                                         scriptsSetShadowQuality(), scriptsMention("litQuality"), facade().settings().getMobilePbrTier(),
+                                         facade().cook().getShippedTerrainTiers() | prefabs.terrainTiers,
+                                         scriptsSetLight2D(), scriptsMention("Outline"), prefabs.scriptedSSAO);
+}
+
+void editor::ProjectShaders::collectPlayedShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys, const Project::ShaderKeyPrefabs& prefabs) const {
+    if (!sceneProject || !sceneProject->scene) {
+        return;
+    }
+    Scene* scene = sceneProject->scene;
+    // what terrains and splines generate follows from their components, as in a scene at edit time
+    std::unordered_set<Entity> listed(sceneProject->entities.begin(), sceneProject->entities.end());
+    auto meshSystem = scene->getSystem<MeshSystem>();
+    auto terrains = scene->getComponentArray<TerrainComponent>();
+    for (size_t i = 0; i < terrains->size(); ++i) {
+        const std::vector<Entity> foliage = meshSystem->getFoliageEntities(terrains->getEntity(i));
+        listed.insert(foliage.begin(), foliage.end());
+    }
+    if (std::shared_ptr<SplineSystem> splines = scene->findSystem<SplineSystem>()) {
+        auto splineArray = scene->getComponentArray<SplineComponent>();
+        for (size_t i = 0; i < splineArray->size(); ++i) {
+            const std::vector<Entity> chunks = splines->getGeneratedEntities(splineArray->getEntity(i));
+            listed.insert(chunks.begin(), chunks.end());
+        }
+    }
+    std::vector<Entity> entities;
+    for (Entity entity : sceneProject->entities) {
+        // (one a script destroyed is listed until Stop puts it back)
+        if (scene->isEntityCreated(entity)) entities.push_back(entity);
+    }
+    for (Entity entity : scene->getEntityList()) {
+        if (entity >= EntityManager::firstUserEntity() && !listed.count(entity)) entities.push_back(entity);
+    }
+    // with the prefabs: the light of one a script spawns for a moment (a muzzle flash) lights these too
+    collectContentShaderKeys(scene, entities, prefabs, keys);
+}
+
 void editor::ProjectShaders::collectRequiredShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys, const Project::ShaderKeyPrefabs& prefabs) const {
     if (!sceneProject || !sceneProject->scene) {
         return;
     }
 
-    ShaderVariantContent sceneContent;
-    sceneContent.registry = sceneProject->scene;
-    sceneContent.entities = sceneProject->entities;
-    const std::vector<ShaderVariantContent>& prefabContents = prefabs.prefabContents;
-
-    const bool scriptsPost = scriptsSetPostProcessing();
-    ShaderVariantCollector::collectScene(sceneProject->scene, sceneContent, prefabContents, keys, facade().getProjectPath(), scriptsSetLightCapacity(),
-                                         scriptsPost, scriptsPost ? scriptsPostProcessingFields() : std::vector<std::string>(),
-                                         scriptsSetShadowQuality(), scriptsMention("litQuality"), facade().settings().getMobilePbrTier(),
-                                         facade().cook().getShippedTerrainTiers() | prefabs.terrainTiers,
-                                         scriptsSetLight2D(), scriptsMention("Outline"), prefabs.scriptedSSAO);
+    collectContentShaderKeys(sceneProject->scene, sceneProject->entities, prefabs, keys);
     // a fluid a script makes (FluidSimulation in Lua or C++) needs its programs too
     if (scriptsMention("FluidSimulation"))
         ShaderVariantCollector::addFluidKeys(keys);
@@ -5844,6 +5890,7 @@ void editor::ProjectShaders::collectRequiredShaderKeys(const SceneProject* scene
     if (!effects.empty()) {
         // (with what the scene's Post-processing Volumes turn on, as the renderer's pass set)
         const PostProcessingSettings settings = PostProcessingScene::passSettings(sceneProject->scene);
+        const bool scriptsPost = scriptsSetPostProcessing();
         for (const fs::path& effect : effects) {
             std::ifstream file(facade().getProjectPath() / effect, std::ios::binary);
             if (!file) {
@@ -8701,24 +8748,30 @@ bool editor::Project::restorePlaySnapshot(SceneProject* sceneProject) {
     return true;
 }
 
-void editor::Project::Impl::collectPlayShaderKeys(PlaySession& session, const std::vector<PlayRuntimeScene>& entries) {
+void editor::Project::Impl::collectPlayShaderKeys(PlaySession& session, const std::vector<PlayRuntimeScene>& entries, bool atStop) {
+    // the build's prefabs, gathered once for every scene
+    std::unique_ptr<ShaderKeyPrefabs, void (*)(ShaderKeyPrefabs*)> prefabs(nullptr, [](ShaderKeyPrefabs*) {});
+    if (atStop) prefabs = facade().shaders().gatherShaderKeyPrefabs();
     for (const PlayRuntimeScene& entry : entries) {
         const uint32_t owner = entry.persistent ? session.mainSceneId : entry.sourceSceneId;
         if (owner == NULL_PROJECT_SCENE) continue;
         SceneProject* sceneProject = runtimeOf(entry);
         if (!sceneProject || !sceneProject->scene) continue;
-        std::set<ShaderKey> keys;
-        facade().shaders().collectSceneShaderKeys(sceneProject, keys, true);
+        ProjectShaders::PlayedShaderKeys keys;
+        facade().shaders().collectSceneShaderKeys(sceneProject, keys.drawn, true);
+        if (prefabs) facade().shaders().collectPlayedShaderKeys(sceneProject, keys.reachable, *prefabs);
         std::scoped_lock lock(playSessionMutex);
-        session.playShaderKeys[owner].insert(keys.begin(), keys.end());
+        ProjectShaders::PlayedShaderKeys& played = session.playShaderKeys[owner];
+        played.drawn.insert(keys.drawn.begin(), keys.drawn.end());
+        played.reachable.insert(keys.reachable.begin(), keys.reachable.end());
     }
 }
 
 void editor::Project::Impl::finalizeStop(SceneProject* mainSceneProject, std::vector<PlayRuntimeScene> runtimeScenes,
-                                   const std::map<uint32_t, std::set<ShaderKey>>& playShaderKeys) {
+                                   const std::map<uint32_t, ProjectShaders::PlayedShaderKeys>& playShaderKeys) {
     // what each played scene drew with, by the editor scene it ran for: the warm-up list's, once
     // every scene is back to its edit-time state
-    std::map<uint32_t, std::set<ShaderKey>> discoveredKeys;
+    std::map<uint32_t, ProjectShaders::PlayedShaderKeys> discoveredKeys;
     // before the snapshots are decoded: textures made from here on are edit-mode ones (S42 R3)
     Engine::setDefaultTextureFilter(TextureFilter::LINEAR);
 
@@ -8810,11 +8863,12 @@ void editor::Project::Impl::finalizeStop(SceneProject* mainSceneProject, std::ve
         // The shader keys, while the components are still loaded (the snapshot's restore wipes the
         // loaded state). Stop writes no scene file (S98 REQ-27): they go to the warm-up list below.
         if (entry.sourceSceneId != NULL_PROJECT_SCENE) {
-            std::set<ShaderKey>& playKeys = discoveredKeys[entry.sourceSceneId];
-            facade().shaders().collectSceneShaderKeys(sceneProject, playKeys);
+            ProjectShaders::PlayedShaderKeys& playKeys = discoveredKeys[entry.sourceSceneId];
+            facade().shaders().collectSceneShaderKeys(sceneProject, playKeys.drawn);
             // and what the session's objects drew with, collected before the scripts went
             if (auto collected = playShaderKeys.find(entry.sourceSceneId); collected != playShaderKeys.end()) {
-                playKeys.insert(collected->second.begin(), collected->second.end());
+                playKeys.drawn.insert(collected->second.drawn.begin(), collected->second.drawn.end());
+                playKeys.reachable.insert(collected->second.reachable.begin(), collected->second.reachable.end());
             }
         }
 
@@ -14422,7 +14476,7 @@ void editor::Project::Impl::retireReplacedRuntimeScenes() {
     }
 
     // the variants of what the scenes' scripts made, before the scripts go
-    collectPlayShaderKeys(*session, retired);
+    collectPlayShaderKeys(*session, retired, false);
 
     // outside the lock: a C++ script destructor can call back into the editor
     for (PlayRuntimeScene& entry : retired) {
@@ -14928,7 +14982,7 @@ void editor::Project::stop(uint32_t sceneId) {
             std::scoped_lock lock(impl->playSessionMutex);
             playing = session->runtimeScenes;
         }
-        impl->collectPlayShaderKeys(*session, playing);
+        impl->collectPlayShaderKeys(*session, playing, true);
         // Notify scripts/engine before tearing the runtime down so that
         // shutdown handlers still see a valid engine state.
         Engine::onViewDestroyed.call();
@@ -14979,7 +15033,7 @@ void editor::Project::stop(uint32_t sceneId) {
                     std::scoped_lock lock(impl->playSessionMutex);
                     playing = session->runtimeScenes;
                 }
-                impl->collectPlayShaderKeys(*session, playing);
+                impl->collectPlayShaderKeys(*session, playing, true);
                 Engine::onViewDestroyed.call();
                 ScriptRuntime::quitAll();
                 Engine::onShutdown.call();
@@ -15076,7 +15130,7 @@ void editor::Project::stop(uint32_t sceneId) {
             }
 
             if (startupSucceeded) {
-                std::map<uint32_t, std::set<ShaderKey>> playShaderKeys;
+                std::map<uint32_t, ProjectShaders::PlayedShaderKeys> playShaderKeys;
                 {
                     std::scoped_lock lock(impl->playSessionMutex);
                     playShaderKeys = session->playShaderKeys;

@@ -28,6 +28,7 @@ namespace jasperengine{
 namespace jasperengine::editor{
 
     struct CustomShaderPaths;   // editor/util/Util.h
+    struct ShaderVariantContent;    // editor/shader/ShaderVariantCollector.h
     struct ShaderCreationProjectSettings;   // editor/Generator.h
     struct ShaderOverrides;     // editor/project/ProjectSettingsTypes.h
 
@@ -36,6 +37,9 @@ namespace jasperengine::editor{
         ImplRef<Project::Impl> impl;   // it holds no state: Project's private part does
         Project& facade();
         const Project& facade() const;
+        // ShaderVariantCollector::collectScene with what the project's scripts and settings add
+        void collectContentShaderKeys(Scene* scene, const std::vector<Entity>& entities, const Project::ShaderKeyPrefabs& prefabs,
+                                      std::set<ShaderKey>& shaderKeys) const;
 
     public:
         explicit ProjectShaders(Project::Impl& impl): impl(impl) {}
@@ -118,6 +122,10 @@ namespace jasperengine::editor{
         // pass over many scenes, and what the gathering loaded goes with it
         std::unique_ptr<Project::ShaderKeyPrefabs, void (*)(Project::ShaderKeyPrefabs*)> gatherShaderKeyPrefabs() const;
         void collectRequiredShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& shaderKeys, const Project::ShaderKeyPrefabs& prefabs) const;
+        // The shader keys a playing scene needs as its scripts left it: its GameObjects, those made
+        // during Play too, in every lighting setup and Device Tier, as collectRequiredShaderKeys gives
+        // for a scene that holds them. What it drew with (collectSceneShaderKeys) is this computer's alone
+        void collectPlayedShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& shaderKeys, const Project::ShaderKeyPrefabs& prefabs) const;
         // the terrain Quality tiers the build's prefabs ask for (ProjectCook::getTerrainTiersOf)
         uint32_t prefabTerrainTiers() const;
         // The shader keys a save writes into the scene file (shaderKeys): what the content needs
@@ -169,13 +177,18 @@ namespace jasperengine::editor{
         std::filesystem::path getShaderWarmupPath() const;
         // Stop of a Play that recorded: the run's entries merged into the list file
         void finishShaderWarmupRecording();
-        // Stop: the variants a Play session drew with that the played scenes' own lists lack go
-        // to the warm-up list (S98 REQ-27), never into a scene file. `discovered`: by the editor
-        // scene each ran for
-        void addPlayShaderKeysToWarmup(const std::map<uint32_t, std::set<ShaderKey>>& discovered);
-        // `recorded` (a list's text, or empty) and `variants` merged into the list file, which is
-        // written (sorted, atomically) only when it gains an entry; true when it was written
-        bool mergeIntoShaderWarmup(const std::string& recorded, const std::set<ShaderKey>& variants);
+        // What a Play session of a scene gives the builds
+        struct PlayedShaderKeys {
+            std::set<ShaderKey> drawn;      // the variants it drew with
+            std::set<ShaderKey> reachable;  // those its objects can draw with elsewhere (collectPlayedShaderKeys)
+        };
+        // Stop: the variants of a Play session that the played scenes' own lists lack go to the
+        // warm-up list (S98 REQ-27), never into a scene file; the reachable ones no Play drew with are
+        // listed to ship alone. `played`: by the editor scene each ran for
+        void addPlayShaderKeysToWarmup(const std::map<uint32_t, PlayedShaderKeys>& played);
+        // `recorded` (a list's text, or empty), `variants` and `shipOnly` ones merged into the list
+        // file, which is written (sorted, atomically) only when that changes it; true when it was written
+        bool mergeIntoShaderWarmup(const std::string& recorded, const std::set<ShaderKey>& variants, const std::set<ShaderKey>& shipOnly = {});
         // empties the list file (and a recording in progress)
         bool clearShaderWarmup();
 

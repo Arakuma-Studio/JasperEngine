@@ -506,7 +506,7 @@ namespace jasperengine::editor{
             std::vector<PlayRuntimeScene> retiredRuntimeScenes;
             // the variants the session's objects used, by source scene id: collected when a load
             // retires a scene and at Stop, before the scripts go (they own what they created)
-            std::map<uint32_t, std::set<ShaderKey>> playShaderKeys;
+            std::map<uint32_t, ProjectShaders::PlayedShaderKeys> playShaderKeys;
             std::atomic<bool> cancelled{false};
             std::atomic<bool> startupThreadDone{false};  // Set when connect thread exits
             std::atomic<bool> startupSucceeded{false};   // True only if finalizeStart was called
@@ -884,10 +884,11 @@ namespace jasperengine::editor{
         void destroyPlayCreatedEntities(SceneProject* sceneProject);
         void finalizeStart(SceneProject* mainSceneProject, std::vector<PlayRuntimeScene>& runtimeScenes);
         void finalizeStop(SceneProject* mainSceneProject, std::vector<PlayRuntimeScene> runtimeScenes,
-                          const std::map<uint32_t, std::set<ShaderKey>>& playShaderKeys);
+                          const std::map<uint32_t, ProjectShaders::PlayedShaderKeys>& playShaderKeys);
         // the variants `entries` drew with, objects made during Play included, into
-        // session.playShaderKeys (the DontDestroyOnLoad scene's under the played scene)
-        void collectPlayShaderKeys(PlaySession& session, const std::vector<PlayRuntimeScene>& entries);
+        // session.playShaderKeys (the DontDestroyOnLoad scene's under the played scene). At Stop those
+        // they can draw with on another device too; not while the game runs, where that costs a frame
+        void collectPlayShaderKeys(PlaySession& session, const std::vector<PlayRuntimeScene>& entries, bool atStop);
         void runPlayStartup(const std::shared_ptr<PlaySession>& session, uint32_t sceneId, const LocalBuildSettings& buildSettings);
         // What Play's startup reads of the scenes, taken on the main thread (preparePlayStartup)
         // for its worker thread, which then only compiles shaders and C++ scripts

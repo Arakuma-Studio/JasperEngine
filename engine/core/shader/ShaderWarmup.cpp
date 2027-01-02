@@ -37,6 +37,7 @@ namespace {
     struct WarmShader {
         std::string key;        // the storage key's text (no session id)
         std::string custom;     // a fork's or library shader's name, "" for built-in
+        bool shipOnly = false;  // a build ships it, no replay makes it (ShaderWarmup::addShaderKeys)
     };
 
     struct WarmPipeline {
@@ -79,12 +80,15 @@ namespace {
         return Engine::isOpenGL() ? "gl" : "modern";
     }
 
-    size_t addShader(State& s, const std::string& key, const std::string& custom){
+    size_t addShader(State& s, const std::string& key, const std::string& custom, bool shipOnly = false){
         const auto id = std::make_pair(key, custom);
         auto it = s.shaderIndex.find(id);
-        if (it != s.shaderIndex.end())
+        if (it != s.shaderIndex.end()){
+            // (drawn since: the replay makes it)
+            s.shaders[it->second].shipOnly = s.shaders[it->second].shipOnly && shipOnly;
             return it->second;
-        s.shaders.push_back(WarmShader{key, custom});
+        }
+        s.shaders.push_back(WarmShader{key, custom, shipOnly});
         s.shaderIndex[id] = s.shaders.size() - 1;
         return s.shaders.size() - 1;
     }
@@ -179,7 +183,9 @@ namespace {
                 gbuffer.push_back(false);
                 continue;
             }
-            remap.push_back((long long)addShader(s, entry["key"].get<std::string>(), entry.value("custom", std::string())));
+            const auto shipOnly = entry.find("shipOnly");
+            remap.push_back((long long)addShader(s, entry["key"].get<std::string>(), entry.value("custom", std::string()),
+                                                 shipOnly != entry.end() && shipOnly->is_boolean() && shipOnly->get<bool>()));
             gbuffer.push_back(key.type == (uint16_t)ShaderType::GBUFFER);
         }
         for (const json& entry : pipelines){
@@ -228,6 +234,8 @@ namespace {
         for (size_t index : order){
             remap[index] = (long long)shaders.size();
             shaders.push_back(json{{"key", s.shaders[index].key}, {"custom", s.shaders[index].custom}});
+            if (s.shaders[index].shipOnly)
+                shaders.back()["shipOnly"] = true;
         }
         std::vector<std::tuple<long long, std::string, std::string>> kept;
         for (const WarmPipeline& p : s.pipelines){
@@ -308,7 +316,8 @@ namespace {
             const bool valid = sessionKey(s.shaders[s.keys.size()], key);
             s.keys.push_back(valid ? drawnKey(key) : key);
             s.keyValid.push_back(valid);
-            s.shaderStates.push_back(valid ? ReplayState::Waiting : ReplayState::Failed);
+            const bool shipOnly = s.shaders[s.shaderStates.size()].shipOnly;
+            s.shaderStates.push_back(!valid ? ReplayState::Failed : (shipOnly ? ReplayState::Ready : ReplayState::Waiting));
         }
         while (s.pipelineDone.size() < s.pipelines.size()){
             s.pipelineDone.push_back(0);
@@ -441,7 +450,7 @@ bool ShaderWarmup::mergeFromString(const std::string& text, std::string* error){
     return readInto(state(), text, error);
 }
 
-size_t ShaderWarmup::addShaderKeys(const std::vector<ShaderKey>& keys){
+size_t ShaderWarmup::addShaderKeys(const std::vector<ShaderKey>& keys, bool shipOnly){
     State& s = state();
     size_t added = 0;
     for (ShaderKey key : keys){
@@ -451,7 +460,7 @@ size_t ShaderWarmup::addShaderKeys(const std::vector<ShaderKey>& keys){
         if (normalized.customId != 0 && custom.empty())
             continue;
         const size_t before = s.shaders.size();
-        addShader(s, ShaderPool::getShaderKeyText(ShaderPool::getStorageKey(normalized)), custom);
+        addShader(s, ShaderPool::getShaderKeyText(ShaderPool::getStorageKey(normalized)), custom, shipOnly);
         added += s.shaders.size() - before;
     }
     return added;
@@ -489,14 +498,17 @@ std::vector<ShaderKey> ShaderWarmup::getShaderKeys(){
     return keys;
 }
 
-bool ShaderWarmup::readShaderKeys(const std::string& text, std::vector<ShaderKey>& keys, std::string* error){
+bool ShaderWarmup::readShaderKeys(const std::string& text, std::vector<ShaderKey>& keys, std::string* error, std::vector<ShaderKey>* shipOnly){
     State list;
     if (!readInto(list, text, error))
         return false;
     for (const WarmShader& entry : list.shaders){
         ShaderKey key;
-        if (sessionKey(entry, key))
-            keys.push_back(key);
+        if (!sessionKey(entry, key))
+            continue;
+        keys.push_back(key);
+        if (shipOnly && entry.shipOnly)
+            shipOnly->push_back(key);
     }
     return true;
 }
@@ -509,7 +521,7 @@ bool ShaderWarmup::filterString(const std::string& text, const std::vector<Shade
     std::vector<bool> keepShader(list.shaders.size(), false);
     for (size_t i = 0; i < list.shaders.size(); i++){
         ShaderKey key;
-        keepShader[i] = sessionKey(list.shaders[i], key) && kept.count(ShaderPool::normalizeKey(key)) > 0;
+        keepShader[i] = !list.shaders[i].shipOnly && sessionKey(list.shaders[i], key) && kept.count(ShaderPool::normalizeKey(key)) > 0;
     }
     out = writeList(list, &keepShader);
     return true;

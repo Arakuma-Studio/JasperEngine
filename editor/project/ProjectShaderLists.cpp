@@ -633,17 +633,20 @@ std::set<ShaderKey> editor::ProjectShaders::collectStandaloneShaderKeys() {
     return finishBuildShaderKeys(sceneKeys, overrides.additions, overrides.exclusions);
 }
 
-void editor::ProjectShaders::addPlayShaderKeysToWarmup(const std::map<uint32_t, std::set<ShaderKey>>& discovered) {
+void editor::ProjectShaders::addPlayShaderKeysToWarmup(const std::map<uint32_t, PlayedShaderKeys>& played) {
     // what the list has already costs no scene collection below
-    std::set<ShaderKey> listed;
+    std::set<ShaderKey> listed, shipOnly;
     {
         std::ifstream file(getShaderWarmupPath(), std::ios::binary);
         if (file) {
             const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-            std::vector<ShaderKey> keys;
-            if (ShaderWarmup::readShaderKeys(text, keys)) {
+            std::vector<ShaderKey> keys, unreplayed;
+            if (ShaderWarmup::readShaderKeys(text, keys, nullptr, &unreplayed)) {
                 for (ShaderKey key : keys) {
                     listed.insert(ShaderPool::normalizeKey(key));
+                }
+                for (ShaderKey key : unreplayed) {
+                    shipOnly.insert(ShaderPool::normalizeKey(key));
                 }
             }
         }
@@ -651,27 +654,28 @@ void editor::ProjectShaders::addPlayShaderKeysToWarmup(const std::map<uint32_t, 
     std::set<ShaderKey> required;
     ShaderVariantCollector::addBuildRequiredKeys(required);
 
-    std::set<ShaderKey> added;
-    for (const auto& [sceneId, keys] : discovered) {
-        std::set<ShaderKey> candidates;
-        for (ShaderKey key : keys) {
+    std::set<ShaderKey> added, reachable;
+    // the build's prefabs, gathered once if a scene's collection needs them
+    std::unique_ptr<Project::ShaderKeyPrefabs, void (*)(Project::ShaderKeyPrefabs*)> prefabs(nullptr, [](Project::ShaderKeyPrefabs*) {});
+    for (const auto& [sceneId, keys] : played) {
+        std::set<ShaderKey> candidates, shipping;
+        for (ShaderKey key : keys.drawn) {
             const ShaderKey normalized = ShaderPool::normalizeKey(key);
-            if (!listed.count(normalized)) {
+            // (drawn now: a replay makes it from here on)
+            if (!listed.count(normalized) || shipOnly.count(normalized)) {
                 candidates.insert(normalized);
             }
         }
-        if (candidates.empty()) {
+        for (ShaderKey key : keys.reachable) {
+            const ShaderKey normalized = ShaderPool::normalizeKey(key);
+            if (!listed.count(normalized) && !candidates.count(normalized)) {
+                shipping.insert(normalized);
+            }
+        }
+        if (candidates.empty() && shipping.empty()) {
             continue;
         }
-        // the scene's static collection, as a build gathers it: its file's keys and what its
-        // content needs (an open scene's computed now it is back to its edit-time state)
-        if (const SceneProject* editorScene = facade().getScene(sceneId)) {
-            std::set<ShaderKey> known = editorScene->shaderKeys;
-            if (editorScene->scene) {
-                collectSceneShaderKeys(editorScene, known);
-                collectRequiredShaderKeys(editorScene, known);
-            }
-            known.insert(required.begin(), required.end());
+        const auto leaveOut = [&](const std::set<ShaderKey>& known) {
             std::set<ShaderKey> normalized;
             for (ShaderKey key : known) {
                 normalized.insert(ShaderPool::normalizeKey(key));
@@ -680,18 +684,35 @@ void editor::ProjectShaders::addPlayShaderKeysToWarmup(const std::map<uint32_t, 
             ShaderVariantCollector::addShadowTierTwins(normalized);
             for (ShaderKey key : normalized) {
                 candidates.erase(key);
+                shipping.erase(key);
+            }
+        };
+        // the scene's static collection, as a build gathers it: its file's keys (all there is to leave out
+        // when the scripts made nothing new) and what its content needs (an open scene's computed now it is
+        // back to its edit-time state)
+        if (const SceneProject* editorScene = facade().getScene(sceneId)) {
+            std::set<ShaderKey> known = editorScene->shaderKeys;
+            known.insert(required.begin(), required.end());
+            leaveOut(known);
+            if (editorScene->scene && !(candidates.empty() && shipping.empty())) {
+                if (!prefabs) prefabs = gatherShaderKeyPrefabs();
+                collectSceneShaderKeys(editorScene, known);
+                collectRequiredShaderKeys(editorScene, known, *prefabs);
+                leaveOut(known);
             }
         }
         added.insert(candidates.begin(), candidates.end());
+        reachable.insert(shipping.begin(), shipping.end());
     }
     // a deleted fork's variants: a build could only fail on them
     dropDeadForkKeys(added);
-    if (!added.empty()) {
-        mergeIntoShaderWarmup({}, added);
+    dropDeadForkKeys(reachable);
+    if (!added.empty() || !reachable.empty()) {
+        mergeIntoShaderWarmup({}, added, reachable);
     }
 }
 
-bool editor::ProjectShaders::mergeIntoShaderWarmup(const std::string& recorded, const std::set<ShaderKey>& variants) {
+bool editor::ProjectShaders::mergeIntoShaderWarmup(const std::string& recorded, const std::set<ShaderKey>& variants, const std::set<ShaderKey>& shipOnly) {
     const fs::path path = getShaderWarmupPath();
     ShaderWarmup::clear();
     bool replace = false;
@@ -706,7 +727,7 @@ bool editor::ProjectShaders::mergeIntoShaderWarmup(const std::string& recorded, 
             replace = true;
         }
     }
-    const size_t before = ShaderWarmup::getShaderCount() + ShaderWarmup::getPipelineCount();
+    const std::string before = ShaderWarmup::saveToString();
     if (!recorded.empty()) {
         std::string error;
         if (!ShaderWarmup::mergeFromString(recorded, &error)) {
@@ -714,11 +735,12 @@ bool editor::ProjectShaders::mergeIntoShaderWarmup(const std::string& recorded, 
         }
     }
     ShaderWarmup::addShaderKeys(std::vector<ShaderKey>(variants.begin(), variants.end()));
-    const size_t after = ShaderWarmup::getShaderCount() + ShaderWarmup::getPipelineCount();
+    ShaderWarmup::addShaderKeys(std::vector<ShaderKey>(shipOnly.begin(), shipOnly.end()), true);
+    const bool empty = ShaderWarmup::getShaderCount() + ShaderWarmup::getPipelineCount() == 0;
 
     // nothing new: the file stays as it is, byte for byte (S98 REQ-27)
     bool written = false;
-    if (after > before || (replace && after > 0)) {
+    if (!empty && (replace || ShaderWarmup::saveToString() != before)) {
         std::string error;
         if (ShaderWarmup::save(path.string(), &error)) {
             written = true;

@@ -254,6 +254,8 @@ namespace jasperengine{
         bool drawWaiting = false;
         // the last beginDraw drew with its view variant (isViewDrawn)
         bool viewDrawn = false;
+        // drew two or more objects together since it was loaded (hasDrawnBatch)
+        bool batchDrawn = false;
         // the pipelines made ahead for another variant of the shader (prewarmWith), per type
         struct Prewarmed {
             uint32_t shader;
@@ -534,6 +536,9 @@ namespace jasperengine{
         bool linkBatchVariant(const SokolObject& source, const ShaderData& sourceShader, const ShaderData& variantShader,
                               const std::string& objectBlock);
         bool isBatchVariant() const;
+        // whether this variant drew a batch since it was loaded: the editor's Stop lists those alone
+        // as variants a game makes at its start (every mesh that can batch loads one)
+        bool hasDrawnBatch() const;
         // what the last linkBatchVariant refused (null: linked, or never tried)
         const char* getBatchLinkFailure() const;
         // the next draw of this object may join a batch drawn by variant (linked to it), its object

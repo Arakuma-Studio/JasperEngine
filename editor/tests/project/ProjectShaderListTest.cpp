@@ -51,9 +51,11 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace ProjectShaderListTest_cpp {
 
@@ -634,6 +636,126 @@ TEST_F(ProjectShaderList, AVariantOnlyTheOpenSceneDrewShipsForLowerTiersToo) {
     ASSERT_TRUE(ShaderWarmup::save(project.shaders().getShaderWarmupPath().string()));
     ShaderWarmup::clear();
     EXPECT_EQ(project.shaders().finishBuildShaderKeys(keys, {}, {}).count(general), 1u);
+}
+
+// What a script makes in Play is drawn with the variant of this computer, its lights and its settings. Stop
+// lists the others the object can draw with too, so a build ships for it what it ships for the same object
+// placed in the scene; those the game must not make at its start, and a second Play leaves the file alone
+TEST_F(ProjectShaderList, WhatAScriptMadeShipsAsIfItStoodInTheScene) {
+    SceneProject* open = project.getScene(project.getSelectedSceneId());
+    ASSERT_NE(open, nullptr);
+    ASSERT_NE(open->scene, nullptr);
+    Scene* scene = open->scene;
+    project.settings().setShipAllTerrainTiers(true);
+    scene->setLitQuality(LitQuality::HIGH);
+    PostProcessingSettings post = scene->getPostProcessing();
+    post.tonemap = TonemapMode::ACES;   // a curve: the meshes apply the post colour
+    scene->setPostProcessing(post);
+    using Made = std::vector<std::unique_ptr<GameObject>>;
+    const auto sphere = [scene](Made& made, const std::function<void(Material&)>& change) {
+        auto object = std::make_unique<Primitive>(scene);
+        object->createSphere(1);
+        Material material = object->getMaterial();
+        change(material);
+        object->setMaterial(material);
+        made.push_back(std::move(object));
+    };
+    const auto light = [scene](Made& made, LightType type) {
+        auto object = std::make_unique<Light>(scene);
+        object->setType(type);
+        object->setShadows(true);
+        made.push_back(std::move(object));
+    };
+    const struct {
+        const char* name;
+        const char* shader;   // in the name of a variant the case is about
+        std::function<void(Made&)> make;
+    } cases[] = {
+        {"lobes", "PBR_CLEARCOAT", [&](Made& made) { light(made, LightType::DIRECTIONAL); sphere(made, [](Material& material) { material.pbr.edit().clearcoat.enabled = true; material.pbr.edit().clearcoat.factor = 1; }); }},
+        {"Lit Quality", "USE_LIT_QUALITY", [&](Made& made) { light(made, LightType::DIRECTIONAL); sphere(made, [](Material&) {}); }},
+        {"light count", "Shw", [&](Made& made) { sphere(made, [](Material&) {}); light(made, LightType::DIRECTIONAL); light(made, LightType::POINT); }},
+        {"post colour", "Pcl", [&](Made& made) { sphere(made, [](Material& material) { material.blendMode = MaterialBlendMode::ALPHA; }); }},
+        {"terrain tiers", "TERRAIN_QUALITY_LOW", [&](Made& made) {
+            auto terrain = std::make_unique<Terrain>(scene);
+            TerrainComponent& component = scene->getComponent<TerrainComponent>(terrain->getEntity());
+            component.heightMap.setPath("height.png");
+            component.limitLayersPerPixel = true;
+            component.surfaceLayers.resize(5);
+            made.push_back(std::move(terrain));
+        }},
+        // (the last one: the project keeps the prefab) a muzzle flash, gone at Stop or never spawned
+        {"the light of a prefab", "Shw", [&](Made& made) {
+            Scene source;
+            Light flash(&source);
+            flash.setType(LightType::POINT);
+            flash.setShadows(true);
+            YAML::Node prefab = YAML::Load("type: Prefab\nversion: 11\nguid: 6a1b7d2f3e4c5b60987f6e5d4c3b2a24\nnextEntity: 2002\nroot: 2001\nmembers: []\n");
+            YAML::Node member = Stream::encodeEntity(flash.getEntity(), &source);
+            member["entity"] = 2001;
+            prefab["members"].push_back(member);
+            fs::create_directories(dir.path() / "prefabs");
+            projectShaderListWriteText(dir.path() / "prefabs" / "Flash.prefab", YAML::Dump(prefab) + "\n");
+            project.prefabs().setStandalonePrefabs({"prefabs/Flash.prefab"});
+            sphere(made, [](Material&) {});
+        }},
+    };
+    const auto nameOf = [](ShaderKey key) {
+        const uint16_t custom = ShaderPool::getCustomIdFromKey(key);
+        return ShaderPool::getShaderKeyText(key) + " " + ShaderPool::getShaderStr(ShaderPool::getShaderTypeFromKey(key), key.properties, custom) + " " +
+               (custom != 0 ? ShaderPool::getCustomShaderName(custom) : "");
+    };
+    const fs::path list = project.shaders().getShaderWarmupPath();
+    const auto text = [&list]() {
+        std::ifstream file(list, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    };
+    for (const auto& test : cases) {
+        SCOPED_TRACE(test.name);
+        std::error_code ec;
+        fs::remove(list, ec);
+        std::set<ShaderKey> placed, own;
+        ProjectShaders::PlayedShaderKeys played;
+        {
+            Made made;
+            test.make(made);
+            project.shaders().collectPlayedShaderKeys(open, played.reachable, *project.shaders().gatherShaderKeyPrefabs());
+            const std::vector<Entity> authored = open->entities;
+            for (const auto& object : made) open->entities.push_back(object->getEntity());
+            project.shaders().collectRequiredShaderKeys(open, placed);
+            open->entities = authored;
+        }
+        project.shaders().collectRequiredShaderKeys(open, own);
+        const std::set<ShaderKey> expected = project.shaders().finishBuildShaderKeys(placed, {}, {});
+        EXPECT_NE(project.shaders().finishBuildShaderKeys(own, {}, {}), expected) << "the scene alone does not give them";
+
+        project.shaders().addPlayShaderKeysToWarmup({{open->id, played}});
+        const std::set<ShaderKey> shipped = project.shaders().finishBuildShaderKeys(own, {}, {});
+        bool found = false;
+        for (ShaderKey key : expected) {
+            EXPECT_TRUE(shipped.count(key)) << "missing " << nameOf(key);
+            found = found || (!own.count(key) && nameOf(key).find(test.shader) != std::string::npos);
+        }
+        EXPECT_TRUE(found) << "no variant of the case is in the list: " << test.shader;
+
+        // none is one the game makes at its start, until a Play draws with it
+        const std::string first = text();
+        std::vector<ShaderKey> listed, unreplayed;
+        ASSERT_TRUE(ShaderWarmup::readShaderKeys(first, listed, nullptr, &unreplayed));
+        ASSERT_FALSE(listed.empty());
+        EXPECT_EQ(unreplayed.size(), listed.size());
+        project.shaders().addPlayShaderKeysToWarmup({{open->id, played}});
+        EXPECT_EQ(text(), first) << "the same Play again";
+        played.drawn.insert(listed.front());
+        project.shaders().addPlayShaderKeysToWarmup({{open->id, played}});
+        std::vector<ShaderKey> after;
+        unreplayed.clear();
+        ASSERT_TRUE(ShaderWarmup::readShaderKeys(text(), after, nullptr, &unreplayed));
+        EXPECT_EQ(after.size(), listed.size());
+        EXPECT_EQ(unreplayed.size(), listed.size() - 1);
+        EXPECT_EQ(std::count(unreplayed.begin(), unreplayed.end(), listed.front()), 0);
+    }
+    project.settings().setShipAllTerrainTiers(false);
+    ShaderWarmup::clear();
 }
 
 // A points shader's file, a project's own included, is not called what an older player asks for; the

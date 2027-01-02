@@ -113,6 +113,13 @@ callers outside a load (the inspector, the MCP tools, `warmUp`).
   `ShaderWarmup.json`, next to `project.yaml`. Commit it with the project.
 - Whatever that setting says, Stop adds the variants Play drew with that the played scenes' own
   lists lack (a material a script made), without pipelines. Stop writes no scene file.
+- Stop also adds the variants those objects can draw with elsewhere (another Device Tier, light
+  count or Lit Quality), as for an object placed in the scene. They are marked `"shipOnly": true`:
+  builds ship them, and no game makes them at its start. A Play that draws with one removes the mark.
+  GPU Instancing is the same: the instanced variant of a batch Play drew is made at the start, one that drew
+  nothing ships alone.
+  The **Warm-up List** row counts them as *only shipped*. The first draw with one may still compile it
+  on the device. A scene unloaded during Play gives only what it drew with.
 - The file is written only when it gains an entry, sorted, so repeated Play sessions leave it as
   it is.
 - **Include in Builds** (on): exports ship the list (`shaders/warmup.json`, or inside the shader
