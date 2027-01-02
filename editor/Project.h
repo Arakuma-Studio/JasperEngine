@@ -55,6 +55,7 @@ namespace jasperengine::editor{
     enum class RecoveryChoice;
     struct SelectionState;      // editor/command/CommandHistory.h
     enum class AssetPathBase;   // editor/asset/AssetTypes.h
+    struct AssetRefSite;        // editor/asset/AssetRefSchema.h
     enum class ComponentType : int;   // Catalog.h
     enum class DepEdgeKind : uint16_t;
     namespace vcs {
@@ -913,6 +914,9 @@ namespace jasperengine::editor{
         void collectRegistryEdges(EntityRegistry* registry, const Guid& referrer, DepEdgeKind componentKind, std::vector<DepEdge>& out);
         // After assets moved: the path hints of the loaded documents follow their GUIDs
         void refreshAssetHints();
+        // The references the loaded documents hold, `document` naming the scene or the prefab; the visitor says
+        // whether it changed one
+        void forEachLoadedAssetRef(const std::function<bool(AssetRef& ref, const AssetRefSite& site, const std::string& document)>& visit);
         // What a file operation (AssetOps) or the refresh found changed reaches the editor:
         // prefabs in memory, the dependency index, the loaded documents' hints
         void onAssetFilesChanged(const std::vector<AssetChange>& changes);

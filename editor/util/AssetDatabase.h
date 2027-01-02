@@ -76,7 +76,11 @@ namespace jasperengine::editor {
         Guid guid;                      // the live GUID (of the sub-asset for a sub-asset)
         std::string path;               // project-relative; "<container>#<key>" for a sub-asset
         AssetType type = AssetType::Unknown;
+        Guid redirected{};              // LegacyPath by a redirect: the former GUID the path stands for
         bool found() const { return by != AssetResolvedBy::Missing; }
+        // What a reference without a GUID takes. One that was redirected takes the former GUID, as those that had
+        // a GUID keep theirs: the undo of the redirect finds it by that
+        const Guid& guidToHold() const { return redirected.isNull() ? guid : redirected; }
     };
 
     class AssetDatabase {
@@ -285,8 +289,6 @@ namespace jasperengine::editor {
         std::vector<OrphanMeta> getOrphanMetas() const;
         std::vector<RedirectConflict> getRedirectConflicts() const;
         std::vector<UnreadableMeta> getUnreadableMetas() const;
-        // Why the .meta of the asset at `path` can't be read; empty when it can
-        std::string metaDamageAt(const std::filesystem::path& path) const;
         // Assets in a folder linked in from out of the project whose identity cannot be written there
         // (a read-only target): their GUIDs live in the database, derived from their paths so they
         // are stable, and the Missing Assets panel lists them
@@ -300,7 +302,9 @@ namespace jasperengine::editor {
         // A former GUID added to / removed from an asset (its meta or in-file identity is
         // written): references to it then resolve to the asset (R8)
         bool addFormerGuid(const std::filesystem::path& path, const Guid& former, std::string* error = nullptr);
-        bool removeFormerGuid(const std::filesystem::path& path, const Guid& former, std::string* error = nullptr);
+        // wasElsewhere: the references had another path before they were redirected to this asset. Those that still name
+        // this one do not fall back to it then: they are missing until the GUID is back
+        bool removeFormerGuid(const std::filesystem::path& path, const Guid& former, std::string* error = nullptr, bool wasElsewhere = false);
         // Deletes an orphan meta (to the project trash when trashDir is given)
         bool removeOrphanMeta(const std::string& metaPath, const std::filesystem::path& trashDir, std::string* error = nullptr);
 
@@ -410,6 +414,7 @@ namespace jasperengine::editor {
         // it without a path lookup (R24)
         std::unordered_map<Guid, const Entry*> liveEntries;
         std::unordered_map<Guid, std::string> byFormer;      // former guid -> key
+        std::unordered_map<Guid, std::string> undoneRedirects;   // guid -> the key its references were redirected to
         std::unordered_map<Guid, std::pair<std::string, std::string>> bySubAsset; // sub-asset guid -> key, sub key
         std::map<std::string, OrphanMeta> orphans;           // key(meta path) -> orphan
         std::vector<Change> openChanges;                     // takeOpenChanges()

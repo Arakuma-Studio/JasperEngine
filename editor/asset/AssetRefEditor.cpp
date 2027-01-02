@@ -739,7 +739,7 @@ bool AssetRefEditor::migrateFile(Project& project, const std::string& relativePa
             const bool staleHint = hint != resolved.path;
             if (!needsGuid && !staleHint) return;
             // a reference by a former GUID keeps it: the redirect is what makes it resolve
-            const Guid guid = resolved.by == AssetDatabase::ResolvedBy::Former ? found.ref.guid : resolved.guid;
+            const Guid guid = resolved.by == AssetDatabase::ResolvedBy::Former ? found.ref.guid : resolved.guidToHold();
             updates.push_back({{relativePath, found.site.locator(found.scope), found.site.ordinal}, AssetRef(resolved.path, guid)});
         });
         for (const auto& [target, ref] : updates) {

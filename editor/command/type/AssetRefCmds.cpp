@@ -7,6 +7,8 @@
 #include "asset/AssetTypes.h"
 #include "util/AssetDatabase.h"
 #include "asset/AssetIndex.h"
+#include "asset/AssetRefSchema.h"
+#include "asset/MissingAssetTracker.h"
 
 #include <algorithm>
 
@@ -22,6 +24,7 @@ AddFormerGuidCmd::AddFormerGuidCmd(Project* project, std::filesystem::path asset
 bool AddFormerGuidCmd::execute() {
     report->error.clear();
     report->filesWritten.clear();
+    learnReferences();
     if (!project->getAssetDatabase().addFormerGuid(assetPath, formerGuid, &report->error)) {
         return false;
     }
@@ -36,9 +39,42 @@ bool AddFormerGuidCmd::execute() {
 }
 
 void AddFormerGuidCmd::undo() {
+    const std::string target = project->normalizeToProjectRelative(assetPath).generic_string();
+    // (Keep: the references named this path before too)
+    const bool wasElsewhere = !lastPath.empty() && lastPath != target;
     std::string ignored;
-    project->getAssetDatabase().removeFormerGuid(assetPath, formerGuid, &ignored);
+    project->getAssetDatabase().removeFormerGuid(assetPath, formerGuid, &ignored, wasElsewhere);
+    // back to the path they had: at the redirect's they would take the GUID of the asset there, and a save would write it
+    if (wasElsewhere) {
+        const AssetIndex::Roots roots = project->getAssetRoots();
+        project->forEachLoadedAssetRef([&](AssetRef& ref, const AssetRefSite& site, const std::string& document) {
+            if (AssetIndex::toProjectRelative(roots, site.base, ref.path) != target) return false;
+            if (ref.guid != formerGuid && !plainPaths.contains(document + "|" + site.locator())) return false;
+            ref.path = AssetIndex::fromProjectRelative(roots, site.base, lastPath);
+            return true;
+        });
+    }
     project->refreshAssetHints();
+}
+
+void AddFormerGuidCmd::learnReferences() {
+    lastPath.clear();
+    plainPaths.clear();
+    const AssetIndex::Roots roots = project->getAssetRoots();
+    project->forEachLoadedAssetRef([&](AssetRef& ref, const AssetRefSite& site, const std::string& document) {
+        const std::string path = AssetIndex::toProjectRelative(roots, site.base, ref.path);
+        // (by a path alone: the GUID that path stands for)
+        const Guid named = ref.guid.isNull() && !path.empty() ? Guid::parse(AssetDatabase::legacyGuid(path)) : ref.guid;
+        if (named != formerGuid) return false;
+        if (lastPath.empty()) lastPath = path;
+        const bool plain = site.kind == DepEdgeKind::ComponentFile || (site.row && site.row->shape == AssetRefShape::ClipEntry);
+        if (plain) plainPaths.insert(document + "|" + site.locator());
+        return false;
+    });
+    if (!lastPath.empty()) return;
+    MissingAssetTracker& tracker = project->getMissingAssets();
+    tracker.update(project->getAssetDatabase(), project->getAssetIndex(), true);
+    if (const MissingAssetTracker::Group* group = tracker.findGroup(formerGuid)) lastPath = group->lastPath;
 }
 
 RetargetAssetRefsCmd::RetargetAssetRefsCmd(Project* project, std::vector<AssetRefTarget> targets, AssetRef newRef,

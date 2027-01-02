@@ -20,6 +20,8 @@
 #include "asset/MissingAssetTracker.h"
 #include "asset/PathOnlyGuids.h"
 #include "command/CommandHandle.h"
+#include "command/type/AssetRefCmds.h"
+#include "command/type/DeleteFileCmd.h"
 #include "command/type/MultiPropertyCmd.h"
 #include "command/type/PropertyCmd.h"
 #include "component/AnimationPlayerComponent.h"
@@ -396,6 +398,23 @@ TEST_F(PathOnlyGuids, APathThatNamesItsFileKeepsItsSpelling) {
     project->refreshAssetHints();
     EXPECT_EQ(paths()[0], "assets/anim/Run.anim");
     EXPECT_FALSE(project->getScene(1)->isModified);
+}
+
+// "Retarget All" of a deleted clip and its undo: in memory the override has the path alone, so nothing beside it
+// tells that it was redirected
+TEST_F(PathOnlyGuids, AnUndoneRedirectGivesThePathBack) {
+    dir.write("assets/anim/Other.anim", clip(OTHER_GUID));
+    project->refreshAssetDatabase(true);
+    save();
+    ASSERT_TRUE(history().addCommandNoMerge(new DeleteFileCmd(project.get(), {abs("assets/anim/Fast.anim")}, project->getProjectPath())));
+    ASSERT_TRUE(history().addCommandNoMerge(new AddFormerGuidCmd(project.get(), "assets/anim/Other.anim", Guid::parse(FAST_GUID))));
+    EXPECT_EQ(paths()[1], "anim/Other.anim");
+    ASSERT_TRUE(history().undo());
+    EXPECT_EQ(paths()[1], "anim/Fast.anim") << "while the file is still missing";
+    save();
+    EXPECT_EQ(saved("animator")["clipOverrides"][0]["replacementGuid"].as<std::string>(""), FAST_GUID);
+    ASSERT_TRUE(history().undo());
+    EXPECT_EQ(paths()[1], "anim/Fast.anim");
 }
 
 TEST_F(PathOnlyGuids, APrefabInstancesOverrideFollowsItsFile) {

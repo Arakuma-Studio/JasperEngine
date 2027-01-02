@@ -182,7 +182,7 @@ bool editor::Project::resolveRegistryAssetRefs(EntityRegistry* registry, bool lo
             return;
         }
         if (ref.guid.isNull()) {
-            ref.guid = found.guid;
+            ref.guid = found.guidToHold();
         }
         if (ref.path != current) {
             // a path that names another asset than the GUID (a hand-edited path, a stale GUID),
@@ -236,7 +236,7 @@ bool editor::Project::resolveSceneAssetRefs(SceneProject& sceneProject, bool loa
         }
         const std::string current = AssetIndex::fromProjectRelative(roots, site.base, found.path);
         if (ref.guid.isNull()) {
-            ref.guid = found.guid;
+            ref.guid = found.guidToHold();
         }
         if (ref.path != current) {
             ref.path = current;
@@ -280,7 +280,7 @@ void editor::ProjectModels::bindMaterialAssetRefs(Material& material) {
         if (found.found()) {
             // the GUID, and the path in the database's form, as the scene resolver writes it
             // (resolveAssetRefs): the file opens anywhere, not only where it was picked
-            ref.guid = found.guid;
+            ref.guid = found.guidToHold();
             ref.path = AssetIndex::fromProjectRelative(roots, site.base, found.path);
         }
     });
@@ -331,6 +331,35 @@ void editor::Project::refreshAssetHints() {
         if (prefab.registry && resolveRegistryAssetRefs(prefab.registry.get(), false)) {
             prefab.contentVersion++;
         }
+    }
+}
+
+void editor::Project::forEachLoadedAssetRef(const std::function<bool(AssetRef& ref, const AssetRefSite& site, const std::string& document)>& visit) {
+    bool changed = false;
+    std::string document;
+    const auto visitor = [&](AssetRef& ref, const AssetRefSite& site) { changed |= visit(ref, site, document); };
+    // project-relative, as the scene's file lists them
+    AssetRefSite tableSite;
+    tableSite.expected = AssetType::StringTable;
+    tableSite.base = AssetPathBase::Project;
+    for (SceneProject* sceneProject : getScenesAndPrefabStages()) {
+        if (!sceneProject->scene) continue;
+        changed = false;
+        document = "scene:" + std::to_string(sceneProject->id);
+        AssetRefSchema::forEachAssetRef(*sceneProject->scene, visitor);
+        AssetRefSchema::forEachSceneSettingsRef(*sceneProject->scene, visitor);
+        for (AssetRef& table : sceneProject->stringTables) visitor(table, tableSite);
+        if (changed) {
+            sceneProject->isModified = true;
+            sceneProject->needUpdateRender = true;
+        }
+    }
+    for (auto& [prefabPath, prefab] : impl->prefabAssets) {
+        if (!prefab.registry) continue;
+        changed = false;
+        document = FileUtils::pathToUtf8(prefabPath);
+        AssetRefSchema::forEachAssetRef(*prefab.registry, visitor);
+        if (changed) prefab.contentVersion++;
     }
 }
 
