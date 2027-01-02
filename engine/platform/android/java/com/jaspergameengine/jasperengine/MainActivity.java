@@ -234,6 +234,7 @@ public class MainActivity extends GameActivity {
 		final String id = Integer.toHexString(System.identityHashCode(this));
 		if (owner == null) {
 			engineOwner = this;
+			JasperPointer.reset();
 			Log.i("JasperEngine", "MainActivity " + id + " created: it runs the engine");
 		} else if (!owner.isFinishing() && !owner.isDestroyed() && nativeFree()) {
 			yielding = true;

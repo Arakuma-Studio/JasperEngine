@@ -129,7 +129,8 @@ at once (`POINTER_LOCKED`). A browser locks only after a click or key press: the
 `POINTER_PENDING` until then (and again after Esc, until the next click). In the editor the
 pointer is locked while the Game view has the focus. Esc in the focused Game view during Play is
 the game's key (`Input.getKeyDown(Input.KEY_ESCAPE)`, a pause menu) and the view keeps the focus, as
-in Unity. Android 8 and later lock it with Android Mouse Events on (Project Settings > Input). Losing the window focus (or an app pause)
+in Unity. Android 8 and later lock it with Android Mouse Events on (Project Settings > Input);
+otherwise Android says `POINTER_LOCKED` and locks nothing. Losing the window focus (or an app pause)
 releases every held key, button and gamepad button (their `getKeyUp` fires), cancels the fingers
 and makes a lock `POINTER_PENDING`.
 

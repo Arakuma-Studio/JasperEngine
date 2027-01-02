@@ -711,7 +711,14 @@ void NativeEngine::updatePointerCapture(JNIEnv* env){
         mCapturedMotion = false;
         jasperengine::Input::warpMouse(mMouseBeforeCapture.x, mMouseBeforeCapture.y);
     }
-    jasperengine::Engine::systemPointerLockChanged(captured);
+    if (!captured) mPointerRequest.captureEnded();
+    // (with Android Mouse Events turned off meanwhile the state is no longer Android's to say)
+    if (jasperengine::System::instance().getPointerLockSupport() == jasperengine::PointerLockSupport::REPORTED)
+        jasperengine::Engine::systemPointerLockChanged(captured);
+}
+
+int NativeEngine::nextPointerRequest(jasperengine::MouseMode mode){
+    return mPointerRequest.next(mode, jasperengine::Engine::isAndroidMouseEvents(), android_get_device_api_level());
 }
 
 bool NativeEngine::refreshDisplayRotation(){
@@ -1436,6 +1443,8 @@ bool NativeEngine::prepareToRender() {
     }
     if (!mHasGLObjects) {
         jasperengine::Engine::systemViewLoaded();
+        // Engine::setMouseMode asks for nothing while there is no view
+        jasperengine::System::instance().setMouseMode(jasperengine::Engine::getMouseMode());
         mHasGLObjects = true;
         mViewChangePending = true;
     }

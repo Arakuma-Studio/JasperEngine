@@ -873,8 +873,7 @@ namespace jasperengine {
         static CursorType getMouseCursor();
 
         // CAPTURED locks the pointer: Input::getPointerLockState is LOCKED once the platform
-        // did it (a browser waits for a click or key press: PENDING until then), UNLOCKED where it
-        // cannot (System::getPointerLockSupport)
+        // did it (a browser waits for a click or key press: PENDING until then)
         static void setMouseMode(MouseMode mode);
         static MouseMode getMouseMode();
         // Warps the pointer (canvas pixels); the next move's Input::getMouseDelta starts there

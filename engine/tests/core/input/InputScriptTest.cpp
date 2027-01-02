@@ -362,8 +362,7 @@ TEST_F(InputScriptPlayerTest, RecordingAppliesEachEventOnItsFrame){
     EXPECT_EQ(player.report().actionsDone, 4u);
 }
 
-// The lock's state is the platform's: one that asks for it (Android, a browser) says when it came and went, and
-// where the pointer cannot be locked a game is not told that it is
+// A platform that asks for the lock (Android, a browser) says when it came and went
 TEST_F(InputScriptPlayerTest, APointerLockIsReportedAsThePlatformHasIt){
     PointerLockSupport& support = test::TestSystem::get().pointerLock;
     support = PointerLockSupport::REPORTED;
@@ -375,15 +374,6 @@ TEST_F(InputScriptPlayerTest, APointerLockIsReportedAsThePlatformHasIt){
     Engine::systemFocusChanged(false);
     Engine::systemFocusChanged(true);
     EXPECT_EQ(Input::getPointerLockState(), PointerLockState::PENDING) << "the focus alone does not bring it back";
-    Engine::setMouseMode(MouseMode::NORMAL);
-
-    support = PointerLockSupport::UNAVAILABLE;
-    Engine::setMouseMode(MouseMode::CAPTURED);
-    EXPECT_EQ(Input::getPointerLockState(), PointerLockState::UNLOCKED);
-    Engine::systemFocusChanged(false);
-    EXPECT_EQ(Input::getPointerLockState(), PointerLockState::UNLOCKED);
-    Engine::systemFocusChanged(true);
-    EXPECT_EQ(Input::getPointerLockState(), PointerLockState::UNLOCKED);
     Engine::setMouseMode(MouseMode::NORMAL);
     support = PointerLockSupport::IMMEDIATE;
 }

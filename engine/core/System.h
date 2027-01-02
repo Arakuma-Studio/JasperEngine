@@ -55,12 +55,11 @@ namespace jasperengine {
         CONFINED  // visible, but cannot leave the window bounds
     };
 
-    // What MouseMode::CAPTURED does here: locks the pointer while the window has the focus (desktops),
-    // asks for it and is told (Engine::systemPointerLockChanged: browsers, Android), or cannot
+    // How MouseMode::CAPTURED gets Input::getPointerLockState to LOCKED here: with the window's focus
+    // (desktops), or when the platform says so (Engine::systemPointerLockChanged: browsers, Android)
     enum class PointerLockSupport{
         IMMEDIATE,
-        REPORTED,
-        UNAVAILABLE
+        REPORTED
     };
 
     class System;

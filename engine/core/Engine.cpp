@@ -1104,8 +1104,8 @@ bool Engine::isCallTouchInMouseEvent(){
 void Engine::setAndroidMouseEvents(bool androidMouseEvents){
     if (Engine::androidMouseEvents == androidMouseEvents) return;
     Engine::androidMouseEvents = androidMouseEvents;
-    // a lock already asked for: whether there is one changed (System::getPointerLockSupport)
-    if (mouseMode == MouseMode::CAPTURED)
+    // a mode already asked for: what Android does for it changed
+    if (mouseMode != MouseMode::NORMAL)
         setMouseMode(mouseMode);
 }
 
@@ -1236,10 +1236,9 @@ void Engine::setMouseMode(MouseMode mode){
     Engine::mouseMode = mode;
     // a browser locks the pointer at the next gesture (systemPointerLockChanged), a
     // desktop window at once
-    const PointerLockSupport support = pointerLockSupport();
-    if (mode != MouseMode::CAPTURED || support == PointerLockSupport::UNAVAILABLE){
+    if (mode != MouseMode::CAPTURED){
         Input::setPointerLockState(PointerLockState::UNLOCKED);
-    }else if (support == PointerLockSupport::REPORTED){
+    }else if (pointerLockSupport() == PointerLockSupport::REPORTED){
         if (Input::getPointerLockState() != PointerLockState::LOCKED)
             Input::setPointerLockState(PointerLockState::PENDING);
     }else{
@@ -1294,7 +1293,7 @@ void Engine::systemFocusChanged(bool focused){
     Input::releaseAll();
     Input::setModifiers(0);
     Input::clearPendingDeltas();
-    if (mouseMode == MouseMode::CAPTURED && pointerLockSupport() != PointerLockSupport::UNAVAILABLE)
+    if (mouseMode == MouseMode::CAPTURED)
         Input::setPointerLockState(PointerLockState::PENDING);
 }
 

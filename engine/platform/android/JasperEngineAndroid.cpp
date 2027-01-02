@@ -625,30 +625,16 @@ jasperengine::NetworkReachability JasperEngineAndroid::getInternetReachability()
 }
 
 jasperengine::PointerLockSupport JasperEngineAndroid::getPointerLockSupport(){
-    // View.requestPointerCapture is Android 8's
-    return jasperengine::Engine::isAndroidMouseEvents() && android_get_device_api_level() >= 26
-        ? jasperengine::PointerLockSupport::REPORTED : jasperengine::PointerLockSupport::UNAVAILABLE;
+    return jasperengine::android::pointerLockSupport(jasperengine::Engine::isAndroidMouseEvents(), android_get_device_api_level());
 }
 
 void JasperEngineAndroid::setMouseMode(jasperengine::MouseMode mode){
-    const bool captured = mode == jasperengine::MouseMode::CAPTURED;
-    const bool available = getPointerLockSupport() != jasperengine::PointerLockSupport::UNAVAILABLE;
-    static bool warned = false;
-    if (captured && !available && !warned){
-        warned = true;
-        jasperengine::Log::warn(jasperengine::Engine::isAndroidMouseEvents()
-            ? "MouseMode.CAPTURED: Android locks the pointer from version 8 on; this device is older, and Input.getPointerLockState stays POINTER_UNLOCKED"
-            : "MouseMode.CAPTURED does not lock the pointer on Android with Project Settings > Input > Android Mouse Events off: "
-              "Input.getPointerLockState stays POINTER_UNLOCKED");
-    }
-    // JasperPlatform.MOUSE_NORMAL, MOUSE_HIDDEN, MOUSE_CAPTURED. Nothing confines Android's pointer: CONFINED is as NORMAL
-    int value = 0;
-    if (captured && available) value = 2;
-    else if (captured || mode == jasperengine::MouseMode::HIDDEN) value = 1;
+    const int request = NativeEngine::getInstance()->nextPointerRequest(mode);
+    if (request == jasperengine::android::PointerRequest::UNCHANGED) return;
     JniData& jniData = NativeEngine::getInstance()->getJniData();
     JNIEnv* env = platformEnv(jniData.platformSetMouseMode);
     if (!env) return;
-    env->CallStaticVoidMethod(jniData.platformClsRef, jniData.platformSetMouseMode, jniData.gameActivityObjRef, (jint)value);
+    env->CallStaticVoidMethod(jniData.platformClsRef, jniData.platformSetMouseMode, jniData.gameActivityObjRef, (jint)request);
     clearJavaException(env, "setMouseMode");
 }
 

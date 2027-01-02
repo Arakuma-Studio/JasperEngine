@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // Which mouse buttons went down and up on Android (engine/platform/android/MouseButtons.h), from the
-// events a mouse and a touchpad send there.
+// events a mouse and a touchpad send there, and what a MouseMode asks of Android.
 
 #include "MouseButtons.h"
 
@@ -14,6 +14,7 @@ namespace AndroidMouseButtonsTest_cpp {
 
 using namespace jasperengine;
 using android::MouseButtons;
+using android::PointerRequest;
 
 namespace {
 
@@ -62,6 +63,34 @@ TEST(AndroidMouseButtons, ACancelledPressAndALostFocusLeaveNothingHeld) {
     buttons.forget();
     EXPECT_EQ(heard(buttons, MOVE, 0), "") << "the engine released it with the focus";
     EXPECT_EQ(heard(buttons, DOWN, PRIMARY), "+0");
+}
+
+// Android Mouse Events off is a game made before there was a lock on Android: it is told LOCKED, as it
+// was, and Java is asked for nothing (no lock, no hidden icon). So is a device before Android 8
+TEST(AndroidPointerRequest, WithoutMouseEventsAGameIsToldWhatItWas) {
+    for (const int api : {24, 25, 26, 34}) {
+        EXPECT_EQ(android::pointerLockSupport(false, api), PointerLockSupport::IMMEDIATE) << api;
+        PointerRequest request;
+        for (const MouseMode mode : {MouseMode::CAPTURED, MouseMode::HIDDEN, MouseMode::CONFINED, MouseMode::NORMAL})
+            EXPECT_EQ(request.next(mode, false, api), PointerRequest::UNCHANGED) << api;
+    }
+    EXPECT_EQ(android::pointerLockSupport(true, 25), PointerLockSupport::IMMEDIATE);
+    EXPECT_EQ(android::pointerLockSupport(true, 26), PointerLockSupport::REPORTED);
+}
+
+// A game may set its mode every frame: Java hears of a change, and of a capture that Android ended
+TEST(AndroidPointerRequest, OnlyAChangeIsAskedFor) {
+    PointerRequest request;
+    EXPECT_EQ(request.next(MouseMode::CAPTURED, true, 34), PointerRequest::CAPTURED);
+    EXPECT_EQ(request.next(MouseMode::CAPTURED, true, 34), PointerRequest::UNCHANGED);
+    request.captureEnded();
+    EXPECT_EQ(request.next(MouseMode::CAPTURED, true, 34), PointerRequest::CAPTURED) << "it ended: asked for again";
+    EXPECT_EQ(request.next(MouseMode::CAPTURED, false, 34), PointerRequest::NORMAL) << "the setting went off: given back";
+    EXPECT_EQ(request.next(MouseMode::CAPTURED, true, 25), PointerRequest::HIDDEN) << "no capture before Android 8";
+    EXPECT_EQ(request.next(MouseMode::HIDDEN, true, 34), PointerRequest::UNCHANGED);
+    request.captureEnded();
+    EXPECT_EQ(request.next(MouseMode::HIDDEN, true, 34), PointerRequest::UNCHANGED) << "no capture to end";
+    EXPECT_EQ(request.next(MouseMode::CONFINED, true, 34), PointerRequest::NORMAL);
 }
 
 }

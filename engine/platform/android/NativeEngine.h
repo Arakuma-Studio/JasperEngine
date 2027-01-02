@@ -165,6 +165,7 @@ private:
     // what Java says of the pointer capture (Engine::systemPointerLockChanged)
     void updatePointerCapture(JNIEnv* env);
     jasperengine::android::MouseButtons mMouseButtons;
+    jasperengine::android::PointerRequest mPointerRequest;
     // the last position of the pointer in the view; while it is captured the motion adds up here
     float mMouseX = 0.0f, mMouseY = 0.0f;
     // Engine::isAndroidMouseEvents as the current press began: one that began as a finger ends as one
@@ -215,6 +216,9 @@ public:
     JavaVM* getJavaVM();
     GameActivity* getActivity();
     JniData& getJniData();
+
+    // what to ask of Java for this mode (android::PointerRequest)
+    int nextPointerRequest(jasperengine::MouseMode mode);
 
     void handleCommand(int32_t cmd);
     // what the engine and the project hear of a command, once the project has started

@@ -32,6 +32,12 @@ final class JasperPointer {
 	private JasperPointer() {
 	}
 
+	// a new activity is to run the engine, which starts at NORMAL (the process may have run another)
+	static void reset() {
+		mode = NORMAL;
+		JasperPlatform.pointerCaptured = false;
+	}
+
 	static void setMode(Activity activity, View view, int newMode) {
 		mode = newMode;
 		apply(activity, view);
