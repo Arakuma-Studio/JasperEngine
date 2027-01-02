@@ -24,10 +24,37 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <utility>
 
 using namespace jasperengine;
 
 namespace fs = std::filesystem;
+
+namespace {
+
+    std::mutex readFaultMutex;
+    std::shared_ptr<const ReadFaultInjector> readFaultInjector;
+    std::atomic<bool> hasReadFaultInjector{false};
+
+    bool readFaultAt(const fs::path& path, uint64_t offset) {
+        std::shared_ptr<const ReadFaultInjector> injector;
+        {
+            std::lock_guard<std::mutex> lock(readFaultMutex);
+            injector = readFaultInjector;
+        }
+        return injector && (*injector)(path, offset);
+    }
+
+}
+
+void jasperengine::setReadFaultInjector(ReadFaultInjector injector) {
+    std::lock_guard<std::mutex> lock(readFaultMutex);
+    readFaultInjector = injector ? std::make_shared<const ReadFaultInjector>(std::move(injector)) : nullptr;
+    hasReadFaultInjector.store(readFaultInjector != nullptr, std::memory_order_release);
+}
 
 SharedFileReader::SharedFileReader(const fs::path& path) {
     open(path);
@@ -51,6 +78,9 @@ SharedFileReader& SharedFileReader::operator=(SharedFileReader&& other) noexcept
         fd = other.fd;
         other.fd = -1;
 #endif
+        faultPath = std::move(other.faultPath);
+        other.faultPath.clear();
+        faultOffset = other.faultOffset;
     }
     return *this;
 }
@@ -71,6 +101,7 @@ bool SharedFileReader::open(const fs::path& path) {
     HANDLE h = openShared(path.c_str());
     if (h == INVALID_HANDLE_VALUE) return false;
     handle = h;
+    if (hasReadFaultInjector.load(std::memory_order_acquire)) faultPath = path;
     return true;
 }
 
@@ -79,6 +110,8 @@ void SharedFileReader::close() {
         CloseHandle(static_cast<HANDLE>(handle));
         handle = nullptr;
     }
+    faultPath.clear();
+    faultOffset = 0;
 }
 
 bool SharedFileReader::isOpen() const {
@@ -96,6 +129,7 @@ bool SharedFileReader::seekTo(uint64_t offset) {
     if (!handle) return false;
     LARGE_INTEGER position{};
     position.QuadPart = static_cast<LONGLONG>(offset);
+    faultOffset = offset;
     return SetFilePointerEx(static_cast<HANDLE>(handle), position, nullptr, FILE_BEGIN) != 0;
 }
 
@@ -104,11 +138,13 @@ int64_t SharedFileReader::read(void* dst, uint64_t bytes) {
     uint8_t* out = static_cast<uint8_t*>(dst);
     uint64_t total = 0;
     while (total < bytes) {
-        const DWORD chunk = static_cast<DWORD>(std::min<uint64_t>(bytes - total, 64ull * 1024ull * 1024ull));
+        const DWORD chunk = static_cast<DWORD>(std::min<uint64_t>(bytes - total, faultPath.empty() ? 64ull * 1024ull * 1024ull : kFaultChunkSize));
+        if (!faultPath.empty() && readFaultAt(faultPath, faultOffset)) return -1;
         DWORD got = 0;
         if (!::ReadFile(static_cast<HANDLE>(handle), out + total, chunk, &got, nullptr)) return -1;
         if (got == 0) break;
         total += got;
+        faultOffset += got;
     }
     return static_cast<int64_t>(total);
 }
@@ -141,6 +177,7 @@ bool SharedFileReader::open(const fs::path& path) {
     } while (descriptor < 0 && errno == EINTR);
     if (descriptor < 0) return false;
     fd = descriptor;
+    if (hasReadFaultInjector.load(std::memory_order_acquire)) faultPath = path;
     return true;
 }
 
@@ -149,6 +186,8 @@ void SharedFileReader::close() {
         ::close(fd);
         fd = -1;
     }
+    faultPath.clear();
+    faultOffset = 0;
 }
 
 bool SharedFileReader::isOpen() const {
@@ -164,6 +203,7 @@ int64_t SharedFileReader::size() const {
 
 bool SharedFileReader::seekTo(uint64_t offset) {
     if (fd < 0) return false;
+    faultOffset = offset;
     return ::lseek(fd, static_cast<off_t>(offset), SEEK_SET) != static_cast<off_t>(-1);
 }
 
@@ -172,7 +212,8 @@ int64_t SharedFileReader::read(void* dst, uint64_t bytes) {
     uint8_t* out = static_cast<uint8_t*>(dst);
     uint64_t total = 0;
     while (total < bytes) {
-        const size_t chunk = static_cast<size_t>(std::min<uint64_t>(bytes - total, 64ull * 1024ull * 1024ull));
+        const size_t chunk = static_cast<size_t>(std::min<uint64_t>(bytes - total, faultPath.empty() ? 64ull * 1024ull * 1024ull : kFaultChunkSize));
+        if (!faultPath.empty() && readFaultAt(faultPath, faultOffset)) return -1;
         const ssize_t got = ::read(fd, out + total, chunk);
         if (got < 0) {
             if (errno == EINTR) continue;
@@ -180,6 +221,7 @@ int64_t SharedFileReader::read(void* dst, uint64_t bytes) {
         }
         if (got == 0) break;
         total += static_cast<uint64_t>(got);
+        faultOffset += static_cast<uint64_t>(got);
     }
     return static_cast<int64_t>(total);
 }
@@ -191,29 +233,37 @@ FILE* SharedFileReader::openStream(const char* utf8Path) {
 
 #endif
 
-bool SharedFileReader::readAll(const fs::path& path, std::vector<uint8_t>& out) {
-    out.clear();
-    SharedFileReader reader;
-    if (!reader.open(path)) return false;
-    const int64_t size = reader.size();
-    if (size < 0) return false;
-    out.resize(static_cast<size_t>(size));
-    if (size == 0) return true;
-    const int64_t got = reader.read(out.data(), static_cast<uint64_t>(size));
-    if (got < 0) {
+namespace {
+
+    // The size is only what the first buffer holds: a file can grow or shrink while it is read, and some
+    // say 0 and are not empty (/proc) or cannot be read at all (a folder on btrfs)
+    template <typename Bytes>
+    bool readToEnd(const fs::path& path, Bytes& out) {
         out.clear();
-        return false;
+        SharedFileReader reader;
+        if (!reader.open(path)) return false;
+        size_t used = 0;
+        out.resize(static_cast<size_t>(std::max<int64_t>(reader.size(), 0)) + 1);
+        while (true) {
+            const int64_t got = reader.read(out.data() + used, out.size() - used);
+            if (got < 0) {
+                out.clear();
+                return false;
+            }
+            used += static_cast<size_t>(got);
+            if (used < out.size()) break;   // read() fills the buffer unless the file ends
+            out.resize(used + std::max<size_t>(used / 2, 64 * 1024));
+        }
+        out.resize(used);
+        return true;
     }
-    out.resize(static_cast<size_t>(got));
-    return true;
+
+}
+
+bool SharedFileReader::readAll(const fs::path& path, std::vector<uint8_t>& out) {
+    return readToEnd(path, out);
 }
 
 bool SharedFileReader::readAll(const fs::path& path, std::string& out) {
-    std::vector<uint8_t> bytes;
-    if (!readAll(path, bytes)) {
-        out.clear();
-        return false;
-    }
-    out.assign(bytes.begin(), bytes.end());
-    return true;
+    return readToEnd(path, out);
 }

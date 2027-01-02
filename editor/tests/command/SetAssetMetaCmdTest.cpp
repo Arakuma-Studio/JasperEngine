@@ -82,6 +82,36 @@ TEST(SetAssetMetaCmd, EveryWriteListenerHearsEveryWrite){
     closeProject(*project);
 }
 
+// The GUID, the labels and the other settings of a sidecar that can't be read are in there: the key alone is not put
+// in their place, by the edit, its undo or its redo
+TEST(SetAssetMetaCmd, ASidecarThatCannotBeReadIsNotWrittenOver){
+    jasperengine::test::TestTempDir dir{"meta-unreadable"};
+    std::unique_ptr<Project> project = setAssetMetaCmdLoadFixture(dir.path());
+    ASSERT_TRUE(project);
+    const fs::path meta = dir.path() / "assets/textures/ao.png.meta";
+    const std::string bad = "metaVersion: 1\nguid: 0123456789abcdef0123456789abcdef\nlabels: [hero]\nimport:\n<<<<<<< HEAD\n"
+                            "  textureImporter: {version: 1, maxSize: 64}\n=======\n  textureImporter: {version: 1, maxSize: 128}\n>>>>>>> theirs\n";
+    CommandHistory* history = project->getProjectCommandHistory();
+    const auto edit = [&]{ return new SetAssetMetaCmd(project.get(), "assets/textures/ao.png", "import.textureImporter", YAML::Load("{version: 1, maxSize: 512}")); };
+    ASSERT_TRUE(history->addCommand(edit()));
+    const std::string good = jasperengine::test::TestTempDir::read(meta);
+
+    jasperengine::test::TestTempDir::write(meta, bad);
+    EXPECT_FALSE(history->addCommand(edit()));
+    SetAssetMetaCmd refused(project.get(), "assets/textures/ao.png", "import.textureImporter", YAML::Load("{version: 1, maxSize: 512}"));
+    EXPECT_FALSE(refused.execute());
+    EXPECT_NE(refused.failure().find("ao.png.meta can't be read (an unresolved merge conflict)"), std::string::npos) << refused.failure();
+    EXPECT_EQ(jasperengine::test::TestTempDir::read(meta), bad);
+    SetAssetMetaCmd made(project.get(), "assets/textures/ao.png", "import.textureImporter", YAML::Load("{version: 1, maxSize: 256}"));
+    jasperengine::test::TestTempDir::write(meta, good);
+    ASSERT_TRUE(made.execute());
+    jasperengine::test::TestTempDir::write(meta, bad);
+    made.undo();
+    EXPECT_NE(made.takeUndoProblem().find("ao.png.meta can't be read"), std::string::npos);
+    EXPECT_EQ(jasperengine::test::TestTempDir::read(meta), bad);
+    closeProject(*project);
+}
+
 TEST(SetAssetMetaCmd, TextureAndModelAppliesBothRecook){
     jasperengine::test::TestTempDir dir{"meta-two-queues"};
     std::unique_ptr<Project> project = setAssetMetaCmdLoadFixture(dir.path());

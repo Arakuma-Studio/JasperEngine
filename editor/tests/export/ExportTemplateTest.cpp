@@ -119,15 +119,19 @@ TEST(ExportTemplate, WebSettingsReachThePage) {
     web.maxPixelRatio = 1.0f;
     web.canvasAntialiasing = false;
     EXPECT_EQ(editor::Exporter::webSettingsScript(web), "<script>window.jasperengineWeb = {antialias: false};</script>\n");
+    web.memoryBudgetMB = 512;
+    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "<script>window.jasperengineWeb = {antialias: false, memoryBudgetMB: 512};</script>\n");
 
     TestTempDir dir("web-settings");
-    TestTempDir::write(dir / "game/project.yaml", "name: WebSettings\nassetsDir: assets\nluaDir: scripts\nweb:\n  transparentCanvas: true\n");
+    TestTempDir::write(dir / "game/project.yaml", "name: WebSettings\nassetsDir: assets\nluaDir: scripts\nweb:\n  transparentCanvas: true\n  memoryBudgetMB: 512\n");
     Project project;
     project.setSkipProjectLock(true);
     ASSERT_TRUE(project.loadProject(dir / "game", false));
     EXPECT_EQ(project.settings().getWebProjectSettings().transparentCanvas, std::optional<bool>(true));
     ASSERT_TRUE(project.saveProjectFile());
     EXPECT_NE(TestTempDir::read(dir / "game/project.yaml").find("transparentCanvas: true"), std::string::npos);
+    EXPECT_EQ(project.settings().getWebProjectSettings().memoryBudgetMB, 512u);
+    EXPECT_NE(TestTempDir::read(dir / "game/project.yaml").find("memoryBudgetMB: 512"), std::string::npos);
 
     // a project older than a setting stays without it when saved; a new one has it chosen
     TestTempDir::write(dir / "older/project.yaml", "name: Older\nassetsDir: assets\nluaDir: scripts\n");

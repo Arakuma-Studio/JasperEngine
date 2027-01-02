@@ -3498,6 +3498,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (web.oneStepPerWheelNotch) webNode["oneStepPerWheelNotch"] = *web.oneStepPerWheelNotch;
         if (web.maxPixelRatio) webNode["maxPixelRatio"] = *web.maxPixelRatio;
         if (web.canvasAntialiasing) webNode["canvasAntialiasing"] = *web.canvasAntialiasing;
+        if (web.memoryBudgetMB != defaultWeb.memoryBudgetMB) webNode["memoryBudgetMB"] = web.memoryBudgetMB;
         if (webNode.size() != 0) root["web"] = webNode;
     }
 
@@ -4816,6 +4817,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         if (webNode["maxPixelRatio"].IsDefined())
             web.maxPixelRatio = std::clamp(YamlNumbers::as<float>(webNode["maxPixelRatio"]), 1.0f, WebProjectSettings::PIXEL_RATIO_LIMIT);
         if (webNode["canvasAntialiasing"].IsDefined()) web.canvasAntialiasing = YamlNumbers::as<bool>(webNode["canvasAntialiasing"]);
+        if (webNode["memoryBudgetMB"].IsDefined()) web.memoryBudgetMB = std::min(YamlNumbers::as<unsigned int>(webNode["memoryBudgetMB"]), WebProjectSettings::maxMemoryBudgetMB);
     }
 
     if (node["linux"] && node["linux"].IsMap()) {

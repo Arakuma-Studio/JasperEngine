@@ -36,10 +36,14 @@ extern "C" std::size_t __sanitizer_get_current_allocated_bytes();
 #include <execinfo.h>
 
 #if defined(JASPERENGINE_SANITIZE_ADDRESS)
+#include <dlfcn.h>
+
 // libasan's allocator hook (compiler-rt's sanitizer/allocator_interface.h, which not every
 // toolchain installs): called for each allocation and free of the program
 extern "C" int __sanitizer_install_malloc_and_free_hooks(void (*mallocHook)(const volatile void*, std::size_t),
                                                          void (*freeHook)(const volatile void*));
+// the stack an allocation was made with (sanitizer/asan_interface.h)
+extern "C" std::size_t __asan_get_alloc_stack(void* memory, void** trace, std::size_t size, int* threadId);
 #endif
 
 namespace{
@@ -48,6 +52,9 @@ namespace{
     std::atomic<uint64_t> largestBytes{0};
     // static TLS of the executable: reading it never allocates
     thread_local uint64_t threadCount = 0;
+    // OwnAllocationCount: how many are open, and the libraries' allocations while one was
+    thread_local int ownScopes = 0;
+    thread_local uint64_t threadLibraryCount = 0;
 
     // JE_TEST_TRACE_ALLOCATIONS=1 prints the stack of each allocation counted inside an
     // AllocationCountScope (the first 20), to find what reached the heap
@@ -83,7 +90,31 @@ namespace{
 #if defined(JASPERENGINE_SANITIZE_ADDRESS)
     // every allocation, whatever its entry point, reaches the sanitizer's allocator
     constexpr bool countAtWrappers = false;
-    void onAllocate(const volatile void*, std::size_t bytes){ allocationCounterCount(bytes); }
+
+    // the loaded file that holds an address; the program's own and the C++ runtime's
+    const void* fileOf(const void* address){
+        Dl_info info;
+        return address && dladdr(address, &info) ? info.dli_fbase : nullptr;
+    }
+    const void* const programFile = fileOf((const void*)&allocations);
+    const void* const runtimeFile = fileOf(dlsym(RTLD_DEFAULT, "_ZSt9terminatev"));
+
+    // whether a shared library asked for it. Not the C++ runtime, which allocates for its caller (a
+    // std::string that grows): that counts as the program's, as at the malloc wrappers
+    bool askedByLibrary(const volatile void* memory){
+        void* stack[2];   // the sanitizer's malloc or operator new, and what called it
+        int thread = 0;
+        if (__asan_get_alloc_stack(const_cast<void*>(memory), stack, 2, &thread) < 2)
+            return false;
+        const void* caller = fileOf(stack[1]);
+        return caller && caller != programFile && caller != runtimeFile;
+    }
+
+    void onAllocate(const volatile void* memory, std::size_t bytes){
+        allocationCounterCount(bytes);
+        if (ownScopes > 0 && askedByLibrary(memory))
+            threadLibraryCount++;
+    }
     void onFree(const volatile void*){}
     [[maybe_unused]] const int hooksInstalled = __sanitizer_install_malloc_and_free_hooks(onAllocate, onFree);
 #else
@@ -207,6 +238,10 @@ namespace testsupport {
         return threadCount;
     }
 
+    OwnAllocationCount::OwnAllocationCount(): start(threadLibraryCount){ ownScopes++; }
+    OwnAllocationCount::~OwnAllocationCount(){ ownScopes--; }
+    uint64_t OwnAllocationCount::libraries() const{ return threadLibraryCount - start; }
+
 }
 
 #else
@@ -222,12 +257,19 @@ namespace testsupport {
     void resetLargestAllocation(){}
     bool countsAllocations(){ return false; }
     uint64_t threadAllocations(){ return 0; }
+    OwnAllocationCount::OwnAllocationCount(): start(0){}
+    OwnAllocationCount::~OwnAllocationCount() = default;
+    uint64_t OwnAllocationCount::libraries() const{ return start; }
 
 }
 
 #endif
 
 namespace testsupport {
+
+    uint64_t OwnAllocationCount::count() const{
+        return all.count() - libraries();
+    }
 
     double perfSlack(){
     #if defined(JASPERENGINE_SANITIZE_ADDRESS) || defined(JASPERENGINE_SANITIZE_THREAD) || defined(JASPERENGINE_SANITIZE_UNDEFINED)

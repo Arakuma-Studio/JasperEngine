@@ -2043,6 +2043,9 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
+        add(intField("web.memory_budget_mb", "MB of page memory at 90% of which the game gets Device.onLowMemory. 0 (default): 768 on phones and tablets, "
+                     "elsewhere all a page may have.", 0, WebProjectSettings::maxMemoryBudgetMB,
+                     [](Project& p) -> unsigned int& { return p.settings().getWebProjectSettings().memoryBudgetMB; }));
         add(stringSetting("linux.application_name", "Linux .desktop name override.", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().applicationName; }));
         add(stringSetting("linux.comment", "Linux .desktop comment.", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().comment; }));
         add(stringSetting("linux.categories", "Linux .desktop categories (e.g. Game;).", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().categories; }));
@@ -5833,6 +5836,7 @@ const Placement placements[] = {
     {"web.one_step_per_wheel_notch", "Player", "Web", "One Step Per Wheel Notch", "web mouse wheel scroll speed zoom"},
     {"web.max_pixel_ratio", "Player", "Web", "Max Pixel Ratio", "web resolution blurry sharp devicePixelRatio retina phone high dpi"},
     {"web.canvas_antialiasing", "Player", "Web", "Canvas Antialiasing", "web smooth edges msaa jagged"},
+    {"web.memory_budget_mb", "Player", "Web", "Memory Budget (MB)", "web phone low memory warning onLowMemory heap reload"},
     {"linux.application_name", "Player", "Linux", "App Name", "linux desktop"},
     {"linux.comment", "Player", "Linux", "Comment", "linux desktop"},
     {"linux.categories", "Player", "Linux", "Categories", "linux desktop"},

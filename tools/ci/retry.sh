@@ -2,6 +2,8 @@
 # Runs a download command of CI (curl, wget, brew, choco, sdkmanager, gh release download) and runs it
 # again when it fails, so a one-off network failure does not fail the job. Never wrap a build or a test
 # in it: a flaky test gets DISABLED_ and an issue (AGENTS.md), not a retry.
+# One upload too: `release.sh upload`, a group of a release's files. It is safe to repeat because it replaces
+# what an earlier try left of its files, and a new release stays a draft until all of them are there.
 #
 #   tools/ci/retry.sh <command> [<arg>...]
 #
@@ -13,7 +15,7 @@ set -uo pipefail
 ATTEMPTS="${RETRY_ATTEMPTS:-5}"
 DELAY="${RETRY_DELAY:-5}"
 if [[ $# -eq 0 || ! "$ATTEMPTS" =~ ^[1-9][0-9]*$ || ! "$DELAY" =~ ^[0-9]+$ ]]; then
-    sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
     exit 2
 fi
 
