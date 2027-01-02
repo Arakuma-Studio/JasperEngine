@@ -37,6 +37,7 @@
 #include "titleart/render/TitleArtCaps.h"
 
 #include "GpuEnvironment.h"
+#include "sokol_gfx.h"
 
 #include <gtest/gtest.h>
 
@@ -366,6 +367,16 @@ TEST_F(QualityPlatformGpu, BasicGraphicsLeaveOutTheOptionalFeatures){
         ASSERT_TRUE(texture.createTextureLevels("basic-graphics-8192", TextureType::TEXTURE_2D, GpuTextureFormat::RGBA8, 8192, 1, 1, levels,
                                                 TextureFilter::NEAREST, TextureFilter::NEAREST, TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE));
         EXPECT_EQ(texture.getLevelCount(), 2) << "its first level is not left out";
+        texture.destroyTexture();
+    }
+    if (device.filterRGBA32F){
+        std::vector<float> texels(4 * 4 * 4, 0.5f);
+        void* data[] = {texels.data()};
+        size_t size[] = {texels.size() * sizeof(float)};
+        TextureRender texture;
+        ASSERT_TRUE(texture.createTexture("basic-graphics-rgba32f", 4, 4, ColorFormat::RGBA32F, TextureType::TEXTURE_2D, 1, data, size,
+                                          TextureFilter::LINEAR, TextureFilter::LINEAR, TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE));
+        EXPECT_EQ(sg_query_sampler_desc(texture.backend.getSampler()).min_filter, SG_FILTER_LINEAR);
         texture.destroyTexture();
     }
 

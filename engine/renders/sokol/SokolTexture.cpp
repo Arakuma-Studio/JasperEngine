@@ -450,7 +450,7 @@ bool SokolTexture::createTexture(
         sampler_desc.mipmap_filter = _SG_FILTER_DEFAULT;
         // a linear filter on a format the device can't filter is an invalid sampler (GLES3
         // incomplete texture, Vulkan/Metal validation): nearest instead
-        if (!isLinearFilterable(colorFormat, SystemRender::getFeatures()) &&
+        if (!isLinearFilterable(colorFormat, features) &&
             (sampler_desc.min_filter == SG_FILTER_LINEAR || sampler_desc.mag_filter == SG_FILTER_LINEAR)){
             Log::warn("Texture '%s': this device can't filter colour format %s linearly, sampled with NEAREST",
                       label.c_str(), TextureData::getColorFormatName(colorFormat));

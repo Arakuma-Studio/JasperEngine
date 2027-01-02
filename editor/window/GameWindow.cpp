@@ -1009,10 +1009,10 @@ void editor::GameWindow::drawDevicePlatformItems() {
 }
 
 static constexpr const char* BASIC_GRAPHICS_TOOLTIP =
-    "Play without the graphics features that a browser or an old phone may not have: drawing into float textures, smooth 32-bit float "
-    "textures, MSAA on float targets, and targets over 4096 pixels. Fog, clouds, titles, fluids, effects and Order Independent "
+    "Play without the graphics features that a browser or an old phone may not have: drawing into float textures, MSAA on "
+    "float targets, and targets over 4096 pixels. Fog, clouds, titles, fluids, effects and Order Independent "
     "transparency then draw as they do there.\nIt doesn't imitate a driver: speed, precision and driver faults are this computer's. "
-    "Textures over 4096 pixels keep their size here; there they are drawn smaller.";
+    "Textures keep their size and smoothing here: there, those over 4096 pixels are drawn smaller, and 32-bit float ones may not be smooth.";
 
 void editor::GameWindow::drawDeviceTierItems() {
     ImGui::TextDisabled("Device Tier");
