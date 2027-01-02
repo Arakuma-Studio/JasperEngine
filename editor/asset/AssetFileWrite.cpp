@@ -102,6 +102,8 @@ bool assetio::writeFile(const fs::path& target, std::string_view bytes, Durabili
 assetio::ReadStamp assetio::stampOf(const fs::path& path) {
     ReadStamp stamp;
     std::error_code ec;
+    // (Windows gives a folder a size, other systems an error: it is no file on any)
+    if (!fs::is_regular_file(path, ec)) return ReadStamp();
     stamp.size = fs::file_size(path, ec);
     if (ec) return ReadStamp();
     stamp.modified = fs::last_write_time(path, ec);
