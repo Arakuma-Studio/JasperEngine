@@ -10,7 +10,6 @@
 #include "io/ScopedFileLock.h"
 
 #include <ctime>
-#include <fstream>
 #include <map>
 #include <mutex>
 #include <system_error>
@@ -67,15 +66,10 @@ bool userfiles::read(const std::filesystem::path& file, std::string& text) {
     }
     // (a folder opens as a file does on Linux and macOS, and a pipe would wait for its writer)
     if (type == std::filesystem::file_type::regular) {
-        std::ifstream in(file, std::ios::binary);
-        // (read() marks the stream bad on a read error, where a streambuf iterator throws)
-        char block[16384];
-        while (in.read(block, sizeof(block)) || in.gcount() > 0) text.append(block, static_cast<size_t>(in.gcount()));
-        if (in.is_open() && !in.bad()) {
+        if (DocumentFiles::readBytes(file, text)) {
             unreadable().forget(file);
             return true;
         }
-        text.clear();
     }
     setAsideOnWrite(file, "it could not be opened or read");
     return false;
