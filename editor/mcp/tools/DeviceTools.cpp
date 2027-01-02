@@ -284,14 +284,14 @@ void registerDeviceTools(McpRegistry& registry){
         tool.name = "set_device_simulation";
         tool.title = "Set Device Simulation";
         tool.description =
-            "The device Play imitates (Game view toolbar, not undoable): the platform whose quality defaults and tier table apply "
-            "(auto: the simulated phone's), the tier (auto: the Forced Tier, else the phone's).";
+            "The device Play imitates (not undoable): the platform whose quality defaults and tier table apply, the tier "
+            "(auto: the Forced Tier, else the phone's).";
         tool.inputSchema = object({
             {"tier", stringEnum("", {"auto", "low", "medium", "high", "ultra"})},
             {"platform", stringEnum("", {"auto", "windows", "macos", "linux", "android", "ios", "web", "desktop", "mobile"})},
             {"thermal_state", stringEnum("", {"device", "nominal", "fair", "serious", "critical"})},
-            {"frame_rate", integer("cap; 0: the platform's")},
-            {"graphics", stringEnum("basic: no optional GPU features", {"device", "basic"})},
+            {"frame_rate", integer("")},
+            {"graphics", stringEnum("", {"device", "basic"})},
         });
         tool.annotations.idempotent = true;
         tool.activity = ToolActivity::Control;
