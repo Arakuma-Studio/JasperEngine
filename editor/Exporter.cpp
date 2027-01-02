@@ -4645,7 +4645,7 @@ bool editor::Exporter::gatherSpriteAtlases(const std::vector<std::string>& platf
                     return asked.set_value();
                 }
                 sprite::AtlasBuildInput input;
-                sprite::SpriteAtlasBuilder::gather(*project, atlasPath, *doc, family, input);
+                sprite::SpriteAtlasBuilder::gather(*project, atlasPath, *doc, family, input, settings);
                 for (const sprite::AtlasMemberInput& m : input.members) {
                     if (m.kind != "texture" || gathered.referrers.count(m.path)) continue;
                     const fs::path absolute = project->getAssetsPath() / m.path;
@@ -4780,7 +4780,7 @@ bool editor::Exporter::cookTextures() {
     // project's files and not these
     TerrainSliceCook terrainSlices;
     if (terrainLayers) {
-        if (!gatherTerrainSliceInputs(*project, *terrainLayers, scriptTerrainSources, inputs, terrainSlices, gatherError)) {
+        if (!gatherTerrainSliceInputs(*project, *terrainLayers, scriptTerrainSources, inputs, terrainSlices, gatherError, settings)) {
             setError("Terrain layers: " + gatherError);
             return false;
         }
@@ -4832,7 +4832,7 @@ bool editor::Exporter::cookTextures() {
     const TextureExportResult result = TextureExport::cookForExport(*project, inputs, families, getExportProjectRoot() / "assets",
         (int)config.buildJobs, [this](int done, int total, const std::string& path) {
             setDetail("Cooking textures " + std::to_string(done) + "/" + std::to_string(total) + ": " + path);
-        }, [this]() { return isCancelled(); });
+        }, [this]() { return isCancelled(); }, settings);
     if (!result.ok) {
         if (result.error != "cancelled") setError("Texture cook failed: " + result.error);
         else setError("Build cancelled");

@@ -187,7 +187,7 @@ bool TextureExport::writeFamily(TextureCookCache& cache, TextureFamily family, c
 TextureExportResult TextureExport::cookForExport(Project& project, const std::map<std::string, TextureCookInputs>& inputs,
                                                  const std::vector<TextureFamily>& families, const fs::path& assetsOut,
                                                  int threads, const std::function<void(int, int, const std::string&)>& progress,
-                                                 const std::function<bool()>& cancelled){
+                                                 const std::function<bool()>& cancelled, const Project* build){
     TextureExportResult out;
     // the readers of .exr, .tif and .psb: a command that exports with no cook queue open has not made them known
     registerEditorTextureCodecs();
@@ -196,7 +196,7 @@ TextureExportResult TextureExport::cookForExport(Project& project, const std::ma
     TextureCookQueue& queue = TextureCookQueue::get();
     const bool shared = queue.getProject() == &project;
     TextureCookCache& cache = shared ? queue.getCache() : local;
-    const TextureProjectSettings settings = textureProjectSettingsOf(project);
+    const TextureProjectSettings settings = textureProjectSettingsOf(build ? *build : project);
     if (!shared)
         local.open(project.getProjectInternalPath() / "cache" / "textures" / "v1", settings.globalCacheDir,
                    (uint64_t)std::max(settings.cacheSizeMB, 64) << 20);

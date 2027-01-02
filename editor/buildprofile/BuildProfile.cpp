@@ -861,6 +861,18 @@ std::shared_ptr<Project> editor::resolveBuildSettings(Project& project, const Bu
         snapshot->settings().setSaveFolderId("");
         snapshot->settings().setCompiledGameBuilt(false);
     }
+    if (const auto globals = profile->overrides.find("graphics.shader_globals"); globals != profile->overrides.end()) {
+        // project.yaml names the project's own textures alone, and Referenced Only keeps what it names
+        AssetStrippingSettings stripping = snapshot->settings().getAssetStripping();
+        for (const mcp::Json& global : globals->second) {
+            // a texture's default is its path; the other types' are numbers
+            if (!global.is_object() || !global.contains("default") || !global["default"].is_string()) continue;
+            const fs::path file = (project.getAssetsPath() / FileUtils::pathFromUtf8(global["default"].get<std::string>())).lexically_normal();
+            std::error_code ec;
+            if (fs::is_regular_file(file, ec)) stripping.alwaysInclude.push_back(FileUtils::pathToGenericUtf8(project.normalizeToProjectRelative(file)));
+        }
+        snapshot->settings().setAssetStripping(stripping);
+    }
     for (const BuildWarning& finding : buildprofiles::storeFindings(*snapshot, *profile)) warnings.push_back(finding);
     return snapshot;
 }

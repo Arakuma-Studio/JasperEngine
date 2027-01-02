@@ -14,6 +14,7 @@
 #include "command/CommandHistory.h"
 #include "command/type/EditBuildProfileCmd.h"
 #include "cook/GameConfig.h"
+#include "export/AssetStripping.h"
 #include "render/LightingTiers.h"
 #include "save/SaveGameStore.h"
 #include "render/shadow/ShadowTiers.h"
@@ -286,6 +287,29 @@ TEST(BuildProfileResolve, WithoutAProfileTheSnapshotIsTheProject) {
     EXPECT_EQ(snapshot.get(), &project);
     EXPECT_TRUE(warnings.empty());
     EXPECT_TRUE(error.empty());
+}
+
+// A texture only a profile's Shader Globals name ships with Referenced Only (red before: nothing named it, and it was left out)
+TEST(BuildProfileResolve, ATextureOfAProfilesShaderGlobalsShips) {
+    editor::test::ensureEngine();
+    jasperengine::test::TestTempDir dir("build-profile-globals");
+    Project project;
+    openProjectWithIcon(dir, project);
+    BuildProfile profile;
+    profile.name = "Demo";
+    profile.overrides["player.asset_stripping"] = "referenced_only";
+    const auto reason = [&]() {
+        std::vector<BuildWarning> warnings;
+        std::string error;
+        const std::shared_ptr<Project> settings = resolveBuildSettings(project, &profile, warnings, error);
+        EXPECT_NE(settings, nullptr) << error;
+        return settings ? AssetStrippingPlan::make(project, settings->settings().getAssetStripping()).leftOutReason("art/icon.png") : error;
+    };
+    EXPECT_EQ(reason(), "unreferenced");
+    profile.overrides["graphics.shader_globals"] = mcp::Json::array({{{"name", "_Icon"}, {"type", "texture2d"}, {"default", "art/icon.png"}}});
+    EXPECT_EQ(reason(), "");
+    EXPECT_TRUE(project.settings().getAssetStripping().alwaysInclude.empty()) << "the project's list is its own";
+    editor::test::closeProject(project);
 }
 
 TEST(BuildProfileResolve, TypedFieldsWriteThePlatformKeys) {

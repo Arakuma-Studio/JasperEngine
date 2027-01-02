@@ -144,9 +144,10 @@ std::set<std::string> editor::terrainSourcesOfScripts(const Project& project, co
 }
 
 bool editor::gatherTerrainSliceInputs(Project& project, const TerrainLayerArrays& arrays, const std::set<std::string>& scriptSources,
-                                      std::map<std::string, TextureCookInputs>& inputs, TerrainSliceCook& cook, std::string& error) {
+                                      std::map<std::string, TextureCookInputs>& inputs, TerrainSliceCook& cook, std::string& error,
+                                      const Project* settings) {
     cook = TerrainSliceCook();
-    if (!project.settings().isCompressTerrainLayers() || arrays.arrays.empty()) return true;
+    if (!(settings ? *settings : project).settings().isCompressTerrainLayers() || arrays.arrays.empty()) return true;
 
     const fs::path dir = project.getProjectInternalPath() / "cache" / "terrain-slices";
     std::error_code ec;
