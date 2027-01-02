@@ -612,13 +612,8 @@ TEST(AudioCook, AClipThatIsNotReadWholeIsNotCooked) {
     ModelCookCache cache;
     cache.open(temp / "cache", 1ull << 30);
 
-    // the hash for the cache's key reads it first, and well
-    int reads = 0;
-    setReadFaultInjector([&reads](const std::filesystem::path& path, uint64_t offset) {
-        if (path.filename() != "clip.wav") return false;
-        if (offset == 0) reads++;
-        return reads > 1;
-    });
+    // (the hash for the cache's key has its own reader: the cook's read fails alone)
+    setReadFaultInjector([](const std::filesystem::path& path, uint64_t) { return path.filename() == "clip.wav"; });
     std::vector<AudioCookItem> first = {item};
     AudioCookBatch::run(cache, first, 1, {}, {});
     setReadFaultInjector(nullptr);

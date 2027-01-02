@@ -110,9 +110,11 @@ TEST(PlayDataProfile, SnapshotSessionIsACopy) {
     EXPECT_EQ(project.getUserDataPath(), session) << "data:// is the session folder";
     EXPECT_EQ(editor::test::readText(session / "progress.json"), "{\"coins\": 1}");
     writeFile(session / "progress.json", "{\"coins\": 2}");
-    // a file of it that cannot be read whole: the snapshot of that name stays as it is
+    // a file of it that cannot be read whole (the snapshot's own can): the snapshot of that name stays as it is
     std::string warning;
-    setReadFaultInjector([](const fs::path& path, uint64_t) { return path.filename() == "progress.json"; });
+    setReadFaultInjector([](const fs::path& path, uint64_t) {
+        return path.filename() == "progress.json" && path.parent_path().filename() != "one_coin";
+    });
     EXPECT_FALSE(data.saveSnapshot(&project, "one_coin", error, warning));
     setReadFaultInjector(nullptr);
     EXPECT_NE(error.find("progress.json"), std::string::npos) << error;
