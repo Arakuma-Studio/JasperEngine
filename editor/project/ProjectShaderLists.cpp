@@ -153,6 +153,7 @@ std::string editor::Project::Impl::shaderListContext() const {
     text += PlayerRuntimes::editorVersion() + '\n';
     addFileStamp(text, FileUtils::pathToGenericUtf8(FileUtils::getExecutablePath()), FileUtils::getExecutablePath());
     text += std::to_string(static_cast<int>(facade().settings().getMobilePbrTier())) + '\n';
+    text += std::to_string(static_cast<int>(facade().settings().getLightMode())) + '\n';
     // Closed scenes must be reconsidered when the project's tier caps, effect switches
     // or thermal response change, even if neither the scene nor a script was edited.
     text += facade().settings().getDeviceSettings().toJson() + '\n';
@@ -510,6 +511,7 @@ void editor::ProjectShaders::collectBuildShaderKeys(std::set<ShaderKey>& keys, s
     }
     std::set<ShaderKey> given = keys;
     ShaderVariantCollector::addDirectionalOnlyTwins(given);
+    ShaderVariantCollector::addShadowTierTwins(given);
     std::set<ShaderKey> drawnAlone;
     std::set_difference(drawn.begin(), drawn.end(), given.begin(), given.end(), std::inserter(drawnAlone, drawnAlone.end()));
     if (onlyDrawn) {
@@ -538,6 +540,7 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
     }
     std::set<ShaderKey> given = keys;
     ShaderVariantCollector::addDirectionalOnlyTwins(given);
+    ShaderVariantCollector::addShadowTierTwins(given);
     // the shader warm-up list's variants (spec S32 R11): what Play used ships, even when no scene
     // records it (a material a script swaps in). Whatever Include in Builds says: Stop puts there
     // what it once wrote into the scene files (S98 REQ-27); the setting governs the replay at start
@@ -561,13 +564,21 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
     }
     // (a scene saved while its lights were all directional holds the 'Dlo' variants alone)
     ShaderVariantCollector::addDirectionalOnlyTwins(keys);
+    ShaderVariantCollector::addShadowTierTwins(keys);
+    // a scene of Quality Auto lists the High filters' variants for any platform of High: no backend's build
+    // has them when there is none (an export leaves them out per backend, Exporter::buildAndSaveShaders)
+    if (std::none_of(std::begin(impl->shadowTiers), std::end(impl->shadowTiers), ShadowTiers::usesHighFilters) && !buildAsksForHighShadows()) {
+        const auto isHigh = [](const ShaderKey& key) {
+            return ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && (key.properties & ShaderPool::getShadowsHQProperty());
+        };
+        std::erase_if(keys, isHigh);
+        if (onlyPlayed) std::erase_if(*onlyPlayed, isHigh);
+    }
     // a deleted fork's variants the additions or the warm-up list still name
     dropDeadForkKeys(keys, deadForks);
     if (onlyPlayed) dropDeadForkKeys(*onlyPlayed);
-    for (ShaderKey key : exclusions) {
-        keys.erase(ShaderPool::normalizeKey(key));
-        if (onlyPlayed) onlyPlayed->erase(ShaderPool::normalizeKey(key));
-    }
+    ShaderVariantCollector::removeExcluded(keys, exclusions);
+    if (onlyPlayed) ShaderVariantCollector::removeExcluded(*onlyPlayed, exclusions);
     return keys;
 }
 
@@ -627,6 +638,7 @@ void editor::ProjectShaders::addPlayShaderKeysToWarmup(const std::map<uint32_t, 
                 normalized.insert(ShaderPool::normalizeKey(key));
             }
             ShaderVariantCollector::addDirectionalOnlyTwins(normalized);
+            ShaderVariantCollector::addShadowTierTwins(normalized);
             for (ShaderKey key : normalized) {
                 candidates.erase(key);
             }

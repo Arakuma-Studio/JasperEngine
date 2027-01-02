@@ -990,7 +990,8 @@ is named by Project Settings `player.saved_data.save_folder` (the first desktop 
 the identifier, else the project's name): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`),
 Windows `%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (`SaveGame` slots and
 `UserSettings.xml` of the game's prebuilt builds are copied over once; other files they wrote
-are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
+are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB; all games
+of a site share it unless project.yaml's `webSaveFolder` ends in `._web`, as a new project's does).
 
 Web: files persist in IndexedDB. `File.writeText`, `Json.writeFile` and `File.remove` store
 within half a second (and when the tab is hidden); `System.syncFileSystem()` stores now.
@@ -1090,7 +1091,9 @@ for _, s in ipairs(SaveGame.list()) do Log.print(s.slot .. " " .. s.status) end
 ```
 
 - `write` encodes the value at once (later changes to the table are not saved) and a `read`
-  right after returns it, before it reaches the disk; `onComplete` runs in a later frame.
+  right after returns it, before it reaches the disk; `onComplete` runs in a later frame, and not at
+  all once the game has quit or Play has stopped (the save is written all the same). For a step that must
+  follow the last save, call `SaveGame.flush()` in `onApplicationQuit`: it returns when the save is written.
 - Many writes to one slot coalesce (one file write in flight, one waiting): saving every frame
   is safe, but save at checkpoints. App pause, quit and Play stop flush what is queued.
 - Big data: split it into namespaces (a write re-encodes only its namespace) or slots.

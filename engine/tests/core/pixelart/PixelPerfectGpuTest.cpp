@@ -1138,6 +1138,19 @@ TEST_F(PixelPerfectGpu, ProjectFixedResolution){
     Device::setFixedResolution(0, 0);
     EXPECT_EQ(cameraPass(), native);
 
+    // a view of another shape than the game's (an editor preview) gets the pixels of its own
+    for (const bool own : {false, true}){
+        Device::setFixedResolution(0, 180);
+        scene.setFixedResolutionSize(0, 180);
+        scene.setFixedResolutionEnabled(own);
+        unsigned int width = 0, height = 0;
+        TextureFilter filter = TextureFilter::NEAREST;
+        ASSERT_TRUE(scene.resolveFixedResolution(Rect(0.0f, 0.0f, 600.0f, 200.0f), width, height, filter));
+        EXPECT_EQ(std::make_pair(width, height), std::make_pair(540u, 180u)) << own;
+        ASSERT_TRUE(scene.resolveFixedResolution(width, height, filter));
+        EXPECT_EQ(std::make_pair(width, height), std::make_pair(320u, 180u)) << own;
+    }
+
     // more than a target may have, here and on a device with smaller textures: the project's and a
     // scene's own shrink alike, in the view's shape
     struct EndSimulation { ~EndSimulation(){ SokolSystem::simulateMaxTextureSize(0); } } endSimulation;

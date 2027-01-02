@@ -811,8 +811,9 @@ YAML::Node editor::Stream::encodeTerrainTreePrototype(const TerrainTreePrototype
     node["collisionRadius"] = prototype.collisionRadius;
     node["collisionHeight"] = prototype.collisionHeight;
     node["navObstacle"] = prototype.navObstacle;
-    if (!prototype.impostorAlbedo.empty()) node["impostorAlbedo"] = encodeTexture(prototype.impostorAlbedo);
-    if (!prototype.impostorNormal.empty()) node["impostorNormal"] = encodeTexture(prototype.impostorNormal);
+    // (a texture whose file could not be read is empty(), and keeps its path)
+    if (!prototype.impostorAlbedo.empty() || hasTexturePath(prototype.impostorAlbedo)) node["impostorAlbedo"] = encodeTexture(prototype.impostorAlbedo);
+    if (!prototype.impostorNormal.empty() || hasTexturePath(prototype.impostorNormal)) node["impostorNormal"] = encodeTexture(prototype.impostorNormal);
     if (prototype.impostorViews != 0) {
         node["impostorViews"] = prototype.impostorViews;
         node["impostorBoundsCenter"] = encodeVector3(prototype.impostorBoundsCenter);
@@ -911,7 +912,7 @@ YAML::Node editor::Stream::encodeTerrainComponent(const TerrainComponent& terrai
     node["enabled"] = terrain.enabled;
     node["heightMap"] = encodeTexture(terrain.heightMap);
     // only a terrain with holes says so: an old scene saves back byte-identical (T1 R81)
-    if (!terrain.holeMap.empty()) node["holeMap"] = encodeTexture(terrain.holeMap);
+    if (!terrain.holeMap.empty() || hasTexturePath(terrain.holeMap)) node["holeMap"] = encodeTexture(terrain.holeMap);
     if (terrain.allowRuntimeEdits) node["allowRuntimeEdits"] = true;
     YAML::Node blendMapsNode;
     for (const Texture& blendMap : terrain.blendMaps) {

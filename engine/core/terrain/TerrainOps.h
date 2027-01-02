@@ -174,6 +174,8 @@ namespace jasperengine::terraincore {
         int op = -1;
         std::string field;      // "ops[2].shape.radius"
         std::string message;
+        bool outside = false;   // only that the shape reaches no texel of the map
+        std::vector<TexelRect> leftOut;     // outside, as all it reaches are these tiles the store lacks (leftOutOf)
     };
 
     // §6 Table 2's codes, nothing else
@@ -191,6 +193,7 @@ namespace jasperengine::terraincore {
         int64_t clippedHigh = 0;
         int64_t filteredOut = 0;
         int64_t outside = 0;        // texels of the shape's bounding box past the map
+        std::vector<TexelRect> leftOut;     // what the shape reaches of the tiles the store lacks (leftOutOf)
         std::optional<uint32_t> seed;
 
         // cut_holes, fill_holes

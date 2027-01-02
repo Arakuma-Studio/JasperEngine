@@ -2383,6 +2383,14 @@ void editor::App::migrateAssetReferences(){
 }
 
 void editor::App::showAlert(){
+    drawAlert();
+    if (!alert.needShow && replacedAlert) {
+        alert = std::move(*replacedAlert);
+        replacedAlert.reset();
+    }
+}
+
+void editor::App::drawAlert(){
     if (alert.needShow && !alertPendingChoice.empty()) {
         // An MCP agent answered the alert (respond_dialog): press that button
         const std::string choice = std::move(alertPendingChoice);
@@ -2401,6 +2409,9 @@ void editor::App::showAlert(){
         return;
     }
     if (alert.needShow) {
+        EditorDialogInfo top;
+        alertWaits = alert.drawn && usersAlert() != 0 && EditorModal::topModal(top) && top.title != alert.title;
+        if (alertWaits) return;
         ImGui::OpenPopup((alert.title + "##AlertModal").c_str());
 
         ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
@@ -2411,6 +2422,7 @@ void editor::App::showAlert(){
                                 ImGuiWindowFlags_Modal;
 
         if (EditorModal::begin((alert.title + "##AlertModal").c_str(), nullptr, flags)) {
+            alert.drawn = true;
             // the last button is the one Escape stands for
             std::vector<std::string> labels;
             size_t initial = 0;
@@ -4583,6 +4595,7 @@ void editor::App::updateHubCreation() {
             models.collapseSingleRoot = true;
             project.models().setModelSettings(models);
             project.settings().applyNewProjectSaveLocation();
+            project.settings().applyNewProjectWebSaveFolder(done.name);
             project.saveProject();
             project.writeVersionControlMetadata();
             const std::filesystem::path start = done.dir / (done.info.startScene + ".scene");
@@ -4766,7 +4779,7 @@ bool editor::App::getOpenDialog(EditorDialogInfo& out) const {
     out = EditorDialogInfo();
     // it holds the main thread, so nothing below can change while it is open
     if (EditorFilePicker::info(out)) return true;
-    if (alert.needShow) {
+    if (alert.needShow && !alertWaits) {
         out.kind = "alert";
         out.title = alert.title;
         out.message = alert.message;
@@ -4778,6 +4791,7 @@ bool editor::App::getOpenDialog(EditorDialogInfo& out) const {
         switch (alert.type) {
             case AlertType::Info:
                 out.choices = {"ok"};
+                out.blocksEdits = usersAlert() == 0;
                 break;
             case AlertType::Confirm:
                 out.choices = {"yes", "no"};
@@ -5155,6 +5169,13 @@ void editor::App::engineRender(){
         if (sceneProject.playState == ScenePlayState::SAVING || sceneProject.playState == ScenePlayState::LOADING || sceneProject.playState == ScenePlayState::CANCELLING) continue;
 
         const bool isSelected = (sceneProject.id == selectedSceneId);
+
+        // Beside the Engine's frame a second view keeps shadow maps of its own, fitted to its camera, only
+        // while it is drawn: the Game view's preview while nothing plays, the Scene view in Play
+        RenderSystem& renderSystem = *sceneProject.scene->getSystem<RenderSystem>();
+        if (!gameWindow->wantsEditPass(sceneProject.id)) renderSystem.releaseViewShadows(GAME_VIEW_ID);
+        if (project.getPlaySessionSceneId() == NULL_PROJECT_SCENE || !sceneProject.isVisible || gameWindow->isMaximizedNow())
+            renderSystem.releaseViewShadows(SCENE_VIEW_ID);
 
         // The running game renders into the Game view's framebuffer, shown or not, and
         // the Scene view is a second, draw-only view of the same frame
@@ -6741,14 +6762,33 @@ void editor::App::importUnityParticles() {
     }
 }
 
+void editor::App::newAlert() {
+    std::vector<uint64_t> toolCalls = mcp::McpServer::get().runningCalls();
+    const bool usersIsOpen = alert.needShow && alert.toolCalls.empty() && alertPendingChoice.empty();
+    if (usersIsOpen && !toolCalls.empty() && !Platform::isHeadless()) replacedAlert = alert;
+    alert.needShow = true;
+    alert.serial = ++alertSerial;
+    alert.drawn = false;
+    alertWaits = false;
+    alert.toolCalls = std::move(toolCalls);
+    alertPendingChoice.clear();
+}
+
+bool editor::App::isAlertOfCall(uint64_t callSerial) const {
+    return alert.needShow && std::find(alert.toolCalls.begin(), alert.toolCalls.end(), callSerial) != alert.toolCalls.end();
+}
+
+uint64_t editor::App::usersAlert() const {
+    const bool users = alert.needShow && alert.type == AlertType::Info && alert.toolCalls.empty() && !Platform::isHeadless();
+    return users ? alert.serial : 0;
+}
+
 void editor::App::registerAlert(std::string title, std::string message) {
     registerAlert(title, message, "");
 }
 
 void editor::App::registerAlert(std::string title, std::string message, std::string note) {
-    alert.needShow = true;
-    alertSerial++;
-    alertPendingChoice.clear();
+    newAlert();
     alert.title = title;
     alert.message = message;
     alert.note = note;
@@ -6768,9 +6808,7 @@ void editor::App::registerOutsideAssetsAlert(const std::string& path) {
 }
 
 void editor::App::registerConfirmAlert(std::string title, std::string message, std::function<void()> onYes, std::function<void()> onNo) {
-    alert.needShow = true;
-    alertSerial++;
-    alertPendingChoice.clear();
+    newAlert();
     alert.title = title;
     alert.message = message;
     alert.note.clear();
@@ -6803,9 +6841,7 @@ void editor::App::registerCheckboxConfirmAlert(std::string title, std::string me
 }
 
 void editor::App::registerThreeButtonAlert(std::string title, std::string message, std::function<void()> onYes, std::function<void()> onNo, std::function<void()> onCancel) {
-    alert.needShow = true;
-    alertSerial++;
-    alertPendingChoice.clear();
+    newAlert();
     alert.title = title;
     alert.message = message;
     alert.note.clear();
@@ -7180,7 +7216,11 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     // v89: the built-in Lit's programs without the code of the Scene view's shadow debug views and baked
     //      Draw Modes (SHADING_VIEWS, a view variant of their own), under their existing keys; an older cache draws
     //      the same at a higher cost.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v89";
+    // v90: the shadowed Lit programs read the shadows before the material, under their existing keys; the
+    //      editor's views are one number in MESH bits 56-59, and bit 63 is the Low shadow tier ('Lim').
+    // v91: a lit program without shadows in a scene of one light has a variant of its own (MESH bit 63 without
+    //      'Shw', 'Lim'), whose light loops turn once; an older cache has the Low shadow tier's meaning alone.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v91";
 }
 
 void editor::App::pushTabNotificationStyle(){

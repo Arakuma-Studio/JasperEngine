@@ -20,9 +20,9 @@
 #include "component/Transform.h"
 #include "foliage/TreeDataFile.h"
 #include "jobs/JobSystem.h"
-#include "object/TerrainEdit.h"
 #include "subsystem/FoliageSystem.h"
 #include "subsystem/TerrainWorldRuntime.h"
+#include "terrain/EditorTerrainStore.h"
 #include "terrain/FoliageRules.h"
 #include "terrain/TerrainSurface.h"
 #include "terrain/TreeStore.h"
@@ -30,6 +30,7 @@
 #include "terrainworld/TerrainWorldFiles.h"
 #include "util/EntityClipboard.h"
 #include "util/FileUtils.h"
+#include "util/TerrainMapUtils.h"
 
 #include <algorithm>
 #include <atomic>
@@ -69,7 +70,7 @@ namespace {
         bool cancelled = false;
     };
 
-    bool readConvertMap(TerrainComponentStore& store, terraincore::MapId id, ConvertMap& out) {
+    bool readConvertMap(terraincore::TerrainMapStore& store, terraincore::MapId id, ConvertMap& out) {
         const terraincore::MapFormat format = store.format(id);
         if (!format.exists || format.bounds.empty()) return false;
         out.width = format.bounds.w;
@@ -227,24 +228,36 @@ namespace {
         }
     }
 
-    bool snapshotSource(Scene* scene, Entity source, ConvertSource& out, std::string& error) {
+    bool snapshotSource(Project* project, uint32_t sceneId, Scene* scene, Entity source, ConvertSource& out, std::string& error) {
         TerrainComponent& terrain = scene->getComponent<TerrainComponent>(source);
         out.size = terrain.terrainSize;
         out.maxHeight = terrain.maxHeight;
-        TerrainComponentStore store(scene, source, terrain);
+        EditorTerrainStore store(project, sceneId, scene, source, terrain);
         if (!readConvertMap(store, terraincore::MapId{terraincore::MapKind::Height, 0}, out.height)) {
             error = "the Terrain's Height Map is not loaded: open its scene and let it load, then convert again";
             return false;
         }
-        readConvertMap(store, terraincore::MapId{terraincore::MapKind::Hole, 0}, out.holes);
+        // a map the Terrain has and the World would not get is an error, not a World without it. A texture
+        // whose file failed to load says it is empty(): its path says the Terrain has a map there.
+        const auto readOrSay = [&](terraincore::MapId map, ConvertMap& read) {
+            const Texture* texture = terrainMapTexture(terrain, map);
+            if (readConvertMap(store, map, read) || !texture || (texture->empty() && texture->getPath(0).empty())) return true;
+            error = "the Terrain's map " + texture->getPath(0) + " could not be read";
+            return false;
+        };
+        if (!readOrSay(terraincore::MapId{terraincore::MapKind::Hole, 0}, out.holes)) return false;
         for (int m = 0; m < static_cast<int>(terrain.blendMaps.size()) && m < 3; m++) {
             ConvertMap map;
-            if (!readConvertMap(store, terraincore::MapId{terraincore::MapKind::Blend, m}, map)) break;
+            if (!readOrSay(terraincore::MapId{terraincore::MapKind::Blend, m}, map)) return false;
+            if (map.empty()) break;
             out.blend.push_back(std::move(map));
         }
         bool anyDensity = false;
         out.density.resize(terrain.foliageLayers.size());
-        for (int l = 0; l < static_cast<int>(terrain.foliageLayers.size()); l++) anyDensity = readConvertMap(store, terraincore::MapId{terraincore::MapKind::Density, l}, out.density[l]) || anyDensity;
+        for (int l = 0; l < static_cast<int>(terrain.foliageLayers.size()); l++) {
+            if (!readOrSay(terraincore::MapId{terraincore::MapKind::Density, l}, out.density[l])) return false;
+            anyDensity = anyDensity || !out.density[l].empty();
+        }
         if (!anyDensity) out.density.clear();
         if (FoliageSystem* foliage = scene->findSystem<FoliageSystem>().get()) {
             if (std::shared_ptr<const terraincore::TreeStore> trees = static_cast<const FoliageSystem*>(foliage)->getTreeStore(source)) {
@@ -267,14 +280,19 @@ namespace {
         SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
         Scene* scene = sceneProject ? sceneProject->scene : nullptr;
         if (!scene || !scene->isEntityCreated(source) || !scene->findComponent<TerrainComponent>(source)) {
-            result.error = "the Terrain was removed while it converted; nothing was changed";
+            result.error = "the Terrain was removed while it converted";
             return result;
         }
         terraincore::WorldManifest manifest;
         manifest.lattice = latticeOf(plan.world);
         manifest.maps = mapsOf(data);
         const fs::path folder = project->resolveAssetPath(FileUtils::pathFromUtf8(plan.world.assetPath));
-        if (!writeWorldFolder(folder, manifest, output.tiles, output.trees, result.error, &result.folder)) return result;
+        std::error_code ec;
+        const bool taken = fs::exists(folder, ec);
+        if (!writeWorldFolder(folder, manifest, output.tiles, output.trees, result.error, &result.folder)) {
+            result.left = !taken && fs::exists(folder, ec);
+            return result;
+        }
         FileUtils::reportWritten(folder);
 
         // copies: the commands below add entities and components, which move the arrays
@@ -287,7 +305,7 @@ namespace {
         CommandHistory* history = CommandHandle::get(sceneId);
         const size_t start = history->mark();
         auto fail = [&](const std::string& why) {
-            result.error = undoTerrainWorldCreate(*history, start, result.folder, why);
+            result.error = undoTerrainWorldEdit(*history, start, result.folder, why, &result.left);
             result.entity = NULL_ENTITY;
             return result;
         };
@@ -304,12 +322,7 @@ namespace {
         if (values["foliageLayers"] && values["foliageLayers"].IsSequence()) {
             for (size_t l = 0; l < values["foliageLayers"].size(); l++) values["foliageLayers"][l].remove("densityMap");
         }
-        auto clip = std::make_shared<ComponentClip>();
-        clip->project = EntityClipboard::projectKey(project);
-        clip->sceneId = sceneId;
-        clip->type = ComponentType::TerrainComponent;
-        clip->entity = source;
-        clip->value = values;
+        auto clip = EntityClipboard::valuesClip(project, sceneId, source, ComponentType::TerrainComponent, values);
         if (!history->addCommandNoMerge(new PropertyCmd<Vector3>(project, sceneId, entity, ComponentType::Transform, "position", position)) ||
             !history->addCommandNoMerge(new ComponentValuesCmd(project, sceneId, {entity}, ComponentType::TerrainComponent, clip)) ||
             (hasMaterial &&
@@ -342,7 +355,7 @@ std::string jasperengine::editor::freeTerrainWorldAssetPath(Project* project, co
     }
 }
 
-bool jasperengine::editor::planTerrainConversion(Scene* scene, Entity source, const TerrainConvertOptions& options, TerrainConvertPlan& plan,
+bool jasperengine::editor::planTerrainConversion(Project* project, Scene* scene, Entity source, const TerrainConvertOptions& options, TerrainConvertPlan& plan,
                                                  std::string& error) {
     TerrainComponent* terrain = scene ? scene->findComponent<TerrainComponent>(source) : nullptr;
     const Transform* transform = scene ? scene->findComponent<Transform>(source) : nullptr;
@@ -364,11 +377,18 @@ bool jasperengine::editor::planTerrainConversion(Scene* scene, Entity source, co
         error = "the Terrain needs a Size and a Max Height above 0";
         return false;
     }
-    TerrainComponentStore store(scene, source, *terrain);
-    const terraincore::MapFormat height = store.format(terraincore::MapId{terraincore::MapKind::Height, 0});
+    terraincore::MapFormat height = TerrainComponentStore(scene, source, *terrain).format(terraincore::MapId{terraincore::MapKind::Height, 0});
     if (!height.exists || height.bounds.empty()) {
         error = "the Terrain's Height Map is not loaded: open its scene and let it load, then convert again";
         return false;
+    }
+
+    // the size the conversion reads: an image's own, where its Max Size loads it smaller (every frame of the
+    // dialog asks, so only its header)
+    int fileWidth = 0, fileHeight = 0;
+    if (TerrainMapUtils::assignedImageSize(project, terrain->heightMap, fileWidth, fileHeight)) {
+        height.bounds.w = fileWidth;
+        height.bounds.h = fileHeight;
     }
 
     TerrainWorldSettings& world = plan.world;
@@ -402,10 +422,10 @@ TerrainConvertResult jasperengine::editor::convertTerrainNow(Project* project, u
     SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
     Scene* scene = sceneProject ? sceneProject->scene : nullptr;
     TerrainConvertPlan plan;
-    if (!planTerrainConversion(scene, source, options, plan, result.error)) return result;
+    if (!planTerrainConversion(project, scene, source, options, plan, result.error)) return result;
     plan.world.assetPath = options.assetPath.empty() ? freeTerrainWorldAssetPath(project, plan.world.name) : options.assetPath;
     ConvertSource data;
-    if (!snapshotSource(scene, source, data, result.error)) return result;
+    if (!snapshotSource(project, sceneId, scene, source, data, result.error)) return result;
     ConvertOutput output;
     const std::atomic<bool> never{false};
     buildConvertedTiles(data, plan.world, never, output);
@@ -419,7 +439,8 @@ std::function<void()> jasperengine::editor::convertTerrainLater(Project* project
     Scene* scene = sceneProject ? sceneProject->scene : nullptr;
     auto plan = std::make_shared<TerrainConvertPlan>();
     auto data = std::make_shared<ConvertSource>();
-    if (!planTerrainConversion(scene, source, options, *plan, failed.error) || !snapshotSource(scene, source, *data, failed.error)) {
+    if (!planTerrainConversion(project, scene, source, options, *plan, failed.error) ||
+        !snapshotSource(project, sceneId, scene, source, *data, failed.error)) {
         done(failed);
         return []() {};
     }
@@ -435,7 +456,7 @@ std::function<void()> jasperengine::editor::convertTerrainLater(Project* project
             TerrainConvertResult result;
             if (cancel->load() || output->cancelled) {
                 result.cancelled = true;
-                result.error = "the conversion was cancelled; nothing was changed";
+                result.error = "the conversion was cancelled";
             } else {
                 result = finishConversion(project, sceneId, source, *plan, *data, *output);
             }

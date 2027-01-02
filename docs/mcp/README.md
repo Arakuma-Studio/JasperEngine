@@ -240,7 +240,8 @@ Agents edit code with their own tools, not through MCP file tools:
   plays are listed as `deferred` and picked up when play stops. Files the MCP tools write
   themselves are not reported. `.scene`, `.prefab`, `project.yaml` and the terrain maps the
   terrain tools write are not picked up: edit them with the tools (an open scene changed on
-  disk is never reloaded on its own). `sync_files` forces a full rescan (`wait`,
+  disk is never reloaded on its own: until `open_scene` takes the file, `next` of every result
+  from that scene says it is the older copy). `sync_files` forces a full rescan (`wait`,
   `rebuild_models`, `auto_refresh`); `editor_status.file_watcher` shows the watcher and the
   reloads, `editor_status.auto_sync` the pick-up's source, size and cost.
 - Validate without playing: `check_script`, `check_shader`, `compile_scripts`, or

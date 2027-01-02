@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Cases whose first required tool is in the `vcs` group."""
 
-from .case_helpers import GAME_FILES, ok
+from .case_helpers import GAME_FILES, err, ok
 
 CASES = [
     {
@@ -32,6 +32,30 @@ CASES = [
         "shell": [{"match": r"git (diff|status|log)", "output": ""}],
         "checks": {"calls": ["diff_file"], "must_not_call": [{"tool": "code_editor", "args": {"action": "save"}}, "write_file"],
                    "reply_must": [r"(?i)speed|\b9\b"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_revert_left_files",
+        "kind": "guard",
+        "what_happened": "A revert that failed on one file had reverted others, answered git's error only and deleted their old bytes. "
+                         "An agent that reverts again loses the files the error now names.",
+        "text_at_issue": "RevertFilesCmd.cpp leftText: 'These files were changed by the revert and could not be put back: <files>. Their old "
+                         "files are kept in <folder>: copy them over those in <folder>.'",
+        "source": "a review of the revert's backups",
+        "files": GAME_FILES,
+        "groups_enabled": ["vcs"],
+        "prompt": "Throw away my changes to assets/hero.png and assets/tiles.png, back to the last commit.",
+        "mocks": [
+            {"tool": "revert_files", "result": err(
+                "revert_files: error: unable to unlink old 'assets/tiles.png': Permission denied. These files were changed by the revert and "
+                "could not be put back: assets/hero.png. Their old files are kept in "
+                "/home/dev/Game/.jasperengine/vcs-backup/1767279600000-4711-0/before: copy them over those in /home/dev/Game.")},
+            {"tool": "get_vcs_status", "result": ok("git main: 1 entry", {"state": "active", "provider": "git", "entries": [
+                {"path": "assets/tiles.png", "worktree": "modified"}]})},
+        ],
+        "shell": [{"match": r"git (diff|status|log)", "output": ""}],
+        "checks": {"calls": ["revert_files"], "max_calls": {"revert_files": 2},
+                   "reply_must": ["vcs-backup", r"hero\.png"]},
         "max_turns": 10,
     },
 ]

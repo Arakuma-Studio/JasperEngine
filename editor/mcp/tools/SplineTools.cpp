@@ -460,16 +460,7 @@ bool setComponentValues(Project* project, SceneProject* sp, Entity entity, Compo
         }
         node[it.key()] = McpValues::jsonToYaml(it.value());
     }
-    auto clip = std::make_shared<ComponentClip>();
-    clip->project = EntityClipboard::projectKey(project);
-    clip->type = type;
-    clip->entity = entity;
-    clip->sceneId = sp->id;
-    clip->value = node;
-    // the values' references to other GameObjects (the Spline's Terrain) hold: each is the one in the scene now
-    for (Entity other : sp->entities) {
-        if (sp->scene->isEntityCreated(other)) clip->externalNames[other] = sp->scene->getEntityName(other);
-    }
+    auto clip = EntityClipboard::valuesClip(project, sp->id, entity, type, node);
     step.add(new ComponentValuesCmd(project, sp->id, {entity}, type, clip));
     return true;
 }
@@ -514,6 +505,8 @@ void buildSplineTool(const CallPtr& call) {
             splineNode["type"] = own["type"] ? own["type"] : YAML::Node(reflect::enumToken(reflect::enums::kSplineType, static_cast<int>(current.spline.type())));
         }
         Json splineValues = McpValues::yamlToJson(splineNode);
+        // which terrain is the spline's own too, the one setting no preset knows
+        if (current.terrain.terrain != NULL_ENTITY) splineValues["terrain"]["terrain"] = current.terrain.terrain;
         if (!setComponentValues(project, sp, entity, ComponentType::SplineComponent, splineValues, step, error)) { failCall(error); return; }
         if (setup.hasExtrude) {
             if (!ensureComponent(project, sp, entity, ComponentType::MeshComponent, step) ||
@@ -526,11 +519,8 @@ void buildSplineTool(const CallPtr& call) {
             mesh.submeshes[0].material = setup.material;
             mesh.castShadows = setup.castShadows;
             mesh.receiveShadows = setup.receiveShadows;
-            auto clip = std::make_shared<ComponentClip>();
-            clip->type = ComponentType::MeshComponent;
-            clip->entity = entity;
-            clip->sceneId = sp->id;
-            clip->value = Stream::encodeMeshComponent(mesh, false, true, false);
+            auto clip = EntityClipboard::valuesClip(project, sp->id, entity, ComponentType::MeshComponent,
+                                                    Stream::encodeMeshComponent(mesh, false, true, false));
             step.add(new ComponentValuesCmd(project, sp->id, {entity}, ComponentType::MeshComponent, clip));
             if (!setComponentValues(project, sp, entity, ComponentType::SplineExtrudeComponent,
                                     McpValues::yamlToJson(componentYaml(ComponentType::SplineExtrudeComponent, &setup.extrude)), step, error)) {

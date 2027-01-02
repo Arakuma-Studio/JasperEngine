@@ -433,15 +433,15 @@ std::string describeBindings(const ShaderData& data){
     return out;
 }
 
-// scene-rendering-controls R29, D8: the material channel Draw Modes' view of a variant ('Mcv', the
-// channel in 56-59) compiles on every backend with its base's bindings (RenderSystem draws it on the
+// scene-rendering-controls R29, D8: the material channel Draw Modes' view of a variant (the
+// editor view's number in 56-59) compiles on every backend with its base's bindings (RenderSystem draws it on the
 // base's pipeline bindings); the built-in Lit writes the channel, a library shader the stand-in
 TEST_F(ShaderVariantTest, MaterialChannelViewKeepsTheBaseBindings){
     ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
-    EXPECT_EQ(ShaderPool::getMaterialChannelViewProperties(8), shaderPropertyBit(63) | (uint64_t(8) << 56));
+    EXPECT_EQ(ShaderPool::getMaterialChannelViewProperties(8), uint64_t(14) << 56);
     EXPECT_EQ(ShaderPool::getMaterialChannel(ShaderPool::getMaterialChannelViewProperties(7)), 7);
     EXPECT_EQ(ShaderPool::getMaterialChannel(ShaderPool::getVertexColorViewProperties(4)), -1) << "the Vertex Color view is not one";
-    EXPECT_EQ(ShaderPool::getShaderPropertyName(ShaderType::MESH, 63, true), "Mcv");
+    EXPECT_EQ(ShaderPool::getVertexColorView(ShaderPool::getMaterialChannelViewProperties(7)), -1);
 
     const std::string library = "library:sprite";
     const CustomShaderSources sources = ShaderVariantCompiler::resolveCustomShaderSources(library,

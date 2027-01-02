@@ -96,6 +96,7 @@
 #include "util/Color.h"
 #include "imgui_internal.h"
 #include "asset/ExcludedFolders.h"
+#include "project/PlatformDefaultValues.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
@@ -1336,10 +1337,6 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_uiScale = project->settings().getUIScale();
     m_textureStrategyIndex = findTextureStrategyIndex(project->settings().getTextureStrategy());
     m_vsyncEnabled = project->settings().isVSyncEnabled();
-    for (int i = 0; i < 3; i++) {
-        m_atmosphereQuality[i] = (int)project->settings().getAtmosphereQuality()[i];
-        m_foliageQuality[i] = (int)project->settings().getFoliageQuality()[i];
-    }
     for (int i = 0; i < 3; i++)
         m_foliageDistanceScale[i] = project->settings().getFoliageDistanceScale()[i];
     m_textureSettings = project->settings().getTextureSettings();
@@ -1347,13 +1344,8 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_playerLogging = project->settings().getPlayerLogging();
     m_playerCrash = project->settings().getPlayerCrash();
     m_htmlUiMsaaIndex = findHtmlUiMsaaIndex(project->settings().getHtmlUiMsaaSamples());
-    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
-        m_shadowTiers[platform] = static_cast<int>(project->settings().getShadowTier(platform));
+    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++)
         m_shadowMemoryMiB[platform] = project->settings().getShadowMemoryMiB(platform);
-    }
-    for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
-        m_terrainTiers[platform] = static_cast<int>(project->settings().getTerrainQualityTier(platform));
-    }
     m_shipAllTerrainTiers = project->settings().isShipAllTerrainTiers();
     m_compressTerrainLayers = project->settings().isCompressTerrainLayers();
     m_windowModeIndex = findWindowModeIndex(project->settings().getWindowMode());
@@ -1411,7 +1403,6 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_vfxReduceFlashing = project->settings().getVfxReduceFlashing();
     m_runtimeShadersEnabled = project->shaders().isRuntimeShadersEnabled();
     m_dynamicBatching = project->settings().isDynamicBatching();
-    m_mobilePbrTierIndex = findMobilePbrTierIndex(project->settings().getMobilePbrTier());
     m_lightModeIndex = static_cast<int>(project->settings().getLightMode());
 
     const PresentationSettings& presentation = project->settings().getPresentationSettings();
@@ -1527,6 +1518,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_deviceSettings = project->settings().getDeviceSettings();
     m_navigation = project->settings().getNavigationSettings();
     m_titleArt = project->settings().getTitleArtSettings();
+    syncPlatformDefaults();
     m_localization = project->settings().getLocalizationSettings();
     m_dialogue = project->settings().getDialogueSettings();
     m_localizationInput[0] = '\0';
@@ -1624,7 +1616,27 @@ void ProjectSettingsWindow::show() {
         m_globalsEdit.cancel();
 }
 
+void ProjectSettingsWindow::syncPlatformDefaults() {
+    const PlatformDefaultValues values = PlatformDefaultValues::of(*m_project);
+    m_platformDefaults = values.mode;
+    for (int i = 0; i < 3; i++) {
+        m_atmosphereQuality[i] = (int)values.atmosphereQuality[i];
+        m_foliageQuality[i] = (int)values.foliageQuality[i];
+    }
+    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
+        m_shadowTiers[platform] = static_cast<int>(values.shadowTiers[platform]);
+    }
+    for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
+        m_terrainTiers[platform] = static_cast<int>(values.terrainQuality[platform]);
+    }
+    m_mobilePbrTierIndex = findMobilePbrTierIndex(values.mobilePbrTier);
+    m_titleArt.realtime3DQuality = values.realtime3DQuality;
+    m_titleArt.effectsQuality = values.titleEffects;
+}
+
 void ProjectSettingsWindow::drawSettings() {
+    // undone, or set by an agent, while the dialog is open: OK must not write the old values back
+    if (m_project->settings().getPlatformDefaults() != m_platformDefaults) syncPlatformDefaults();
     // the Input page's Listen takes Escape: it must not close the dialog in the frame it ends
     const bool listening = m_inputListen.action >= 0;
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -2720,7 +2732,7 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
             if (settingsui::beginRow("graphics.html_ui_msaa_samples")) {
                 drawComboSetting("HTML UI MSAA", "##HtmlUiMsaa", htmlUiMsaaNames, htmlUiMsaaCount, m_htmlUiMsaaIndex, findHtmlUiMsaaIndex(ProjectSettings::defaultHtmlUiMsaaSamples),
                     "Multisampling of the HTML/CSS UI documents: smoother rounded corners, thin borders and rotated edges. "
-                    "Auto: 1 sample on phones and the web, 4 on desktop. A scene's Anti-aliasing (MSAA) replaces it for its documents. "
+                    "Auto: 1 sample; with Platform Defaults (Quality) Per Platform, 4 on desktop. A scene's Anti-aliasing (MSAA) replaces it for its documents. "
                     "Devices without MSAA draw them without it.");
             }
             {
@@ -2770,7 +2782,7 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
 
         if (settingsSection("Rendering")) {
             if (settingsui::beginRow("graphics.mobile_pbr_tier")) {
-                drawComboSetting("Mobile PBR Tier", "##MobilePbrTier", mobilePbrTierNames, 2, m_mobilePbrTierIndex, findMobilePbrTierIndex(ProjectSettings::defaultMobilePbrTier),
+                drawComboSetting("Mobile PBR Tier", "##MobilePbrTier", mobilePbrTierNames, 2, m_mobilePbrTierIndex, findMobilePbrTierIndex(PlatformDefaultValues::defaults(m_project->settings().getPlatformDefaults()).mobilePbrTier),
                     "Android, iOS and HTML5 exports with Reduced leave out iridescence, anisotropy direction maps and clear coat normal maps "
                     "of the built-in Lit's extended lobes (fewer and lighter shader variants). Desktop exports and the editor draw everything.");
             }
@@ -2787,7 +2799,7 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
             if (settingsui::beginRow("particles.world_budget")) {
                 drawIntSetting("World Particle Budget", "##ParticleWorldBudget", m_particleWorldBudget, 0, 0,
                     "The most particles alive at once in a scene, sub-emitter children included: past it, effects of lower priority "
-                    "and smaller on screen emit less. 0 keeps the platform's default (262,144 on desktop, 131,072 on the web, 65,536 on mobile).");
+                    "and smaller on screen emit less. 0 keeps the default: 65,536; with Platform Defaults (Quality) Per Platform 262,144 on desktop and 131,072 on the web.");
             }
 
             // automatic GPU instancing (S55)
@@ -3155,7 +3167,26 @@ void ProjectSettingsWindow::drawQualitySettings() {
                 "macOS Metal exports remain synchronized.");
         }
 
+        // applied at once, one undo step of the project: it moves the values of the rows below
+        if (settingsui::beginRow("quality.platform_defaults")) {
+            static const char* const modes[] = {"Per Platform", "Equal"};
+            const int current = static_cast<int>(m_project->settings().getPlatformDefaults());
+            int selected = current;
+            drawComboSetting("Platform Defaults", "##PlatformDefaults", modes, 2, selected, static_cast<int>(PlatformDefaultsMode::EQUAL),
+                "What a quality setting nobody set is worth. Equal: the same value on every platform, chosen with phones in mind, so the game "
+                "looks on a phone as it does here. It asks more of phones and browsers than Per Platform (three shadow cascades instead of "
+                "two on a phone, every material effect) and less of computers. Per Platform: phones and the web draw less, as in projects from before this setting. "
+                "A value you set yourself stays in both. Memory limits stay per platform: Window > General > Device Preview lists them. No phone was measured: try the game on the weakest one it has to run on.");
+            if (selected != current) {
+                auto* command = new PlatformDefaultsCmd(m_project, static_cast<PlatformDefaultsMode>(selected));
+                command->setNoMerge();
+                m_project->getProjectCommandHistory()->addCommand(command);
+                syncPlatformDefaults();
+            }
+        }
+
         settingsui::platformTabs(m_deviceTierGroup);
+        const PlatformDefaultValues unset = PlatformDefaultValues::defaults(m_project->settings().getPlatformDefaults());
         // the tiers of volumetric fog and clouds (docs/mcp/guide/atmosphere.md)
         static const char* const qualityNames[] = {"Off", "Low", "Medium", "High"};
         static const char* const rows[3] = {"Atmosphere Quality (Desktop)", "Atmosphere Quality (Mobile)", "Atmosphere Quality (Web)"};
@@ -3168,7 +3199,7 @@ void ProjectSettingsWindow::drawQualitySettings() {
         static const char* const keys[3] = {"quality.atmosphere_quality_desktop", "quality.atmosphere_quality_mobile", "quality.atmosphere_quality_web"};
         for (int i = 0; i < 3; i++) {
             if (!settingsui::beginRow(keys[i])) continue;
-            drawComboSetting(rows[i], ids[i], qualityNames, 4, m_atmosphereQuality[i], (int)ProjectSettings::defaultAtmosphereQuality[i], tooltips[i]);
+            drawComboSetting(rows[i], ids[i], qualityNames, 4, m_atmosphereQuality[i], (int)unset.atmosphereQuality[i], tooltips[i]);
         }
 
         // what foliage scales and caps (docs/mcp/guide/terrain.md); never written to a Terrain
@@ -3179,7 +3210,7 @@ void ProjectSettingsWindow::drawQualitySettings() {
         const char* const qualityTooltip = "Detail density and fade scales, caps on visible details, trees and draws, detail shadows and impostor blending, per platform group.";
         for (int i = 0; i < 3; i++) {
             if (!settingsui::beginRow(qualityKeys[i])) continue;
-            drawComboSetting(qualityRows[i], qualityIds[i], foliageNames, 3, m_foliageQuality[i], (int)ProjectSettings::defaultFoliageQuality[i], qualityTooltip);
+            drawComboSetting(qualityRows[i], qualityIds[i], foliageNames, 3, m_foliageQuality[i], (int)unset.foliageQuality[i], qualityTooltip);
         }
         // the scale of every terrain foliage layer's draw distances (Unity's
         // QualitySettings.terrainDetailDistanceFactor; docs/rendering/instancing.md)
@@ -3542,6 +3573,214 @@ namespace {
 
 }
 
+namespace {
+
+    // A text field over a std::string (grows with the text)
+    int growString(ImGuiInputTextCallbackData* data) {
+        if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
+            auto* text = static_cast<std::string*>(data->UserData);
+            text->resize(static_cast<size_t>(data->BufTextLen));
+            data->Buf = text->data();
+        }
+        return 0;
+    }
+
+    bool inputString(const char* id, std::string& text, const char* hint = nullptr) {
+        if (hint) return ImGui::InputTextWithHint(id, hint, text.data(), text.capacity() + 1, ImGuiInputTextFlags_CallbackResize, growString, &text);
+        return ImGui::InputText(id, text.data(), text.capacity() + 1, ImGuiInputTextFlags_CallbackResize, growString, &text);
+    }
+
+}
+
+// Quality > Device Detection: which devices get which tier
+void ProjectSettingsWindow::drawDeviceDetectionSettings() {
+    if (!settingsSection("Device Detection")) return;
+    const char* const rulesKey = "quality.device_detection.rules";
+    DeviceDetectionSettings& detection = m_deviceSettings.detection;
+    const DeviceDetectionSettings defaults;
+    const DeviceDetection& machine = Device::getDetection();
+    static const char* const tierLabels[] = {"Low", "Medium", "High", "Ultra"};
+    static const char* const platformLabels[] = {"Any", "Android", "Apple", "PC", "Web"};
+    const auto range = [](const char* id, int& from, int& to, int most) {
+        const float dash = ImGui::CalcTextSize("to").x + ImGui::GetStyle().ItemSpacing.x * 2.0f;
+        const float width = std::max(ImGui::GetFontSize() * 2.0f, (ImGui::GetContentRegionAvail().x - dash) * 0.5f);
+        ImGui::PushID(id);
+        ImGui::SetNextItemWidth(width);
+        ImGui::InputInt("##From", &from, 0, 0);
+        ImGui::SameLine();
+        ImGui::TextUnformatted("to");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputInt("##To", &to, 0, 0);
+        ImGui::PopID();
+        from = std::clamp(from, 0, most);
+        to = std::clamp(to, 0, most);
+    };
+    const char* const memoryHelp =
+        "Memory as the device reports it to the game, less than its box says: a phone sold with 4 GB reports about 3600 MB. "
+        "Firefox and Safari report none, and a range holds for no device that does not say.";
+
+    if (settingsui::beginRow(rulesKey)) {
+        if (projectBeginSettingsRow("Rules", detection.rules != defaults.rules, "Remove every rule")) detection.rules.clear();
+        if (ImGui::Button(ICON_FA_PLUS " Add Rule")) detection.rules.emplace_back();
+        UIProbe::item("quality.device_detection.add_rule");
+        endSettingsRow("The first rule that holds for a device picks its tier, before the engine's own list of GPUs. Forced Tier and "
+                       "Device.setTier still win.");
+        settingsui::subRow("");
+        if (m_deviceSettings.sameQualityCuts(DeviceSettings())) {
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextDisabled("A tier changes nothing until its cells are filled:");
+            ImGui::PopTextWrapPos();
+            settingsui::sameLineForButton("Device Tiers");
+        } else {
+            ImGui::TextDisabled("What a tier changes:");
+            settingsui::sameLineForButton("Device Tiers");
+        }
+        if (ImGui::SmallButton("Device Tiers##ShowTiers")) settingsui::requestReveal("quality.device_preset");
+    }
+
+    int remove = -1, duplicate = -1, up = -1, down = -1;
+    for (int i = 0; i < (int)detection.rules.size(); i++) {
+        if (!settingsui::beginRow(rulesKey)) break;
+        DeviceTierRule& rule = detection.rules[(size_t)i];
+        ImGui::PushID(i);
+        projectBeginSettingsRow(("Rule " + std::to_string(i + 1)).c_str());
+        const float button = ImGui::GetFrameHeight();
+        const auto tool = [button](const char* icon, const char* tip, bool enabled) {
+            ImGui::BeginDisabled(!enabled);
+            const bool pressed = ImGui::Button(icon, ImVec2(button, 0));
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("%s", tip);
+            ImGui::SameLine();
+            return pressed;
+        };
+        if (tool(ICON_FA_ARROW_UP, "Move up", i > 0)) up = i;
+        if (tool(ICON_FA_ARROW_DOWN, "Move down", i + 1 < (int)detection.rules.size())) down = i;
+        if (tool(ICON_FA_CLONE, "Duplicate", true)) duplicate = i;
+        if (tool(ICON_FA_TRASH, "Remove", true)) remove = i;
+        ImGui::NewLine();
+        std::string error;
+        const bool valid = rule.validate(error);
+        const int shadow = detection.shadowedBy((size_t)i);
+        ImGui::PushTextWrapPos(0.0f);
+        if (!valid)
+            ImGui::TextColored(Theme::Colors::ErrorText, "Skipped: %s", error.c_str());
+        else if (shadow >= 0)
+            ImGui::TextColored(Theme::Colors::WarningText, "Never used: rule %d already takes every device of it", shadow + 1);
+        else
+            ImGui::TextDisabled("%s: %s", rule.describe().c_str(), DeviceNames::tierLabel(rule.tier));
+        ImGui::PopTextWrapPos();
+        if (rule.unreadable.empty()) {
+            settingsui::subRow("Platform");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            int platform = (int)rule.platform;
+            if (textfit::combo("##Platform", &platform, platformLabels, IM_ARRAYSIZE(platformLabels))) rule.platform = (DeviceRulePlatform)platform;
+            ImGui::SetItemTooltip("Apple is iOS and macOS, PC is Windows and Linux.");
+            settingsui::subRow("GPU");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            inputString("##Gpu", rule.gpu, "any, or: adreno 6[0-3]\\d, mali g57");
+            ImGui::SetItemTooltip("Names, separated by commas, as whole words of the GPU's name. \\d is any digit, [0-3] one from 0 to 3, "
+                                  ". any character. Upper case, (TM) and dashes do not matter.");
+            settingsui::subRow("Vendor");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##Vendor", rule.vendor.empty() ? "Any" : rule.vendor.c_str())) {
+                if (ImGui::Selectable("Any", rule.vendor.empty())) rule.vendor.clear();
+                for (const std::string& vendor : GpuTierDatabase::builtIn().getVendorNames())
+                    if (ImGui::Selectable(vendor.c_str(), rule.vendor == vendor)) rule.vendor = vendor;
+                ImGui::EndCombo();
+            }
+            settingsui::subRow("Memory (MB)");
+            range("Memory", rule.memoryFromMB, rule.memoryToMB, DeviceRules::MAX_MEMORY_MB);
+            ImGui::SetItemTooltip("Both included; 0 is no limit. %s This machine: %d MB.", memoryHelp, machine.profile.memoryMB);
+            settingsui::subRow("CPU Cores");
+            range("Cores", rule.coresFrom, rule.coresTo, DeviceRules::MAX_CORES);
+            ImGui::SetItemTooltip("Both included; 0 is no limit. This machine: %d.", machine.profile.cores);
+            settingsui::subRow("Tier");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            int tier = (int)rule.tier;
+            if (textfit::combo("##Tier", &tier, tierLabels, DEVICE_TIER_COUNT)) rule.tier = (DeviceTier)tier;
+        }
+        ImGui::PopID();
+    }
+    if (remove >= 0) {
+        detection.rules.erase(detection.rules.begin() + remove);
+    } else if (duplicate >= 0) {
+        const DeviceTierRule copy = detection.rules[(size_t)duplicate];
+        detection.rules.insert(detection.rules.begin() + duplicate + 1, copy);
+    } else if (up > 0) {
+        std::swap(detection.rules[(size_t)up], detection.rules[(size_t)up - 1]);
+    } else if (down >= 0) {
+        std::swap(detection.rules[(size_t)down], detection.rules[(size_t)down + 1]);
+    }
+
+    // a device tried on the rules above, as they are now
+    if (settingsui::beginRow(rulesKey)) {
+        DetectionTest& test = m_detectionTest;
+        if (!test.typed) {
+            const std::string own = Device::databasePlatform(machine.profile.platform);
+            DeviceRulePlatform platform = DeviceRulePlatform::PC;
+            DeviceRules::platformFromName(own, platform);
+            test = {false, machine.profile.gpuName, (int)platform, machine.profile.memoryMB, machine.profile.cores};
+        }
+        if (projectBeginSettingsRow("Test", test.typed, "This machine")) test.typed = false;
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        bool typed = inputString("##TestGpu", test.gpu, "GPU name");
+        endSettingsRow("The tier a device gets from the rules above, before OK. It starts with what this machine reports.");
+        settingsui::subRow("Test Platform");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        int platform = test.platform - 1;
+        if (textfit::combo("##TestPlatform", &platform, platformLabels + 1, IM_ARRAYSIZE(platformLabels) - 1)) {
+            test.platform = platform + 1;
+            typed = true;
+        }
+        settingsui::subRow("Test Memory (MB)");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        typed = ImGui::InputInt("##TestMemory", &test.memoryMB, 0, 0) || typed;
+        test.memoryMB = std::clamp(test.memoryMB, 0, DeviceRules::MAX_MEMORY_MB);
+        ImGui::SetItemTooltip("%s 0: it reports none.", memoryHelp);
+        settingsui::subRow("Test CPU Cores");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        typed = ImGui::InputInt("##TestCores", &test.cores, 0, 0) || typed;
+        test.cores = std::clamp(test.cores, 0, DeviceRules::MAX_CORES);
+        test.typed = test.typed || typed;
+        settingsui::subRow("Test Result");
+        const DeviceDetection result = Device::detectTier(Device::specsOf(test.gpu, (DeviceRulePlatform)test.platform, test.memoryMB, test.cores),
+                                                          GpuTierDatabase::builtIn(), detection);
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(result.reason.c_str());
+        ImGui::PopTextWrapPos();
+    }
+
+    // the GPUs neither the rules nor the engine's list know
+    const struct { const char* key; const char* label; int DeviceTierThresholds::* field; int most; const char* help; } numbers[] = {
+        {"mobile_low_mb", "Unknown Phone: Low Under (MB)", &DeviceTierThresholds::mobileLowMB, DeviceRules::MAX_MEMORY_MB,
+         "A phone or tablet whose GPU nothing above knows is Low with less memory than this."},
+        {"mobile_medium_mb", "Unknown Phone: Medium Under (MB)", &DeviceTierThresholds::mobileMediumMB, DeviceRules::MAX_MEMORY_MB,
+         "Medium with less memory than this, High from it on."},
+        {"web_low_mb", "Unknown Web GPU: Low Under (MB)", &DeviceTierThresholds::webLowMB, DeviceRules::MAX_MEMORY_MB,
+         "In a browser that reports the memory (it rounds it, and never says more than 8192), Low with less than this; else Medium."},
+        {"desktop_medium_cores", "Unknown PC: Medium Up To (Cores)", &DeviceTierThresholds::desktopMediumCores, DeviceRules::MAX_CORES,
+         "A computer whose GPU nothing above knows is Medium with this many cores or fewer, High with more."}};
+    DeviceTierThresholds& at = detection.thresholds;
+    for (const auto& number : numbers) {
+        if (!settingsui::beginRow((std::string("quality.device_detection.thresholds.") + number.key).c_str())) continue;
+        int& value = at.*number.field;
+        if (projectBeginSettingsRow(number.label, value != defaults.thresholds.*number.field)) value = defaults.thresholds.*number.field;
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        ImGui::InputInt((std::string("##") + number.key).c_str(), &value, 0, 0);
+        value = std::clamp(value, 0, number.most);
+        endSettingsRow(number.most == DeviceRules::MAX_CORES ? number.help : (std::string(number.help) + " " + memoryHelp).c_str());
+    }
+    if (settingsui::beginRow("quality.device_detection.thresholds.mobile_unknown")) {
+        if (projectBeginSettingsRow("Unknown Phone: No Memory Reported", at.mobileUnknown != defaults.thresholds.mobileUnknown))
+            at.mobileUnknown = defaults.thresholds.mobileUnknown;
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        int tier = (int)at.mobileUnknown;
+        if (textfit::combo("##MobileUnknown", &tier, tierLabels, DEVICE_TIER_COUNT)) at.mobileUnknown = (DeviceTier)tier;
+        endSettingsRow("The tier of a phone whose GPU nothing above knows and that does not say how much memory it has.");
+    }
+}
+
 void ProjectSettingsWindow::drawDeviceTierSettings() {
     const DeviceSettings defaults;
     DeviceSettings& d = m_deviceSettings;
@@ -3677,6 +3916,8 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
                            "textures of Lower Textures on Low Memory get a mip back.");
         }
     }
+
+    drawDeviceDetectionSettings();
 
     if (!settingsSection("Device Tiers")) return;
     if (settingsui::beginRow("quality.device_preset")) {
@@ -4607,7 +4848,7 @@ void ProjectSettingsWindow::drawNavigationSettings() {
                 if (projectBeginSettingsRow("Carve Tiles Per Tick", settings.carveTilesPerTick != defaults.carveTilesPerTick)) {
                     settings.carveTilesPerTick = defaults.carveTilesPerTick;
                 }
-                // 0 is Auto: the platform's count (4 on desktop, 2 on Android, iOS and web)
+                // 0 is Auto: 2, or 4 on desktop with Platform Defaults Per Platform
                 bool automatic = settings.carveTilesPerTick == 0;
                 if (ImGui::Checkbox("Auto##NavCarveAuto", &automatic)) {
                     settings.carveTilesPerTick = automatic ? 0 : settings.effectiveCarveTilesPerTick();
@@ -4761,10 +5002,30 @@ void ProjectSettingsWindow::drawTitleArtSettings() {
                 ImGui::Checkbox("##TitleArtSimulateCharacters", &m_titleArt.simulateExportCharacters);
                 endSettingsRow("In Play, characters outside a Realtime or Glyph Atlas title's Characters set draw as nothing, as in a build.");
             }
+            if (settingsui::beginRow("title_art.effects_quality")) {
+                const TitleArtEffectsQuality unset = PlatformDefaultValues::defaults(m_project->settings().getPlatformDefaults()).titleEffects;
+                if (projectBeginSettingsRow("Effects Quality", m_titleArt.effectsQuality != unset)) m_titleArt.effectsQuality = unset;
+                static const char* const groups[3] = {"desktop", "mobile", "web"};
+                static const char* const labels[3] = {"Desktop", "Mobile", "Web"};
+                PlatformFields row(labels, 3);
+                for (int i = 0; i < 3; i++) {
+                    bool* full = m_titleArt.effectsQuality.find(groups[i]);
+                    row.begin(labels[i]);
+                    if (settingsui::beginCombo((std::string("##TitleArtEffects") + groups[i]).c_str(), *full ? "Full" : "Mobile")) {
+                        if (ImGui::Selectable("Full", *full)) *full = true;
+                        if (ImGui::Selectable("Mobile", !*full)) *full = false;
+                        ImGui::EndCombo();
+                    }
+                    row.end();
+                }
+                endSettingsRow("The effects of Realtime and Glyph Atlas titles: Full, or Mobile, cheaper versions with fewer steps and "
+                               "particles. Full gives finer flames and smoke; it costs a phone's GPU more on each change of a title. Device Tier Low draws Mobile.");
+            }
             // S86 R37: the tier of Realtime 3D titles whose Quality Tier is Auto, per platform
             if (settingsui::beginRow("title_art.realtime_3d_quality")) {
-                if (projectBeginSettingsRow("Realtime 3D Quality", m_titleArt.realtime3DQuality != defaults.realtime3DQuality)) {
-                    m_titleArt.realtime3DQuality = defaults.realtime3DQuality;
+                const TitleArtPlatformTiers unset = PlatformDefaultValues::defaults(m_project->settings().getPlatformDefaults()).realtime3DQuality;
+                if (projectBeginSettingsRow("Realtime 3D Quality", m_titleArt.realtime3DQuality != unset)) {
+                    m_titleArt.realtime3DQuality = unset;
                 }
                 static const char* const platforms[6] = {"windows", "linux", "macos", "ios", "android", "web"};
                 static const char* const labels[6] = {"Windows", "Linux", "macOS", "iOS", "Android", "HTML5"};
@@ -6489,21 +6750,6 @@ void ProjectSettingsWindow::drawAndroidSettings() {
 // ---- Native Plugins
 
 namespace {
-
-    // A text field over a std::string (grows with the text)
-    int growString(ImGuiInputTextCallbackData* data) {
-        if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
-            auto* text = static_cast<std::string*>(data->UserData);
-            text->resize(static_cast<size_t>(data->BufTextLen));
-            data->Buf = text->data();
-        }
-        return 0;
-    }
-
-    bool inputString(const char* id, std::string& text, const char* hint = nullptr) {
-        if (hint) return ImGui::InputTextWithHint(id, hint, text.data(), text.capacity() + 1, ImGuiInputTextFlags_CallbackResize, growString, &text);
-        return ImGui::InputText(id, text.data(), text.capacity() + 1, ImGuiInputTextFlags_CallbackResize, growString, &text);
-    }
 
     bool inputMultiline(const char* id, std::string& text, float height) {
         return ImGui::InputTextMultiline(id, text.data(), text.capacity() + 1, ImVec2(-helpMarkerWidth(), Theme::dpi(height)),
@@ -8723,16 +8969,17 @@ void ProjectSettingsWindow::drawTerrainQualitySettings() {
     static const char* const tierNames[] = {"High", "Medium", "Low"};
     static const char* const platformLabels[] = {"macOS", "iOS", "Web", "Android", "Linux", "Windows"};
     static const int platformOrder[] = {5, 4, 0, 2, 3, 1};   // Windows, Linux, macOS, Web, Android, iOS
+    const PlatformDefaultValues unset = PlatformDefaultValues::defaults(m_project->settings().getPlatformDefaults());
     for (int platform : platformOrder) {
         const std::string key = std::string("graphics.terrainQuality.") + ProjectSettings::getShadowTierPlatformName(platform);
         if (!settingsui::beginRow(key.c_str())) continue;
         const std::string label = std::string(platformLabels[platform]) + " Terrain Quality";
         const std::string id = std::string("##TerrainQuality") + platformLabels[platform];
-        drawComboSetting(label.c_str(), id.c_str(), tierNames, 3, m_terrainTiers[platform], 0,
+        drawComboSetting(label.c_str(), id.c_str(), tierNames, 3, m_terrainTiers[platform], static_cast<int>(unset.terrainQuality[platform]),
             "The terrain material's tier on this platform for terrains whose Quality is Auto: how many layers a pixel keeps, and what each reads.");
     }
     if (m_project && !m_project->settings().isTerrainQualityWritten()) {
-        textfit::wrappedDisabled("Recommended for new projects: Desktop High, Web Medium, Android and iOS Low.");
+        textfit::wrappedDisabled("This project has no terrain tiers yet: every platform draws at High. New projects start at Medium everywhere.");
     }
     if (settingsui::beginRow("graphics.ship_all_terrain_tiers")) {
         if (projectBeginSettingsRow("Ship All Terrain Tiers", m_shipAllTerrainTiers)) {

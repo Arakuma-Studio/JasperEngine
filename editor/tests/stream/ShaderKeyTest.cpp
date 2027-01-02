@@ -75,9 +75,9 @@ namespace {
     // draw-perf's directional-only Lit ('Dlo'), bit 45, S41's Pixel Snap ('Pxs'), bits 46-48,
     // S52's pixel-art batching inputs ('Sfx', 'Sfr', 'Spv'), bits 49-51, T5's foliage ('Cin', 'Wnd',
     // 'Dth'), bit 52, T3's terrain holes ('Thl'), bit 53, T4's Terrain World ('Twd'), bit 54, S50's
-    // tile frame clamp ('Tcl'), bit 55, S78's Light Steps ('Lst'), bits 56-59, V1's Vertex Color
-    // Draw Mode view ('Vcv', 'Vcs', 'Vk1', 'Vk2'), bits 60-62, S105's baked lighting field and
-    // light patterns ('Bk1', 'Bk2', 'Lpt'), and bit 63, the material channel Draw Modes' view ('Mcv')
+    // tile frame clamp ('Tcl'), bit 55, S78's Light Steps ('Lst'), bits 56-59, the editor's
+    // views by number ('Vw1', 'Vw2', 'Vw4', 'Vw8'), bits 60-62, S105's baked lighting field and
+    // light patterns ('Bk1', 'Bk2', 'Lpt'), and bit 63, the Low shadow tier ('Lim')
     const uint64_t meshValidMask = 0xFFFFFFFFFFFFFFFFULL;
     // every MESH bit but 5: the valid mask before Stochastic Tiling
     const uint64_t meshMaskWithoutBit5 = 0xFFFFFFDFULL;
@@ -208,16 +208,18 @@ TEST(ShaderKey, SpecsTakeSixtyFourBitMasks) {
 // ---- (b) normalization
 
 TEST(ShaderKeyNormalize, StripsUnnamedBitsKeepsTheRest) {
-    // MESH: every bit is named since 'Mcv' took 63, so nothing goes; bit 5 (Stochastic Tiling)
+    // MESH: every bit is named since bit 63 has a name, so nothing goes; bit 5 (Stochastic Tiling)
     // stays: a stale 'Pcf' of an old file is cleared where files are read (Stream), not here
     EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, ~0ULL)),
               ShaderPool::getShaderKey(ShaderType::MESH, meshValidMask));
-    EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(5) | shaderPropertyBit(63) | 0x41)),
-              ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(5) | shaderPropertyBit(63) | 0x41));
+    EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(5) | shaderPropertyBit(63) | 0x51)),
+              ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(5) | shaderPropertyBit(63) | 0x51));
     // DEPTH: a bit past its last name goes
     EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::DEPTH, shaderPropertyBit(63) | 0x1)),
               ShaderPool::getShaderKey(ShaderType::DEPTH, 0x1));
-    // the high shadow filters ('Shq', S10) only with shadows ('Shw', bit 4)
+    // the shadow tiers' bits, High ('Shq', S10) and Low ('Lim'), only with shadows ('Shw', bit 4)
+    EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, ShaderPool::getShadowsLowProperty() | 0x41)),
+              ShaderPool::getShaderKey(ShaderType::MESH, 0x41));
     const uint64_t shq = ShaderPool::getShadowsHQProperty();
     EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, shq | 0x41)),
               ShaderPool::getShaderKey(ShaderType::MESH, 0x41));
@@ -323,6 +325,37 @@ TEST(ShaderKeyStream, LegacyPackedKeysDecode) {
     EXPECT_TRUE(Stream::decodeShaderKeys(YAML::Load("- {type: nope}\n- [1]")).empty());
 }
 
+// #1895: a scene of one light lists its variants for one light, whose property bit is the 64th: the number is
+// past a signed 64-bit one. Read and saved again, a list holds the same numbers in the same order
+TEST(ShaderKeyStream, OneLightKeysKeepEveryBit) {
+    const uint64_t lit = shaderPropertyBit(3) | shaderPropertyBit(6) | shaderPropertyBit(25);   // Puc, Nor, Vc4
+    const uint64_t one = lit | ShaderPool::getSingleLightProperty();
+    ASSERT_EQ(ShaderPool::getSingleLightProperty(), shaderPropertyBit(63));
+    const std::string file =
+        "- type: mesh\n"
+        "  properties: 33554504\n"
+        "- type: mesh\n"
+        "  properties: 9223372036888330312\n"
+        "- type: mesh\n"
+        "  properties: 9223372036888330314\n"
+        "- type: blit\n"
+        "- type: mesh\n"
+        "  properties: 9223372036888330312\n"
+        "  customShader: shaders/keyTestOneLight";
+    const uint16_t forkId = ShaderPool::registerCustomShader("shaders/keyTestOneLight");
+    const std::vector<ShaderKey> decoded = Stream::decodeShaderKeys(YAML::Load(file));
+    EXPECT_EQ(decoded, (std::vector<ShaderKey>{ShaderPool::getShaderKey(ShaderType::MESH, lit), ShaderPool::getShaderKey(ShaderType::MESH, one),
+                                               ShaderPool::getShaderKey(ShaderType::MESH, one | shaderPropertyBit(1)), ShaderPool::getShaderKey(ShaderType::BLIT, 0),
+                                               ShaderPool::getShaderKey(ShaderType::MESH, one, forkId)}));
+    EXPECT_EQ(emit(Stream::encodeShaderKeys(std::set<ShaderKey>(decoded.begin(), decoded.end()))), file);
+
+    // the text the warm-up list and the MCP tools give it as
+    ShaderKey parsed;
+    ASSERT_TRUE(ShaderPool::parseShaderKeyText("0x000000028000000002000048", parsed));
+    EXPECT_EQ(parsed, ShaderPool::getShaderKey(ShaderType::MESH, one));
+    EXPECT_EQ(ShaderPool::getShaderKeyText(parsed), "0x000000028000000002000048");
+}
+
 TEST(ShaderKeyStream, SixtyFourBitPropertiesRoundTrip) {
     // a key past bit 31 (none is named yet, so the list functions would normalize it away):
     // a plain YAML integer of up to 20 digits
@@ -423,8 +456,10 @@ TEST(ShaderKeyNames, ExistingVariantsKeepTheirNames) {
         {ShaderType::MESH, (1u << 3) | (1u << 28) | (1u << 29), "mesh_PucVtlLc4"},
         {ShaderType::MESH, (1u << 3) | (1u << 30), "mesh_PucL16"},
         {ShaderType::MESH, meshMaskWithoutBit5, "mesh_UltUv1Uv2PucShwNorNmpTanVc3Vc4TxrFogSkiMtaMnrMtgTerIstIblMirSaoL2dS2dAmsAopIfdTpbVtlLc4L16Pcl"},
-        // bit 63, the last: the editor's material channel view (scene-rendering-controls D8)
-        {ShaderType::MESH, 0x41 | shaderPropertyBit(63), "mesh_UltNorMcv"},
+        // bit 63, the last: the Low shadow tier's own variant
+        {ShaderType::MESH, 0x51 | shaderPropertyBit(63), "mesh_UltShwNorLim"},
+        // bits 56-59: the editor's views by number (15: the shading views)
+        {ShaderType::MESH, 0x41 | (uint64_t(15) << 56), "mesh_UltNorVw1Vw2Vw4Vw8"},
         // bits past the count add nothing
         {ShaderType::DEPTH, shaderPropertyBit(40), "depth"},
         // bits 36-39, S57's lighting: Tiled lights, capsule and contact shadows, Order Independent
@@ -462,7 +497,7 @@ TEST(ShaderKeyNames, ExistingVariantsKeepTheirNames) {
         {ShaderType::VFX_SCREEN, 0xF, "vfxscreen_FlsImpLinTon"},
         // bit 5, a '?' while it was retired, is Stochastic Tiling
         {ShaderType::MESH, 0x41 | (1u << 5), "mesh_UltStoNor"},
-        {ShaderType::MESH, meshValidMask, "mesh_UltUv1Uv2PucShwStoNorNmpTanVc3Vc4TxrFogSkiMtaMnrMtgTerIstIblMirSaoL2dS2dAmsAopIfdTpbVtlLc4L16PclLtcShqVatVabTilCapCtsOitLfdAuiWexWwkDloPxsSfxSfrSpvCinWndDthThlTwdTclLstVcvVcsVk1Vk2Bk1Bk2LptMcv"},
+        {ShaderType::MESH, meshValidMask, "mesh_UltUv1Uv2PucShwStoNorNmpTanVc3Vc4TxrFogSkiMtaMnrMtgTerIstIblMirSaoL2dS2dAmsAopIfdTpbVtlLc4L16PclLtcShqVatVabTilCapCtsOitLfdAuiWexWwkDloPxsSfxSfrSpvCinWndDthThlTwdTclLstVw1Vw2Vw4Vw8Bk1Bk2LptLim"},
         {ShaderType::DEPTH, 0x3, "depth_TexSki"},
         {ShaderType::DEPTH, 0x3FFF, "depth_TexSkiMtaMnrMtgTerIstAmsIfdNorVc3Vc4Uv1Txr"},
         {ShaderType::DEPTH, 0x7FFF, "depth_TexSkiMtaMnrMtgTerIstAmsIfdNorVc3Vc4Uv1TxrSto"},

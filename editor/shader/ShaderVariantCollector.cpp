@@ -134,6 +134,7 @@ namespace {
         // (MESH field 1 on the lit meshes that are not baked receivers, the fog's baked variants)
         FACT_LIGHT_PATTERNS  = 1u << 20,
         FACT_BAKED_DEPTH_TILES = 1u << 21,
+        FACT_SEVERAL_LIGHTS  = 1u << 22, // two Light components or more
     };
 
     // S105 R87: the scene's bake, as the editor holds it or from its file (a scene the editor has
@@ -205,7 +206,7 @@ namespace {
             }
             // Counted as RenderSystem counts them: enabled or not (a script can switch them on)
             if (const LightComponent* light = registry->findComponent<LightComponent>(entity)){
-                facts |= FACT_LIGHTS;
+                facts |= (facts & FACT_LIGHTS) ? FACT_SEVERAL_LIGHTS : FACT_LIGHTS;
                 if (light->shadows){
                     facts |= FACT_SHADOW_LIGHTS;
                 }
@@ -344,6 +345,7 @@ namespace {
         // RenderSystem::checkLightsAndShadow: no point or spot Light (a prefab that brings one
         // reaches the other setup)
         environment.directionalLightsOnly = environment.lights && !(facts & FACT_LOCAL_LIGHTS);
+        environment.singleLight = !(facts & FACT_SEVERAL_LIGHTS);
         environment.oit = (facts & FACT_OIT_CAMERA) != 0;
         environment.waterExclusion = (facts & FACT_WATER_EXCLUDERS) != 0;
         environment.waterWake = (facts & FACT_WATER_WAKES) != 0;
@@ -367,7 +369,7 @@ namespace {
             (e.directionalLightsOnly ? (1ull << 32) : 0ull) |
             (e.areaLights ? (1ull << 36) : 0ull) | (e.iesProfiles ? (1ull << 37) : 0ull) |
             (e.ambient2D ? (1ull << 40) : 0ull) | (e.light2DSteps ? (1ull << 41) : 0ull) | (e.cavityNormals ? (1ull << 38) : 0ull) |
-            (e.lightsWithoutLight ? (1ull << 39) : 0ull) | (e.fogSlices ? (1ull << 42) : 0ull) |
+            (e.lightsWithoutLight ? (1ull << 39) : 0ull) | (e.fogSlices ? (1ull << 42) : 0ull) | (e.singleLight ? (1ull << 43) : 0ull) |
             // T3 R34: the tier a build may force
             (e.terrainForced ? (1ull << (static_cast<int>(e.terrainForcedTier) + 33)) : 0ull);
     }
@@ -409,8 +411,10 @@ namespace {
             const uint32_t facts = pending.back();
             pending.pop_back();
             for (uint32_t added : prefabFacts){
-                if (reached.insert(facts | added).second){
-                    pending.push_back(facts | added);
+                // (a light with a light there already, a second spawn of the prefab included)
+                const uint32_t together = facts | added | ((facts & added & FACT_LIGHTS) ? FACT_SEVERAL_LIGHTS : 0u);
+                if (reached.insert(together).second){
+                    pending.push_back(together);
                 }
             }
         }
@@ -1889,8 +1893,14 @@ void editor::ShaderVariantCollector::addDirectionalOnlyTwins(std::set<ShaderKey>
     const bool tiles = LightingTiers::getLightMode() != LightMode::PER_OBJECT;
     std::vector<ShaderKey> twins;
     for (const ShaderKey& key : keys){
-        if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && (key.properties & bit)){
+        const bool single = ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && ShaderPool::isSingleLight(key.properties);
+        if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && (single || (key.properties & bit))){
             ShaderKey twin = key;
+            // a second sun first
+            if (single){
+                twin.properties &= ~ShaderPool::getSingleLightProperty();
+                twins.push_back(twin);
+            }
             twin.properties &= ~bit;
             twins.push_back(twin);
             if (tiles && (twin.properties & shaderPropertyBit(3)) && !(twin.properties & shaderPropertyBit(27))){
@@ -1900,6 +1910,55 @@ void editor::ShaderVariantCollector::addDirectionalOnlyTwins(std::set<ShaderKey>
         }
     }
     keys.insert(twins.begin(), twins.end());
+}
+
+void editor::ShaderVariantCollector::addShadowTierTwins(std::set<ShaderKey>& keys){
+    std::vector<ShaderKey> twins;
+    for (const ShaderKey& key : keys){
+        // 'Shw'
+        if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && (key.properties & shaderPropertyBit(4)) &&
+                !(key.properties & ShaderPool::getShadowsHQProperty())){
+            ShaderKey twin = key;
+            twin.properties ^= ShaderPool::getShadowsLowProperty();
+            twins.push_back(twin);
+        }
+    }
+    keys.insert(twins.begin(), twins.end());
+}
+
+void editor::ShaderVariantCollector::removeExcluded(std::set<ShaderKey>& keys, const std::set<ShaderKey>& exclusions){
+    std::set<ShaderKey> excluded;
+    for (const ShaderKey& key : exclusions) excluded.insert(ShaderPool::normalizeKey(key));
+    addShadowTierTwins(excluded);
+    for (const ShaderKey& key : excluded) keys.erase(key);
+}
+
+uint32_t editor::ShaderVariantCollector::reachableShadowTiers(int platform, uint32_t qualities){
+    std::vector<ShadowTier> asked;
+    const auto asks = [&](ShadowQuality quality){ return (qualities & (1u << static_cast<int>(quality))) != 0; };
+    if (asks(ShadowQuality::AUTO) || asks(ShadowQuality::NONE)) asked.push_back(ShadowTiers::getPlatformTier(platform));
+    if (asks(ShadowQuality::LOW)) asked.push_back(ShadowTier::LOW);
+    if (asks(ShadowQuality::MEDIUM)) asked.push_back(ShadowTier::MEDIUM);
+    if (asks(ShadowQuality::HIGH)) asked.push_back(ShadowTier::HIGH);
+    if (asks(ShadowQuality::ULTRA)) asked.push_back(ShadowTier::ULTRA);
+
+    uint32_t reached = 0;
+    const auto add = [&](){
+        for (ShadowTier tier : asked) reached |= 1u << static_cast<int>(QualityResolver::shadowTier(tier));
+    };
+    QualityResolver::pushState();
+    QualityResolver::setPlatformGroup(QualityResolver::platformGroupOf(platform));
+    for (ThermalState state : {ThermalState::Nominal, ThermalState::Serious, ThermalState::Critical}){
+        QualityResolver::forceThermalResponse(state);
+        QualityResolver::setTier(std::nullopt);
+        add();
+        for (int t = 0; t < DEVICE_TIER_COUNT; t++){
+            QualityResolver::setTier((DeviceTier)t);
+            add();
+        }
+    }
+    QualityResolver::popState();
+    return reached;
 }
 
 void editor::ShaderVariantCollector::addLowerTierTwins(std::set<ShaderKey>& keys){

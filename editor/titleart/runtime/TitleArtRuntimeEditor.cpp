@@ -31,6 +31,9 @@ namespace {
         s.cacheBudgetMiB[(size_t)DevicePlatformGroup::Desktop] = p.cacheBudgetMiB.desktop;
         s.cacheBudgetMiB[(size_t)DevicePlatformGroup::Mobile] = p.cacheBudgetMiB.mobile;
         s.cacheBudgetMiB[(size_t)DevicePlatformGroup::Web] = p.cacheBudgetMiB.web;
+        s.fullEffects[(size_t)DevicePlatformGroup::Desktop] = p.effectsQuality.desktopFull;
+        s.fullEffects[(size_t)DevicePlatformGroup::Mobile] = p.effectsQuality.mobileFull;
+        s.fullEffects[(size_t)DevicePlatformGroup::Web] = p.effectsQuality.webFull;
         s.referenceHeight = p.referenceHeight;
         s.simulateExportCharacters = p.simulateExportCharacters;
         const std::filesystem::path assets = project->getAssetsPath().lexically_relative(project->getProjectPath());
@@ -47,7 +50,7 @@ namespace {
     bool sameSettings(const titleart::TitleArtRuntimeSettings& a, const titleart::TitleArtRuntimeSettings& b){
         for (size_t g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++){
             if (a.frameBudgetMs[g] != b.frameBudgetMs[g] || a.releaseDelaySeconds[g] != b.releaseDelaySeconds[g] ||
-                a.cacheBudgetMiB[g] != b.cacheBudgetMiB[g]) return false;
+                a.cacheBudgetMiB[g] != b.cacheBudgetMiB[g] || a.fullEffects[g] != b.fullEffects[g]) return false;
         }
         return a.editorFrameBudgetMs == b.editorFrameBudgetMs && a.referenceHeight == b.referenceHeight &&
                a.simulateExportCharacters == b.simulateExportCharacters && a.assetsPrefix == b.assetsPrefix &&

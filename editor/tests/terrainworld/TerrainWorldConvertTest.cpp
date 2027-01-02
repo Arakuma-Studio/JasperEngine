@@ -9,6 +9,10 @@
 
 #include "../terrain/TerrainProjectFixture.h"
 
+#include "Engine.h"
+#include "asset/AssetIndex.h"
+#include "command/type/EntityStateCmd.h"
+#include "command/type/SetAssetMetaCmd.h"
 #include "component/TerrainWorldComponent.h"
 #include "subsystem/FoliageSystem.h"
 #include "subsystem/MeshSystem.h"
@@ -17,6 +21,8 @@
 #include "terrain/world/TerrainTileFormat.h"
 #include "terrainworld/TerrainWorldConvert.h"
 #include "terrainworld/TerrainWorldFiles.h"
+#include "texture/TextureCookQueue.h"
+#include "texture/TextureImportSettings.h"
 #include "util/FileUtils.h"
 
 #include <cmath>
@@ -197,6 +203,93 @@ TEST_F(TerrainWorldConvertTest, SurfaceMatches) {
     EXPECT_FALSE(s->isEntityActive(terrainEntity));
 }
 
+// Images assigned as the Terrain's maps convert as their files have them, whatever Max Size loads: the
+// tiles are those of the same maps in files of the Terrain's own
+TEST_F(TerrainWorldConvertTest, AssignedImagesConvertAtTheirFilesSize) {
+    const TerrainAssetsSystem assets(project->getAssetsPath().string());
+    struct Setup {
+        explicit Setup(Project& project) : wasAsync(Engine::isAsyncLoading()) {
+            Engine::setAsyncLoading(false);
+            project.getAssetIndex().waitUntilReady();
+            TextureCookQueue::get().attach(&project);
+        }
+        ~Setup() {
+            TextureCookQueue::get().attach(nullptr);
+            Engine::setAsyncLoading(wasAsync);
+        }
+        bool wasAsync;
+    } setup(*project);
+    giveSurface();
+    const auto texel = [](size_t byte) { return static_cast<unsigned char>((byte * 37 + (byte / 64) * 11) & 0xFF); };
+    giveFileMap(TerrainMapRef(TerrainMapTarget::BlendMap, 0), 64, ColorFormat::RGBA, 4, texel);
+    giveFileMap(TerrainMapRef(TerrainMapTarget::HoleMap), 64, ColorFormat::RED, 1, [](size_t i) { return static_cast<unsigned char>((i / 3) % 2 ? 0 : 255); });
+    giveFileMap(TerrainMapRef(TerrainMapTarget::DensityMap, 0), 64, ColorFormat::RED, 1, texel);
+    settleFiles();
+    const auto tilesOf = [&](const char* path) {
+        TerrainConvertOptions options;
+        options.assetPath = path;
+        const TerrainConvertResult result = convertTerrainNow(project.get(), scene->id, terrainEntity, options);
+        EXPECT_NE(result.entity, NULL_ENTITY) << result.error;
+        std::map<std::string, std::string> files;
+        const fs::path tiles = project->resolveAssetPath(path) / "tiles";
+        if (!fs::exists(tiles)) return files;
+        for (const fs::directory_entry& entry : fs::directory_iterator(tiles)) {
+            std::ifstream file(entry.path(), std::ios::binary);
+            std::ostringstream text;
+            text << file.rdbuf();
+            files[entry.path().filename().string()] = text.str();
+        }
+        return files;
+    };
+    const auto own = tilesOf("Own.terrainworld");
+    ASSERT_EQ(own.size(), 4u);
+    ASSERT_TRUE(history()->undo());
+
+    for (const MapId& map : {HEIGHT_MAP, BLEND_MAP, MapId{MapKind::Hole, 0}, DENSITY_MAP}) {
+        Texture& texture = *terrainMapTexture(terrain(), map);
+        const std::string path = "textures/map_" + std::to_string(static_cast<int>(map.kind)) + ".png";
+        const fs::path file = project->resolveAssetPath(path);
+        fs::create_directories(file.parent_path());
+        fs::copy_file(fileOf(map), file);
+        TextureImportSettings settings;
+        settings.maxSize = 32;    // the least there is: each map's file is larger
+        SetAssetMetaCmd meta(project.get(), file, TextureImportSettings::metaKey, settings.serialize());
+        ASSERT_TRUE(meta.execute());
+        texture = Texture(path);
+        ASSERT_TRUE(TerrainMapUtils::hasLoadedData(texture));
+        madeIds.push_back(texture.getId());
+        ASSERT_LE(texture.getData().getWidth(), settings.maxSize) << path;
+    }
+    const auto assigned = tilesOf("Assigned.terrainworld");
+    ASSERT_EQ(assigned.size(), own.size());
+    for (const auto& [name, bytes] : own) EXPECT_TRUE(assigned.at(name) == bytes) << name << " differs";
+}
+
+// The World a Terrain becomes has all its maps, or the conversion says which one it cannot read: a file
+// that is gone and a file that is no image, for each kind of map a World can do without
+TEST_F(TerrainWorldConvertTest, AMapThatCannotBeReadIsNotLeftOut) {
+    giveSurface();
+    const fs::path broken = project->resolveAssetPath("textures/broken.png");
+    fs::create_directories(broken.parent_path());
+    std::ofstream(broken, std::ios::binary) << "not an image";
+    const size_t steps = history()->position();
+    for (const MapId& map : {BLEND_MAP, MapId{MapKind::Hole, 0}, DENSITY_MAP}) {
+        Texture& texture = *terrainMapTexture(terrain(), map);
+        const Texture own = texture;
+        for (const char* path : {"textures/gone.png", "textures/broken.png"}) {
+            SCOPED_TRACE("map kind " + std::to_string(static_cast<int>(map.kind)) + ", " + path);
+            texture = Texture(path);
+            const TerrainConvertResult result = convertTerrainNow(project.get(), scene->id, terrainEntity, TerrainConvertOptions());
+            EXPECT_EQ(result.entity, NULL_ENTITY);
+            EXPECT_NE(result.error.find(path), std::string::npos) << result.error;
+            EXPECT_EQ(history()->position(), steps);
+            EXPECT_TRUE(scene->scene->isEntityActive(terrainEntity));
+            while (history()->position() > steps && history()->undo()) {}
+        }
+        texture = own;
+    }
+}
+
 TEST_F(TerrainWorldConvertTest, RotatedOrScaledSourceIsRefused) {
     giveHeight16(33);
     Transform& transform = scene->scene->getComponent<Transform>(terrainEntity);
@@ -232,11 +325,71 @@ TEST_F(TerrainWorldConvertTest, AFailedConversionLeavesNoFolder) {
     ASSERT_TRUE(refused) << "the conversion did not reach the step after its folder";
     EXPECT_EQ(failed.entity, NULL_ENTITY);
     EXPECT_FALSE(fs::exists(folder)) << failed.error;
+    EXPECT_NE(failed.failure().find(". Nothing was changed."), std::string::npos) << failed.failure();
     EXPECT_EQ(history()->position(), steps);
     EXPECT_TRUE(scene->scene->isEntityActive(terrainEntity));
 
     const TerrainConvertResult again = convertTerrainNow(project.get(), scene->id, terrainEntity, options);
     EXPECT_NE(again.entity, NULL_ENTITY) << again.error;
+}
+
+// The answer says "Nothing was changed" only when that is so: here the undo is refused with the step that failed
+TEST_F(TerrainWorldConvertTest, AFailedConversionThatCannotBeTakenBackSaysWhatIsLeft) {
+    giveSurface();
+    TerrainConvertOptions options;
+    options.assetPath = "Failing.terrainworld";
+    const fs::path folder = project->resolveAssetPath(options.assetPath);
+    const size_t steps = history()->position();
+    const auto previous = CommandHistory::beforeMutation;
+    CommandHistory::beforeMutation = [&](std::string&) { return history()->position() == steps; };
+    const TerrainConvertResult failed = convertTerrainNow(project.get(), scene->id, terrainEntity, options);
+    CommandHistory::beforeMutation = previous;
+    EXPECT_EQ(failed.entity, NULL_ENTITY);
+    ASSERT_EQ(history()->position(), steps + 1);
+    ASSERT_TRUE(fs::exists(folder));
+    const std::string answer = failed.failure();
+    EXPECT_EQ(answer.find("Nothing was changed"), std::string::npos) << answer;
+    EXPECT_NE(answer.find(history()->undoCommand()->describe()), std::string::npos) << answer;
+    EXPECT_NE(answer.find(folder.string()), std::string::npos) << answer;
+    // what it says to do works
+    ASSERT_TRUE(history()->undo());
+    fs::remove_all(folder);
+    EXPECT_NE(convertTerrainNow(project.get(), scene->id, terrainEntity, options).entity, NULL_ENTITY);
+}
+
+// edit_terrain_world's ops on a World that is there: no folder of their own
+TEST_F(TerrainWorldConvertTest, AnEditThatCannotBeTakenBackSaysWhatIsLeft) {
+    const auto edit = [&] { return history()->addCommandNoMerge(EntityStateCmd::active(project.get(), scene->id, {terrainEntity}, false)); };
+    const auto takeBack = [&](size_t start, const std::string& error) {
+        NewWorldFolder none;
+        bool left = false;
+        const std::string answer = undoTerrainWorldEdit(*history(), start, none, error, &left);
+        return terrainWorldFailure(answer, left);
+    };
+    const size_t start = history()->mark();
+    ASSERT_TRUE(edit());
+    const std::string step = history()->undoCommand()->describe();
+    const auto previous = CommandHistory::beforeMutation;
+    CommandHistory::beforeMutation = [](std::string&) { return false; };
+    // (a step's own reason may hold the sentence)
+    const std::string stuck = takeBack(start, "ops[1]: it failed. Nothing was changed.");
+    CommandHistory::beforeMutation = previous;
+    EXPECT_EQ(stuck, "ops[1]: it failed; taking it back failed too, so \"" + step + "\" is still done: undo it.");
+    EXPECT_FALSE(scene->scene->isEntityActive(terrainEntity));
+
+    for (const char* error : {"ops[1]: it failed", "ops[1]: it failed.", "ops[1]: it failed. Nothing was changed.", "ops[1]: it failed; nothing was changed"}) {
+        EXPECT_EQ(takeBack(start, error), "ops[1]: it failed. Nothing was changed.") << error;
+    }
+    EXPECT_EQ(takeBack(start, ""), "Nothing was changed.");
+    EXPECT_EQ(terrainWorldFailure("", true), "");
+    EXPECT_TRUE(scene->scene->isEntityActive(terrainEntity));
+    EXPECT_FALSE(history()->canRedo()) << "a failed edit is not done again";
+
+    // one that failed before its first step leaves the user's redo
+    ASSERT_TRUE(edit());
+    ASSERT_TRUE(history()->undo());
+    takeBack(start, "ops[0]: it failed");
+    EXPECT_TRUE(history()->canRedo());
 }
 
 }  // namespace TerrainWorldConvertTest_cpp

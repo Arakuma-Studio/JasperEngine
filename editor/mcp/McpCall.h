@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -116,6 +117,7 @@ namespace jasperengine::editor::mcp {
         // session and client notifications are the parent's
         void setParent(const std::shared_ptr<McpCall>& parent) { parentCall = parent; }
         bool nested() const { return !parentCall.expired(); }
+        std::shared_ptr<McpCall> parent() const { return parentCall.lock(); }
         // From a client the MCP window's "Allow changes" switch applies to (HTTP): with
         // changes off, only read-only tools run. Nested calls inherit it.
         void setChangesGated(bool gated) { gatedChanges = gated; }
@@ -144,6 +146,12 @@ namespace jasperengine::editor::mcp {
         // What resolving the handler's GameObject references noticed (McpRefs::NoteScope): a
         // name that picked the first of several same-named siblings. The result ends with them.
         std::vector<std::string>& resolveNotes() { return refNotes; }
+        // The scenes its references named, or the selected one where they named none (the same
+        // scope); a batch's are its steps' too, which hand theirs on as they end
+        std::set<uint32_t>& resolvedScenes() { return refScenes; }
+        void giveScenesToBatch() {
+            if (const std::shared_ptr<McpCall> batch = parentCall.lock()) batch->refScenes.insert(refScenes.begin(), refScenes.end());
+        }
 
     private:
         McpServer& owner;
@@ -171,6 +179,7 @@ namespace jasperengine::editor::mcp {
         std::string callRequestId;
         double saveWaitMs = 0.0;
         std::vector<std::string> refNotes;
+        std::set<uint32_t> refScenes;
     };
 
     using CallPtr = std::shared_ptr<McpCall>;

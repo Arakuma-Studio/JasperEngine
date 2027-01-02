@@ -166,7 +166,7 @@ namespace jasperengine {
         // device: 1 when it cannot multisample RGBA8 and DEPTH_STENCIL attachments
         static void setPreferredSampleCount(int samples);
         static int getPreferredSampleCount();
-        static int autoSampleCount(Platform platform);   // 1 on Android, iOS and the web, 4 on desktop
+        static int autoSampleCount(Platform platform);   // 1, or 4 on desktop with Platform Defaults Per Platform
         void setSampleCountOverride(int samples);         // 0: the project's
         int getSampleCountOverride() const;
         int getRequestedSampleCount() const;              // before the device clamp

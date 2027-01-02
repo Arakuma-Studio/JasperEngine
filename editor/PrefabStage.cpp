@@ -765,14 +765,15 @@ bool editor::Project::Impl::refuseReplacedPrefabStage(uint32_t sceneId) {
     // asset does not take the stage's GameObjects, and follows the file if it has no changes of its own
     const std::filesystem::path path = stage->assetPath;
     HotReloadService& reloads = HotReloadService::get();
-    if (!reloads.hasExternalChange(sceneId) &&
-            (!facade().prefabs().prefabFileReplaced(path) || DocumentFiles::fileSha1(facade().getProjectPath() / path).empty())) {
+    std::error_code ec;
+    if (!reloads.hasExternalChange(sceneId) && (!facade().prefabs().prefabFileReplaced(path) ||
+            !std::filesystem::is_regular_file(facade().getProjectPath() / path, ec))) {
         return false;
     }
     reloads.noteExternalChange(sceneId);
     refusedChangedSaves++;
     facade().prefabs().followPrefabFile(path);
-    Out::warning("Prefab \"%s\" not saved: another program changed its file. Choose Reload or Keep Mine in the Scene view.",
+    Out::warning("Prefab \"%s\" not saved: another program changed its file, or it cannot be read now. Choose Reload or Keep Mine in the Scene view.",
         path.generic_string().c_str());
     return true;
 }

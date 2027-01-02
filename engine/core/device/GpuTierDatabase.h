@@ -48,6 +48,8 @@ namespace jasperengine {
         bool load(const std::string& json, std::string& error);
         GpuMatch match(const GpuQuery& query) const;
         size_t getRuleCount() const { return rules.size(); }
+        // "qualcomm", "arm"... in file order
+        std::vector<std::string> getVendorNames() const;
 
         // lower case, "(tm)" and "(r)" dropped, every character but a-z and 0-9 a space, spaces
         // collapsed and trimmed: "Adreno (TM) 650" -> "adreno 650"

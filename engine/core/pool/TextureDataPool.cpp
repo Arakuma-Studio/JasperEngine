@@ -40,6 +40,7 @@ using namespace jasperengine;
 
 std::unordered_map<std::string, TextureDataPool::PendingTexture> TextureDataPool::pendingBuilds;
 std::unordered_map<std::string, TextureDataPool::PendingTexture> TextureDataPool::backgroundBuilds;
+std::unordered_map<uint64_t, TextureDataPool::ArrayDecode> TextureDataPool::arrayDecodes;
 std::vector<std::shared_ptr<TextureDataPool::BasisJob>> TextureDataPool::basisJobs;
 std::unordered_map<std::string, std::function<TextureData()>> TextureDataPool::generators;
 std::mutex TextureDataPool::cacheMutex;
@@ -105,20 +106,6 @@ namespace {
         return textureDecodeHookFn;
     }
 #endif
-
-    // tests: JASPER_TEXTURE_LOAD_DELAY_MS holds every async texture decode that long, a load's and the one
-    // a reload or a cook's swap makes, so a screenshot or a readiness check meets a texture still loading
-    void holdDecodeForTests([[maybe_unused]] const std::string& path){
-        static const int delayMs = [](){
-            const char* value = std::getenv("JASPER_TEXTURE_LOAD_DELAY_MS");
-            return value ? std::max(0, std::atoi(value)) : 0;
-        }();
-        if (delayMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
-#ifdef JASPERENGINE_TEST_RECEIPTS
-        if (const std::function<void(const std::string&)> hook = textureDecodeHook())
-            hook(path);
-#endif
-    }
 
     int poolTextureQuality = 0;
     uint64_t poolMemoryBudget = 0;
@@ -1273,6 +1260,19 @@ TextureDataPool::PendingTexture TextureDataPool::startAsyncLoad(const std::strin
     return pending;
 }
 
+void TextureDataPool::holdDecodeForTests([[maybe_unused]] const std::string& path){
+    static const int delayMs = [](){
+        const char* value = std::getenv("JASPER_TEXTURE_LOAD_DELAY_MS");
+        return value ? std::max(0, std::atoi(value)) : 0;
+    }();
+    if (delayMs > 0)
+        std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    if (const std::function<void(const std::string&)> hook = textureDecodeHook())
+        hook(path);
+#endif
+}
+
 TextureDataPool::PendingTexture TextureDataPool::startRestLoad(const std::string& id, LoadResult&& partial){
     jobs::CancelToken token;
     const TextureFormatSupport support = SystemRender::getTextureFormatSupport();
@@ -1881,11 +1881,21 @@ size_t TextureDataPool::pendingWorkCount(){
 
 size_t TextureDataPool::getLoadingCount(){
     std::lock_guard<std::mutex> lock(cacheMutex);
-    size_t count = basisJobs.size() + backgroundBuilds.size();
+    size_t count = basisJobs.size() + backgroundBuilds.size() + arrayDecodes.size();
     for (const auto& [id, pending] : pendingBuilds){
         if (!pending.task.isReady()) count++;
     }
     return count;
+}
+
+void TextureDataPool::beginArrayDecode(uint64_t id, const std::string& path){
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    arrayDecodes[id] = {path, std::chrono::steady_clock::now()};
+}
+
+void TextureDataPool::endArrayDecode(uint64_t id){
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    arrayDecodes.erase(id);
 }
 
 size_t TextureDataPool::getAdoptableCount(){
@@ -1945,6 +1955,9 @@ std::string TextureDataPool::describeLoading(size_t max, bool log){
         }
         for (const auto& job : basisJobs){
             if (++count <= max) lines.push_back(job->id + " (transcode waiting for the main thread, " + age(job->started) + ")");
+        }
+        for (const auto& [id, decode] : arrayDecodes){
+            if (++count <= max) lines.push_back(decode.path + " (decoding with the other layers of its array, " + age(decode.started) + ")");
         }
     }
     if (count == 0) return "";

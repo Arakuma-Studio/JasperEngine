@@ -17,6 +17,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -24,6 +26,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#if defined(__linux__)
+    #include <unistd.h>
+#endif
 
 namespace LogBufferSinkTest_cpp {
 
@@ -294,6 +300,51 @@ TEST_F(LogBufferSinkTest, EditorCategoriesAreNotBuffered) {
     ASSERT_EQ(entries.size(), 1u);
     EXPECT_EQ(entries[0].message, "an engine line");
     EXPECT_EQ(Logger::sinkLevel(Log::getBufferSinkId(), &logCategoryEditor()), LogLevel::Off);
+}
+
+#if defined(__linux__) && !JE_TEST_SANITIZED
+// The Console's store (20,000 entries, 16 MB) in an editor that logs little
+TEST(MemorySinkTest, AStoreTakesTheMemoryOfWhatItHolds) {
+    auto residentBytes = []() {
+        size_t total = 0, resident = 0;
+        std::ifstream("/proc/self/statm") >> total >> resident;
+        return static_cast<int64_t>(resident) * sysconf(_SC_PAGESIZE);
+    };
+    const int64_t before = residentBytes();
+    MemorySink sink(64 << 20, 200000);
+    LogRecord record;
+    record.category = &logCategoryBufferTest();
+    record.text = "one line";
+    record.id = 1;
+    sink.write(record);
+    EXPECT_LT(residentBytes() - before, 16 << 20);
+    ASSERT_EQ(sink.size(), 1u);
+    EXPECT_EQ(sink.since(0)[0].text, "one line");
+}
+#endif
+
+// Entries go oldest first, by count and by bytes, and what stays reads back as it was written
+TEST(MemorySinkTest, AFullStoreDropsItsOldestEntries) {
+    MemorySink sink(4096, 50);
+    LogRecord record;
+    record.category = &logCategoryBufferTest();
+    record.file = "file.cpp";
+    auto textOf = [](uint64_t id) { return std::to_string(id) + std::string(id % 7 * 40, 'x'); };
+    for (uint64_t id = 1; id <= 1000; id++) {
+        const std::string text = textOf(id);
+        record.id = id;
+        record.text = text;
+        sink.write(record);
+        const std::vector<MemorySink::Entry> entries = sink.since(0);
+        ASSERT_FALSE(entries.empty());
+        ASSERT_LE(entries.size(), 50u);
+        ASSERT_EQ(entries.back().id, id);
+        for (size_t i = 0; i < entries.size(); i++) {
+            ASSERT_EQ(entries[i].id, id - (entries.size() - 1 - i));
+            ASSERT_EQ(entries[i].text, textOf(entries[i].id));
+            ASSERT_EQ(entries[i].file, "file.cpp");
+        }
+    }
 }
 
 }  // namespace LogBufferSinkTest_cpp

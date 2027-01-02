@@ -168,7 +168,7 @@ async def test_shadow_settings(ed: Editor):
     await ed.call("set_properties", scene=scene, entity=cube, values={"mesh": {"staticShadowCaster": True}})
     await ed.call("set_scene_settings", scene=scene, settings={"shadows_quality": "ultra", "shadow_distance": 70.0,
                                                                "shadow_fade_fraction": 0.2, "shadow_cascade_blend": False})
-    await ed.call("set_project_settings", values={"graphics.shadow_tier.android": "medium"})
+    await ed.call("set_project_settings", values={"graphics.shadow_tier.android": "high"})
 
     await ed.call("save_scene", scene=scene, path="scenes/ShadowSettings.scene")
     text = (ed.project / "scenes/ShadowSettings.scene").read_text()
@@ -214,7 +214,7 @@ async def test_shadow_settings(ed: Editor):
     ed.check_eq(v["quality"], v["ULTRA"])
     ed.check(abs(v["sdist"] - 70) < 1e-4 and abs(v["fade"] - 0.2) < 1e-5 and v["blend"] is False, f"scene values {v}")
     project = await ed.call("get_project_settings", keys=["graphics.shadow_tier.android"])
-    ed.check_eq(harness.find_key(project, "graphics.shadow_tier.android"), "medium")
+    ed.check_eq(harness.find_key(project, "graphics.shadow_tier.android"), "high")
 
     # the effective tier follows the scene's Quality
     st = await settle(ed, scene)
@@ -232,7 +232,7 @@ async def test_shadow_settings(ed: Editor):
     ed.check_eq(sorted(st["short_of_memory"]), ["android"])
     android = st["short_of_memory"]["android"]
     ed.check_eq([android["tier"], android["budget_bytes"], [light["id"] for light in android["smaller"]], android["without"]],
-                ["medium", 1 << 20, [sun], []])
+                ["high", 1 << 20, [sun], []], "the project's tier for Android, not this machine's (medium)")
     ed.check(android["needed_bytes"] > 1 << 20, f"needed {android['needed_bytes']}")
     ed.check("graphics.shadow_memory" in st["next"], st["next"])
     await ed.call("set_project_settings", values={"graphics.shadow_memory.android": 0})
@@ -847,12 +847,13 @@ async def test_legacy_fork(ed: Editor):
 # ------------------------------------------------------------------ cross-compile (AC7)
 
 async def test_shader_cross_compile():
-    """The Lit variants with and without the High filters ('Shq') on every backend: the HLSL keeps
+    """The Lit variants of the shadow tiers (High 'Shq', the general one, Low 'Lim') on every backend: the HLSL keeps
     its shadow loops as loops (explicit LOD 0 comparisons: SampleCmpLevelZero in [loop], no forced
     [unroll]), Metal compares at level(0), and only the High variants declare the raw-depth view."""
     out = Path(tempfile.mkdtemp(prefix="jasper-shadow-shaders-"))
     try:
         specs = {"high": "mesh:Puc,Shw,Shq,Nor,Tan", "medium": "mesh:Puc,Shw,Nor,Tan",
+                 "low": "mesh:Puc,Shw,Lim,Nor,Tan", "low_directional": "mesh:Puc,Shw,Lim,Nor,Tan,Dlo",
                  "high_terrain": "mesh:Puc,Shw,Shq,Nor,Ter,Fog", "high_skinned": "mesh:Puc,Shw,Shq,Nor,Ski"}
         args = ["shaders", "--out", str(out), "--format", "json", "--backend", "all"]
         for spec in specs.values():
@@ -866,6 +867,7 @@ async def test_shader_cross_compile():
             for path in matches:
                 stem = path.stem
                 if all(f"{p}" in stem for p in props) and (("Shq" in stem) == ("Shq" in props)) and \
+                        (("Lim" in stem) == ("Lim" in props)) and (("Dlo" in stem) == ("Dlo" in props)) and \
                         (("Ter" in stem) == ("Ter" in props)) and (("Ski" in stem) == ("Ski" in props)):
                     data = json.loads(path.read_text())
                     stages = data.get("stages", [])
@@ -874,7 +876,7 @@ async def test_shader_cross_compile():
             check(False, f"no {lang} output of {specs[name]} in {[p.name for p in matches]}")
             return ""
 
-        for name in ("high", "high_terrain", "high_skinned"):
+        for name in ("high", "high_terrain", "high_skinned", "low", "low_directional"):
             hlsl = fragment(name, "hlsl5")
             check("SampleCmpLevelZero" in hlsl, f"{name}: HLSL compares at LOD 0")
             check("[loop]" in hlsl, f"{name}: HLSL keeps the shadow loops as loops")
