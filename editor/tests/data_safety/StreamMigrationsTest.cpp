@@ -481,7 +481,7 @@ TEST(StreamMigrations, ProjectV1KeepsPerspectiveSort){
     EXPECT_TRUE(SortingLayers::transparencySortModeFromToken(root["transparencySortMode"].as<std::string>(), mode));
     EXPECT_EQ(mode, TransparencySortMode::PERSPECTIVE);
     EXPECT_EQ(root["sortingLayers"].size(), 2u);
-    EXPECT_EQ(result.log.lines.size(), 3u) << "the sort mode, the submesh order and the device tiers";
+    EXPECT_EQ(result.log.lines.size(), 4u) << "the sort mode, the submesh order, the device tiers and, 4 -> 5, their cells";
     ASSERT_TRUE(root["mesh"]["fbxSubmeshOrder"]);
     ModelProjectSettings meshSettings;
     decodeModelProjectSettings(root["mesh"], meshSettings);
