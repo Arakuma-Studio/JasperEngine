@@ -4,16 +4,21 @@
 // The watcher end to end on a real temp folder, for the native backend and the polling one
 // (S05 AC1, AC2, AC4, AC5): what comes out of FileWatchService for each kind of edit.
 
+#include "FileChangeCoalescer.h"
 #include "FileWatchService.h"
 #include "ProjectFileIndex.h"
 #include "WatchTestSupport.h"
 #include "backends/Backends.h"
+#include "AllocationCounter.h"
 #include "jobs/detail/TimedWait.h"
 #include "support/AsyncReceipts.h"
 
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <cstdio>
+#include <initializer_list>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -36,6 +41,17 @@ namespace {
     // The polling backend runs at 250 ms in these tests (the shortest interval allowed)
     constexpr fileWatcherMs POLL_INTERVAL{250};
 
+    // A CI runner can stop one thread for over a second while the others go on: a wait for the
+    // watcher ends on its report, and this limit only on a hang
+    fileWatcherMs hangGuard() { return fileWatcherMs(static_cast<int64_t>(testsupport::hangGuardSeconds() * 1000.0)); }
+
+    // How long a state of a file must last before the watcher reports it: an entry's quiet window and
+    // its second stat, or the hold of a removal
+    fileWatcherMs settleTime() {
+        const FileChangeCoalescer::Settings settings;
+        return std::min(settings.quiet + settings.settleGap, settings.deleteHold);
+    }
+
     class FileWatcherTests : public ::testing::TestWithParam<WatchBackendKind> {
     protected:
         WatchTempDir dir;
@@ -45,6 +61,7 @@ namespace {
         FileWatchService service;
         FileWatchSubscription subscription;
         std::shared_ptr<WatchReceipt> receipt;
+        bool slowSave = false;
 
         void SetUp() override {
             // no System in this binary: the warnings are the test's
@@ -77,14 +94,37 @@ namespace {
             out.swap(changes);
             return out;
         }
+        // A save of several steps (a write is two: it empties the file, then fills it). One that took as
+        // long as the watcher needs to settle had a state in between that it rightly reports: this
+        // thread was stopped half-way. (Timed from before the first step: the stop can follow it at once.)
+        template<class Steps>
+        void save(const Steps& steps) {
+            const auto start = std::chrono::steady_clock::now();
+            steps();
+            slowSave = std::chrono::steady_clock::now() - start >= settleTime();
+        }
         // Wait for the backend's own notification, then drain its receipt to include duplicates.
         std::vector<FileChange> collect(size_t expected) {
+            const auto start = std::chrono::steady_clock::now();
             std::unique_lock<std::mutex> lock(mutex);
-            EXPECT_TRUE(jobs::detail::timedWait(changesReady, lock, limit(), [&]() { return changes.size() >= expected; }));
+            EXPECT_TRUE(jobs::detail::timedWait(changesReady, lock, hangGuard(), [&]() { return changes.size() >= expected; }))
+                << changes.size() << " of " << expected << " changes";
             lock.unlock();
-            EXPECT_TRUE(service.flush(limit()));
+            const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            const double budget = static_cast<double>(limit().count());
+            if (took > budget) std::printf("[bench] FileWatcherTests: reported after %.0f ms (budget %.0f)\n", took, budget);
+            if (const double slack = testsupport::perfSlack(); slack > 0.0) {
+                EXPECT_LE(took, budget * slack);
+            }
+            EXPECT_TRUE(service.flush(hangGuard()));
             return take();
         }
+        // What the last save() of `file` gave: one change. Only a save slower than settleTime() may give
+        // more, of the kinds its steps can give, the last with the finished content. At most two per step:
+        // the system sets a file's size and its time one after the other, and a busy disk can hold it
+        // between them (ext4 kept an emptied file at its old time for 0.77 s).
+        void expectSaved(const std::vector<FileChange>& got, const fs::path& file, FileChangeKind kind, uint64_t size, size_t steps,
+                         std::initializer_list<FileChangeKind> stepKinds) const;
         static size_t countKind(const std::vector<FileChange>& list, FileChangeKind kind, bool directory) {
             return static_cast<size_t>(std::count_if(list.begin(), list.end(), [&](const FileChange& c) {
                 return c.kind == kind && c.directory == directory;
@@ -103,13 +143,29 @@ namespace {
     std::string fileWatcherDescribe(const std::vector<FileChange>& list) {
         std::string out;
         for (const FileChange& c : list) {
-            out += std::string(fileChangeKindName(c.kind)) + " " + c.path.generic_string();
+            out += std::string(fileChangeKindName(c.kind)) + " " + c.path.generic_string() + " (" + std::to_string(c.size) + " bytes)";
             if (c.kind == FileChangeKind::Moved) out += " < " + c.oldPath.generic_string();
             out += "\n";
         }
         return out;
     }
 
+}
+
+void FileWatcherTests::expectSaved(const std::vector<FileChange>& got, const fs::path& file, FileChangeKind kind, uint64_t size,
+                                   size_t steps, std::initializer_list<FileChangeKind> stepKinds) const {
+    ASSERT_FALSE(got.empty());
+    if (!slowSave) {
+        ASSERT_EQ(got.size(), 1u) << fileWatcherDescribe(got);
+        EXPECT_EQ(got[0].kind, kind);
+    }
+    EXPECT_LE(got.size(), 2 * steps) << fileWatcherDescribe(got);
+    for (const FileChange& c : got) {
+        EXPECT_EQ(c.path, file);
+        EXPECT_TRUE(std::find(stepKinds.begin(), stepKinds.end(), c.kind) != stepKinds.end()) << fileWatcherDescribe(got);
+    }
+    EXPECT_NE(got.back().kind, FileChangeKind::Removed) << fileWatcherDescribe(got);
+    EXPECT_EQ(got.back().size, size) << fileWatcherDescribe(got);
 }
 
 TEST_P(FileWatcherTests, CreateModifyDeleteRename) {
@@ -119,19 +175,14 @@ TEST_P(FileWatcherTests, CreateModifyDeleteRename) {
     ASSERT_TRUE(service.flush(timeLimit(fileWatcherMs(5000))));
     take();
 
-    writeText(file, "one");
+    save([&]() { writeText(file, "one"); });
     std::vector<FileChange> got = collect(1);
-    ASSERT_EQ(got.size(), 1u) << fileWatcherDescribe(got);
-    EXPECT_EQ(got[0].kind, FileChangeKind::Added);
-    EXPECT_EQ(got[0].path, file);
+    ASSERT_NO_FATAL_FAILURE(expectSaved(got, file, FileChangeKind::Added, 3, 2, {FileChangeKind::Added, FileChangeKind::Modified}));
 
     // (another size, so the stamp differs even on a coarse clock)
-    writeText(file, "two, longer");
+    save([&]() { writeText(file, "two, longer"); });
     got = collect(1);
-    ASSERT_EQ(got.size(), 1u) << fileWatcherDescribe(got);
-    EXPECT_EQ(got[0].kind, FileChangeKind::Modified);
-    EXPECT_EQ(got[0].path, file);
-    EXPECT_EQ(got[0].size, 11u);
+    ASSERT_NO_FATAL_FAILURE(expectSaved(got, file, FileChangeKind::Modified, 11, 2, {FileChangeKind::Modified}));
 
     const fs::path renamed = dir.path / "assets" / "b.png";
     fs::rename(file, renamed);
@@ -169,15 +220,17 @@ TEST_P(FileWatcherTests, SafeSaveVimBackup) {
     startWatching();
 
     const fs::path backup = dir.path / "player.lua~";
-    fs::rename(target, backup);
-    writeText(dir.path / "4913", "");
-    fs::remove(dir.path / "4913");
-    writeText(target, "return { speed = 2 }");
-    fs::remove(backup);
+    save([&]() {
+        fs::rename(target, backup);
+        writeText(dir.path / "4913", "");
+        fs::remove(dir.path / "4913");
+        writeText(target, "return { speed = 2 }");
+        fs::remove(backup);
+    });
     const std::vector<FileChange> got = collect(1);
-    ASSERT_EQ(got.size(), 1u) << fileWatcherDescribe(got);
-    EXPECT_EQ(got[0].kind, FileChangeKind::Modified);
-    EXPECT_EQ(got[0].path, target);
+    // gone, back and empty, written
+    ASSERT_NO_FATAL_FAILURE(expectSaved(got, target, FileChangeKind::Modified, 20, 3,
+                                        {FileChangeKind::Removed, FileChangeKind::Added, FileChangeKind::Modified}));
     EXPECT_FALSE(names(got, "~"));
     EXPECT_FALSE(names(got, "4913"));
 }
@@ -187,15 +240,13 @@ TEST_P(FileWatcherTests, TruncateWrite) {
     writeText(target, "body {}");
     startWatching();
 
-    {
+    save([&]() {
         std::ofstream out(target, std::ios::binary | std::ios::trunc);
         out.flush();
         out << "body { color: red; }";
-    }
+    });
     const std::vector<FileChange> got = collect(1);
-    ASSERT_EQ(got.size(), 1u) << fileWatcherDescribe(got);
-    EXPECT_EQ(got[0].kind, FileChangeKind::Modified);
-    EXPECT_EQ(got[0].size, 20u);
+    ASSERT_NO_FATAL_FAILURE(expectSaved(got, target, FileChangeKind::Modified, 20, 2, {FileChangeKind::Modified}));
 }
 
 TEST_P(FileWatcherTests, DeleteRecreate) {
@@ -203,12 +254,14 @@ TEST_P(FileWatcherTests, DeleteRecreate) {
     writeText(target, "v1");
     startWatching();
 
-    fs::remove(target);
-    writeText(target, "v2 bytes");
+    save([&]() {
+        fs::remove(target);
+        writeText(target, "v2 bytes");
+    });
     const std::vector<FileChange> got = collect(1);
-    ASSERT_EQ(got.size(), 1u) << fileWatcherDescribe(got);
-    EXPECT_EQ(got[0].kind, FileChangeKind::Modified);
-    EXPECT_EQ(got[0].path, target);
+    // gone, back and empty, written
+    ASSERT_NO_FATAL_FAILURE(expectSaved(got, target, FileChangeKind::Modified, 8, 3,
+                                        {FileChangeKind::Removed, FileChangeKind::Added, FileChangeKind::Modified}));
 }
 
 TEST_P(FileWatcherTests, DirectoryMoveExpands) {
@@ -232,11 +285,21 @@ TEST_P(FileWatcherTests, NewDirPopulatedBeforeWatch) {
     startWatching();
     // the files land before a watch on the new folder can exist
     const fs::path folder = dir.path / "fresh";
-    fs::create_directories(folder);
-    for (int i = 0; i < 20; i++) writeText(folder / ("f" + std::to_string(i) + ".lua"), "return " + std::to_string(i));
+    save([&]() {
+        fs::create_directories(folder);
+        for (int i = 0; i < 20; i++) writeText(folder / ("f" + std::to_string(i) + ".lua"), "return " + std::to_string(i));
+    });
     const std::vector<FileChange> got = collect(20);
     EXPECT_EQ(countKind(got, FileChangeKind::Added, false), 20u) << fileWatcherDescribe(got);
-    EXPECT_EQ(got.size(), 20u) << fileWatcherDescribe(got);
+    size_t ofTheFiles = 0;
+    for (int i = 0; i < 20; i++) {
+        const fs::path file = folder / ("f" + std::to_string(i) + ".lua");
+        std::vector<FileChange> own;
+        std::copy_if(got.begin(), got.end(), std::back_inserter(own), [&](const FileChange& c) { return c.path == file; });
+        ofTheFiles += own.size();
+        ASSERT_NO_FATAL_FAILURE(expectSaved(own, file, FileChangeKind::Added, i < 10 ? 8 : 9, 2, {FileChangeKind::Added, FileChangeKind::Modified}));
+    }
+    EXPECT_EQ(got.size(), ofTheFiles) << fileWatcherDescribe(got);
 }
 
 TEST_P(FileWatcherTests, OverflowEmitsRescan) {
@@ -249,7 +312,7 @@ TEST_P(FileWatcherTests, OverflowEmitsRescan) {
     service.setSuppressDeliveryForTesting(false);
     {
         std::unique_lock<std::mutex> lock(mutex);
-        ASSERT_TRUE(jobs::detail::timedWait(changesReady, lock, fileWatcherMs(5000), [&]() {
+        ASSERT_TRUE(jobs::detail::timedWait(changesReady, lock, hangGuard(), [&]() {
             return std::any_of(changes.begin(), changes.end(), [](const FileChange& c) { return c.kind == FileChangeKind::Rescan; });
         }));
     }
@@ -410,7 +473,7 @@ namespace {
         ASSERT_TRUE(service.stats().indexReady);
         EXPECT_EQ(service.stats().state, state);
         writeText(file, "return 1");
-        EXPECT_TRUE(changed.waitFor(timeLimit(3000.0)));
+        EXPECT_TRUE(changed.waitFor(static_cast<double>(hangGuard().count())));
     }
 
 }
@@ -442,7 +505,7 @@ TEST_P(FileWatcherPolling, DeleteRecreateAcrossALateScan) {
     ASSERT_TRUE(gate->waitArrived(2));
     // The dispatcher processed the real removal, then crossed the old timer's
     // two intervals plus 100 ms with the next scan still behind the gate.
-    ASSERT_TRUE(receipt->aged.waitFor(static_cast<double>(limit().count())));
+    ASSERT_TRUE(receipt->aged.waitFor(static_cast<double>(hangGuard().count())));
     EXPECT_TRUE(receipt->heldForScan) << "a timer could release this removal without the next scan";
     EXPECT_TRUE(take().empty()) << "the next scan has not run";
     writeText(target, "v2 bytes");
