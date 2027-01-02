@@ -882,7 +882,7 @@ TEST_F(TerrainWorldImportFailsTest, TilesThatCannotBePutBackAreKept) {
     ASSERT_NE(importFolderFiles(folder), before) << "the test made no tile fail to go back";
     const fs::path kept = keptTiles(before);
     ASSERT_FALSE(kept.empty()) << "the old tiles are gone: " << result.error;
-    EXPECT_NE(result.error.find(FileUtils::pathToUtf8(kept)), std::string::npos) << result.error;
+    EXPECT_NE(result.error.find(FileUtils::pathToShownUtf8(kept)), std::string::npos) << result.error;
     EXPECT_EQ(result.error.find("Nothing was changed"), std::string::npos) << result.error;
     EXPECT_FALSE(fs::exists(kept.parent_path().parent_path() / "after")) << "the import's own tiles stay for nothing";
 
@@ -979,7 +979,7 @@ TEST_F(TerrainWorldImportFailsTest, AFailedUndoKeepsTheOldTiles) {
     ASSERT_FALSE(history()->canRedo());
     const fs::path kept = keptTiles(before);
     ASSERT_FALSE(kept.empty()) << "the old tiles are gone: " << problem;
-    EXPECT_NE(problem.find(FileUtils::pathToUtf8(stashRoot())), std::string::npos) << problem;
+    EXPECT_NE(problem.find(FileUtils::pathToShownUtf8(stashRoot())), std::string::npos) << problem;
     EXPECT_NE(problem.find("Redo"), std::string::npos) << problem;
 }
 

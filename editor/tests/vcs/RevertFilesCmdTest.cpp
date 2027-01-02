@@ -16,6 +16,7 @@
 #include "io/AtomicFile.h"
 #include "vcs/VcsEditorOps.h"
 #include "util/AssetDatabase.h"
+#include "util/FileUtils.h"
 
 namespace RevertFilesCmdTest_cpp {
 
@@ -128,7 +129,8 @@ namespace {
                 ASSERT_EQ(copies.size(), 1u) << when << ": the only copy of the edit is gone";
                 const fs::path folder = fs::path(copies[0].string().substr(0, copies[0].string().size() - file.size() - 1));
                 EXPECT_EQ(folder / file, copies[0]) << "found by the file's own path";
-                EXPECT_NE(text.find(folder.string() + ":"), std::string::npos) << text;
+                // (with the system's own separators, whatever the project's path has)
+                EXPECT_NE(text.find(FileUtils::pathToShownUtf8(folder) + ":"), std::string::npos) << text;
                 close();
             }
         }
