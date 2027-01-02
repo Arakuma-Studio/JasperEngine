@@ -379,6 +379,19 @@ namespace {
         const bool asyncLoading = Engine::isAsyncLoading();
     };
 
+    // the game draws and does not update: held by a tool, or the app paused
+    struct StoodStill {
+        const bool paused;
+        explicit StoodStill(bool paused) : paused(paused){
+            if (paused) Engine::systemPause();
+            else Engine::setSimulationHeld(true);
+        }
+        ~StoodStill(){
+            if (paused) Engine::systemResume();
+            else Engine::setSimulationHeld(false);
+        }
+    };
+
 }
 
 // #1365: with Async Loading a sky's image can be ready after the frame asked for it to make the light and before the sky
@@ -446,6 +459,63 @@ TEST_F(SkyGpu, TheDrawLeavesAChangedSkysImageToItsLight){
     ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return faces.lights(component) && TextureDataPool::getLoadingCount() == 0; }));
     EXPECT_EQ(faces.readCount(), 6) << "the faces were read more than once";
     EXPECT_EQ(log.count(D_LOG_ERROR), 0u) << log.describeErrors();
+}
+
+// a held game (a recording that waits for its frame, a tool) draws and does not update: no update makes the light, and the
+// draw takes the image as it comes
+TEST_F(SkyGpu, AHeldGameShowsAChangedSky){
+    JASPER_REQUIRE_GPU();
+    Skybox sky(&scene);
+    const SkyboxComponent& component = sky.getComponent<SkyboxComponent>();
+    {
+        HeldFaces before(dir, "before");
+        before.setOn(sky);
+        ASSERT_TRUE(before.finish());
+        ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return component.loaded && before.lights(component) && TextureDataPool::getLoadingCount() == 0; }));
+    }
+    HeldFaces faces(dir, "changed");
+    faces.setOn(sky);
+    GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(component.needUpdateTexture);
+    {
+        StoodStill held(false);
+        ASSERT_TRUE(faces.finish());
+        GpuEnvironment::drawFrames(2);
+        EXPECT_FALSE(component.needUpdateTexture) << "a recording waits for a sky that no draw takes";
+        EXPECT_TRUE(scene.getSystem<RenderSystem>()->isAllLoaded());
+    }
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return faces.lights(component); }));
+}
+
+// the first light of a sky that shows already (here its image could not be read before) is waited for only while updates run
+TEST_F(SkyGpu, AHeldOrPausedGameDoesNotWaitForTheFirstLight){
+    JASPER_REQUIRE_GPU();
+    const RenderSystem& renderSystem = *scene.getSystem<RenderSystem>();
+    for (const bool paused : {false, true}){
+        SCOPED_TRACE(paused ? "paused" : "held");
+        const std::string name = paused ? "paused" : "held";
+        Skybox sky(&scene);
+        const SkyboxComponent& component = sky.getComponent<SkyboxComponent>();
+        {
+            HeldFaces broken(dir, name + "broken");
+            std::ofstream(dir.str() + "/" + name + "broken3.png", std::ios::trunc) << "no image";
+            broken.setOn(sky);
+            broken.finish();
+            ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return component.loaded && Engine::areScenesLoaded(); })) << Engine::describeNotLoaded();
+        }
+        HeldFaces faces(dir, name + "first");
+        faces.setOn(sky);
+        GpuEnvironment::drawFrames(1);
+        EXPECT_TRUE(component.loaded);
+        EXPECT_FALSE(renderSystem.isAllLoaded()) << "the scene counts as loaded without the sky's light";
+        {
+            StoodStill still(paused);
+            GpuEnvironment::drawFrames(2);
+            EXPECT_TRUE(renderSystem.isAllLoaded()) << "a game without updates waits for a light that no update makes";
+        }
+        ASSERT_TRUE(faces.finish());
+        EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return faces.lights(component) && renderSystem.isAllLoaded(); }));
+    }
 }
 
 // a loading screen ends although a file of the sky cannot be read: no light is waited for

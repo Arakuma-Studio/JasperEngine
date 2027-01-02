@@ -3397,7 +3397,7 @@ void RenderSystem::releaseSkyEnvironment(SkyboxComponent& sky){
 
 bool RenderSystem::leaveSkyImageToLight(const SkyboxComponent& sky) const{
     // (an image that is on the GPU already is drawn: nothing uploads it)
-    if (!skyLightWaits || sky.texture.isReady())
+    if (skyLightWaitFrame != SystemRender::getFrameCount() || sky.texture.isReady())
         return false;
     // the frame shows the sky without it, also when it is there by now
     Texture::countLoadingAnswer();
@@ -3431,7 +3431,7 @@ RenderSystem::CubeCopyState RenderSystem::cubeFaceCopyState(const Texture& textu
 // generates (or regenerates) the IBL environment maps from the sky texture,
 // must run while the texture pixels are still on CPU (before the sky GPU upload)
 void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky){
-    skyLightWaits = false;
+    skyLightWaitFrame = NO_FRAME;
     if (!sky.needUpdateEnvironment)
         return;
 
@@ -3481,7 +3481,7 @@ void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky){
     TextureLoadResult texResult = sky.texture.load();
 
     if (texResult.state == ResourceLoadState::Loading){
-        skyLightWaits = true;
+        skyLightWaitFrame = SystemRender::getFrameCount();
         return; // try again next frame
     }
 
@@ -20324,10 +20324,13 @@ std::vector<std::string> RenderSystem::describeNotLoadedState(size_t limit) cons
 #endif
 
 void RenderSystem::forEachLoad(const std::function<void(bool, Entity, const char*)>& visit) const{
-    // (not a changed sky's: the light before shows until the new one is there)
+    // the first light of the sky, as the last update found it: not while updates stand still, which would make it. Not a
+    // changed sky's: the light before shows until the new one is there
     auto skyArray = scene->getComponentArray<SkyboxComponent>();
-    if (skyArray->size() > 0)
-        visit(!skyLightWaits || skyArray->getComponentFromIndex(0).envMapsLoaded, skyArray->getEntity(0), "sky light");
+    if (skyArray->size() > 0){
+        const bool waits = skyLightWaitFrame != NO_FRAME && SystemRender::getFrameCount() - skyLightWaitFrame <= 1;
+        visit(!waits || skyArray->getComponentFromIndex(0).envMapsLoaded, skyArray->getEntity(0), "sky light");
+    }
 
 #if JASPERENGINE_VOXEL
     // R20: a volume is not loaded until its first LOD set is on screen
