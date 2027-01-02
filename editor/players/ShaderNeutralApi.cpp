@@ -35,8 +35,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"MinMaxGradient", 0xd41b5db4u},
         {"Ease", 0x9897fd4eu},
         {"LayerMask", 0xc0bc567fu},
-        // (dragThreshold reviewed: how far a finger moves before the UI drags, nothing drawn)
-        {"Input", 0xb2f0b41bu},
+        // (reviewed: dragThreshold, how far a finger moves before the UI drags; rawMouseDelta's two functions. Nothing drawn)
+        {"Input", 0x630d05acu},
         {"InputActionEvent", 0x0f075b4cu},
         {"InputBinding", 0xca780f92u},
         {"InputAction", 0x82b8c81bu},

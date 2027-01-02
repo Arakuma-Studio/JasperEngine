@@ -406,6 +406,21 @@ TEST_F(InputScriptPlayerTest, SpacesLandOnTheCanvas){
     EXPECT_NEAR(Input::getMousePosition().y, 36.0f, 1e-2f);
 }
 
+// an agent's first move of a Play turns a look by all of it, not only the ones after it
+TEST_F(InputScriptPlayerTest, AFirstRelativeMoveCountsInFull){
+    auto script = parsed(scriptFile(R"([
+        {"type": "mouse", "action": "move", "dx": 25, "dy": -10, "space": "canvas"},
+        {"type": "mouse", "action": "move", "dx": 15, "dy": 5, "space": "canvas"}
+    ])", R"(, "gap_frames": 1)"));
+    ScriptPlayer player(script, PlayerHost(), PlayOptions());
+    uint64_t frame = 0;
+    for (const Vector2& moved : {Vector2(25.0f, -10.0f), Vector2(15.0f, 5.0f)}) {
+        runFrame(player, frame++);
+        EXPECT_NEAR(Input::getMouseDelta().x, moved.x, 1e-2f);
+        EXPECT_NEAR(Input::getMouseDelta().y, moved.y, 1e-2f);
+    }
+}
+
 // #1198: an agent's touch and mouse at canvas (1104, 407) on a 1280 x 720 screen and canvas arrive
 // at (1104, 407), not a hair above the row (main: 406.99997, the HTML UI's row 406)
 TEST_F(InputScriptPlayerTest, CanvasPointsArriveExactlyOnAnIdentityView){

@@ -39,6 +39,7 @@
 #include "vfx/VfxRender.h"
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <set>
 #include <system_error>
@@ -113,8 +114,11 @@ namespace {
 
     // A scene as the editor draws it and as a phone of the tier does
     struct PhoneScene {
-        PhoneScene(Project* project, Scene* scene, const CostTier& tier): project(project), scene(scene), tier(tier), renderer(scene->getSystem<RenderSystem>()) {
-            here = renderer->getMeshShaderEnvironment();
+        PhoneScene(Project* project, Scene* scene, const CostTier& tier): PhoneScene(project, scene) { ask(tier); }
+        // `here` alone: the settings this editor draws with are the project's, before asBuild puts a build's in their place
+        PhoneScene(Project* project, Scene* scene): project(project), scene(scene), renderer(scene->getSystem<RenderSystem>()), here(renderer->getMeshShaderEnvironment()) {}
+        void ask(const CostTier& of) {
+            tier = of;
             const QualityTargetScope scope = onPhone();
             phone = renderer->resolveMeshShaderEnvironment();
             phone.pbrTier = MaterialPbr::resolveTier(true, project->settings().getMobilePbrTier());
@@ -131,6 +135,7 @@ namespace {
         CostTier tier;
         std::shared_ptr<RenderSystem> renderer;
         MeshShaderEnvironment here, phone;
+        std::set<ShaderKey> passesHere;   // drawnHere
     };
 
     bool meshSettled(const MeshComponent& mesh) {
@@ -271,6 +276,19 @@ namespace {
         return keys;
     }
 
+    // A scene of a list, whose passes here are asked for too
+    PhoneScene drawnHere(Project* project, Scene* scene) {
+        PhoneScene view(project, scene);
+        view.passesHere = scenePasses(view, view.here);
+        return view;
+    }
+
+    // `work` at the settings of the build `settings` is of, the project's own without one
+    void asBuild(Project* project, const Project* settings, const std::function<void()>& work) {
+        if (settings) project->shaders().withSettingsOf(*settings, work);
+        else work();
+    }
+
     // The full-screen passes only one of the two draws
     struct PassChanges {
         std::set<ShaderKey> editorOnly;
@@ -292,8 +310,7 @@ namespace {
             }
         }
         for (const ShaderKey& key : phone) list.add(key, ShaderPool::getShaderTypeName(ShaderPool::getShaderTypeFromKey(key), true));
-        const std::set<ShaderKey> here = scenePasses(view, view.here);
-        for (const ShaderKey& key : here) {
+        for (const ShaderKey& key : view.passesHere) {
             if (phone.count(key)) continue;
             if (changes) changes->editorOnly.insert(key);
             const std::string name = ShaderPool::getShaderTypeName(ShaderPool::getShaderTypeFromKey(key), true);
@@ -301,7 +318,7 @@ namespace {
             if (!other && std::find(targets.skippedPasses.begin(), targets.skippedPasses.end(), name) == targets.skippedPasses.end()) targets.skippedPasses.push_back(name);
         }
         for (const ShaderKey& key : phone)
-            if (changes && !here.count(key)) changes->phoneOnly.insert(key);
+            if (changes && !view.passesHere.count(key)) changes->phoneOnly.insert(key);
         for (const PostProcessPass& pass : view.scene->getPostProcessPasses())
             if (pass.enabled) list.add(ShaderPool::getShaderKey(ShaderType::POSTPROCESS, 0, ShaderPool::registerCustomShader(pass.shader)), "post_process");
     }
@@ -437,17 +454,23 @@ ShaderTargets entityShaders(Project* project, SceneProject* sceneProject, Entity
     return targets;
 }
 
-ShaderTargets sceneShaders(Project* project, SceneProject* sceneProject, const CostDevice& device) {
+ShaderTargets sceneShaders(Project* project, SceneProject* sceneProject, const CostDevice& device, const Project* settings) {
     ShaderTargets targets;
-    TargetList list(targets);
-    const PhoneScene view(project, sceneProject->scene, costTier(project, device));
-    for (Entity entity : sceneProject->entities) addWithGenerated(list, view, entity, -1);
-    addPasses(list, view, targets);
+    PhoneScene view = drawnHere(project, sceneProject->scene);
+    asBuild(project, settings, [&]() {
+        TargetList list(targets);
+        view.ask(costTier(project, device));
+        for (Entity entity : sceneProject->entities) addWithGenerated(list, view, entity, -1);
+        addPasses(list, view, targets);
+    });
     return targets;
 }
 
-ShaderTargets frameShaders(Project* project, const std::vector<SceneProject*>& scenes, const std::vector<FrameShader>& drawn, double framePixels,
-                           const CostDevice& device) {
+namespace {
+
+// `views`: of `scenes`, in their order
+ShaderTargets listFrame(Project* project, const std::vector<SceneProject*>& scenes, std::vector<PhoneScene>& views, const std::vector<FrameShader>& drawn,
+                        double framePixels, const CostDevice& device) {
     ShaderTargets targets;
     TargetList list(targets);
     const CostTier tier = costTier(project, device);
@@ -455,9 +478,11 @@ ShaderTargets frameShaders(Project* project, const std::vector<SceneProject*>& s
     std::map<ShaderKey, ShaderKey> phoneKeys;
     PassChanges passes;
     std::map<std::pair<const Scene*, Entity>, Entity> owners;
-    for (SceneProject* open : scenes) {
+    for (size_t i = 0; i < scenes.size(); i++) {
+        SceneProject* open = scenes[i];
         Scene* scene = open->scene;
-        const PhoneScene view(project, scene, tier);
+        PhoneScene& view = views[i];
+        view.ask(tier);
         list.useScene(open == scenes.front() ? 0 : open->id);
         for (Entity entity : open->entities) {
             addWithGenerated(list, view, entity, -1);
@@ -530,6 +555,17 @@ ShaderTargets frameShaders(Project* project, const std::vector<SceneProject*>& s
         else row.fragments = 0.0;
     }
     targets.framePixels = framePixels;
+    return targets;
+}
+
+}
+
+ShaderTargets frameShaders(Project* project, const std::vector<SceneProject*>& scenes, const std::vector<FrameShader>& drawn, double framePixels,
+                           const CostDevice& device, const Project* settings) {
+    std::vector<PhoneScene> views;
+    for (const SceneProject* open : scenes) views.push_back(drawnHere(project, open->scene));
+    ShaderTargets targets;
+    asBuild(project, settings, [&]() { targets = listFrame(project, scenes, views, drawn, framePixels, device); });
     return targets;
 }
 

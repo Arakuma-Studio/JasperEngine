@@ -11,6 +11,7 @@
 #include "bundle/LuaApiScan.h"
 #include "bundle/LuaPathPatterns.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 #include "media/VideoFormats.h"
 #include "util/AssetDatabase.h"
 #include "util/FileUtils.h"
@@ -22,9 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
-#include <fstream>
 #include <functional>
-#include <iterator>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -32,13 +31,6 @@ using namespace jasperengine::editor;
 namespace fs = std::filesystem;
 
 namespace {
-
-    bool exportReadBytes(const fs::path& path, std::vector<uint8_t>& out) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        return !in.bad();
-    }
 
     // the project's scene of a bundle file's GUID, 0 when none
     uint32_t exportSceneOfGuid(const Project& project, const std::string& guid) {
@@ -311,19 +303,20 @@ bool bundles::updateCatalog(const fs::path& file, const jasperengine::bundle::Bu
     jasperengine::bundle::BundleCatalog catalog = target;
     catalog.entries.clear();
     std::error_code ec;
-    if (fs::exists(file, ec)) {
+    if (fs::exists(file, ec) || ec) {
+        // the other bundles are listed nowhere else: a catalog that is there and cannot be read stays
         std::vector<uint8_t> bytes;
+        if (!SharedFileReader::readAll(file, bytes)) {
+            error = "the bundle catalog " + FileUtils::pathToGenericUtf8(file) +
+                    " cannot be read, and it lists the other bundles of this folder. It was not changed: export again, or delete it and export every bundle";
+            return false;
+        }
         jasperengine::bundle::CatalogReadOptions options;
         options.publicKeys = publicKeys;
         const std::shared_ptr<const jasperengine::bundle::PackCipher> cipher =
             contentKey ? jasperengine::bundle::makeContentCipher(*contentKey) : nullptr;
         options.cipher = cipher.get();
-        jasperengine::bundle::CatalogReadResult read;
-        if (!exportReadBytes(file, bytes)) {
-            read.error = "it cannot be read";
-        } else {
-            read = jasperengine::bundle::readCatalogFile(bytes, options);
-        }
+        const jasperengine::bundle::CatalogReadResult read = jasperengine::bundle::readCatalogFile(bytes, options);
         if (read.ok() && read.catalog.platform == target.platform && read.catalog.backend == target.backend) {
             catalog.entries = read.catalog.entries;
             catalog.extra = read.catalog.extra;

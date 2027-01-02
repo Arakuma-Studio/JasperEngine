@@ -5,6 +5,7 @@
 
 #include "io/AtomicFile.h"
 #include "io/JPak.h"
+#include "io/watch/SharedFileReader.h"
 #include "jobs/JobSystem.h"
 
 #include "zstd.h"
@@ -50,13 +51,6 @@ namespace jasperengine::editor {
             if (ZSTD_isError(written) || (uint64_t)written * 100 > (uint64_t)in.size() * 95) return false;
             out.resize(written);
             return true;
-        }
-
-        bool packReadWhole(const std::filesystem::path& path, std::vector<uint8_t>& out) {
-            std::ifstream in(path, std::ios::binary);
-            if (!in) return false;
-            out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-            return !in.bad();
         }
 
         // Reads `path` in chunks, each encrypted from its offset when `cipher` is set, and hands
@@ -164,7 +158,7 @@ namespace jasperengine::editor {
                     item.plainSha = hasher.finish();
                     return;
                 }
-                if (!packReadWhole(item.source, item.stored) || item.stored.size() != size) {
+                if (!SharedFileReader::readAll(item.source, item.stored) || item.stored.size() != size) {
                     item.error = "cannot read " + item.source.string();
                     return;
                 }

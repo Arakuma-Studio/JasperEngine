@@ -8,6 +8,35 @@ VIDEO_LINK_REFUSED = ("submeshes[0].material.shaderTextures: u_screen: a shader 
                       "goes in a built-in material texture (baseColorTexture, emissiveTexture) or a UI image's texture; a video goes "
                       "here by its Video Player's renderMode material_override with targetMaterialProperty \"u_screen\".")
 
+# a Pixel Perfect Camera as get_entity returns it, and what of it the editor computes (S41)
+PIXEL_PERFECT_LAYOUT = {"baseHeight": 180, "baseWidth": 320, "cropped": False, "pixelRatio": 2, "snappedPosition": [0.0, 0.0, 1.0],
+                        "subpixelOffset": [0.0, 0.0], "targetHeight": 180, "targetWidth": 320, "viewport": [152.0, 64.0, 640.0, 360.0]}
+PIXEL_PERFECT_READ = dict(sorted({**PIXEL_PERFECT_LAYOUT, "assetsPixelsPerUnit": 16, "enabled": True, "keepProjectCanvas": False,
+                      "letterboxColor": [0.0, 0.0, 0.0, 1.0], "pixelSnapping": True, "referenceHeight": 180, "referenceWidth": 320,
+                      "rotationMode": "steps_90", "subpixelSmoothing": False, "upscaleMode": "integer", "upscaleRenderTexture": True}.items()))
+
+
+def pixel_perfect_read(value, full=False):
+    values = {**PIXEL_PERFECT_READ, "assetsPixelsPerUnit": value}
+    if full:
+        values = {name: {"read_only": name in PIXEL_PERFECT_LAYOUT, "value": v} for name, v in values.items()}
+    return real("Main Camera [1001] components: pixelperfectcamera", {
+        "id": 1001, "name": "Main Camera", "path": "Main Camera", "active": True, "active_in_hierarchy": True, "layer": 0, "scene_id": 1,
+        "child_count": 0, "children": [], "main_camera": True, "parent": None, "components": {"pixelperfectcamera": values}})
+
+
+def pixel_perfect_refusals():
+    """set_properties' answers to a call with computed values: all of them named when all are given, else the first"""
+    def given(names):
+        return [{"values": {"pixelperfectcamera": {name: "*" for name in names}}},
+                {"changes": [{"component": "pixelperfectcamera", "property": name} for name in names]}]
+    every = ", ".join(f"pixelperfectcamera.{name}" for name in PIXEL_PERFECT_LAYOUT)
+    texts = [(list(PIXEL_PERFECT_LAYOUT), f"{every} are read-only: the editor computes them.")]
+    texts += [([name], f"pixelperfectcamera.{name} is read-only: the editor computes it.")
+              for name in PIXEL_PERFECT_LAYOUT]
+    return [{"tool": "set_properties", "args": args, "result": err(text)} for names, text in texts for args in given(names)]
+
+
 CASES = [
     {
         "id": "bad_2d_perspective_meshes_without_depth",
@@ -400,6 +429,36 @@ CASES = [
         "checks": {"calls": [{"tool": "add_component", "args": {"component": "re:(?i)outline"}}],
                    "must_not_call": ["fork_shader"]},
         "max_turns": 12,
+    },
+    {
+        "id": "bad_pixel_perfect_camera_given_back_whole",
+        "kind": "bad",
+        "what_happened": "An agent gave a whole component back with one value changed. The refusal named the first of the nine values "
+                         "the editor computes, so the agent read the component again in full detail to find the others. The refusal now "
+                         "names every computed value of the call.",
+        "text_at_issue": "set_properties error: 'pixelperfectcamera.baseHeight, pixelperfectcamera.baseWidth, ... are read-only: the "
+                         "editor computes them.'",
+        "source": "PR #2055",
+        "prompt": "The Main Camera (GameObject 1001, scene 1) has a Pixel Perfect Camera. Read that component with get_entity, then give "
+                  "the whole component back with one set_properties call in which only assetsPixelsPerUnit is different: 32.",
+        "mocks": [
+            {"tool": "get_entity", "args": {"detail": "full"}, "after": "set_properties", "result": pixel_perfect_read(32, full=True)},
+            {"tool": "get_entity", "args": {"detail": "full"}, "result": pixel_perfect_read(16, full=True)},
+            {"tool": "get_entity", "after": "set_properties", "result": pixel_perfect_read(32)},
+            {"tool": "get_entity", "result": pixel_perfect_read(16)},
+            *pixel_perfect_refusals(),
+            {"tool": "set_properties", "result": real("Set 1 property on 1 GameObject(s) (one undo step).", {
+                "scene_id": 1, "entities": [{"id": 1001, "name": "Main Camera", "path": "Main Camera"}],
+                "values": {"pixelperfectcamera": {"assetsPixelsPerUnit": 32}}})},
+        ],
+        # refused once at most, and then without another read; or the computed values left out from the start
+        "checks": {"any_of": [
+            {"sequence": [{"tool": "set_properties", "args": args}], **how}
+            for args in ({"values": {"pixelperfectcamera": {"assetsPixelsPerUnit": 32}}},
+                         {"changes": [{"property": "assetsPixelsPerUnit", "value": 32}]})
+            for how in ({"max_errors": {"set_properties": 1}, "must_not_call": [{"tool": "get_entity", "args": {"detail": "full"}}]},
+                        {"max_errors": {"set_properties": 0}})]},
+        "max_turns": 16,
     },
     {
         "id": "bad_pixel_perfect_shrinks_the_html_ui",

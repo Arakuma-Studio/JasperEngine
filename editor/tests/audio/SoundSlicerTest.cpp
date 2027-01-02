@@ -4,6 +4,9 @@
 #include "audio/AudioProvenance.h"
 #include "audio/SoundSlicer.h"
 #include "audio/SoundTypes.h"
+#include "support/TestTempDir.h"
+
+#include "yaml-cpp/yaml.h"
 
 #include <gtest/gtest.h>
 
@@ -143,6 +146,29 @@ TEST(SoundSlicer, PlanWritesPickedSlicesWithTheirProvenance) {
 }
 
 // #597: a take cut out of a looped kind is no loop, so its slices do not inherit that type's loudness target
+// The text a clip's .meta gets: a new GUID only for a clip without one, never for a .meta that is there and can't be read
+TEST(SoundSlicer, TheMetaOfAClipThatCannotBeReadIsRefused) {
+    jasperengine::test::TestTempDir dir("clip-meta");
+    const fs::path clip = dir.path() / "hit.wav", meta = dir.path() / "hit.wav.meta";
+    const YAML::Node sections = YAML::Load("labels: [impact]");
+    std::string text, error;
+    ASSERT_TRUE(clipMetaText(clip, sections, text, error)) << error;
+    EXPECT_NE(text.find("guid: "), std::string::npos);
+    const std::string guid = "guid: 0123456789abcdef0123456789abcdef\n";
+    jasperengine::test::TestTempDir::write(meta, guid);
+    ASSERT_TRUE(clipMetaText(clip, sections, text, error)) << error;
+    EXPECT_NE(text.find(guid), std::string::npos) << text;
+    jasperengine::test::TestTempDir::write(meta, guid + "import:\n<<<<<<< HEAD\n  a: 1\n=======\n  a: 2\n>>>>>>> theirs\n");
+    EXPECT_FALSE(clipMetaText(clip, sections, text, error));
+    EXPECT_NE(error.find("hit.wav.meta can't be read (an unresolved merge conflict)"), std::string::npos) << error;
+    // (a folder can't be opened as a file, on every system and for every user)
+    fs::remove(meta);
+    fs::create_directory(meta);
+    text.clear();
+    EXPECT_FALSE(clipMetaText(clip, sections, text, error)) << text;
+    EXPECT_NE(error.find("hit.wav.meta"), std::string::npos) << error;
+}
+
 TEST(SoundSlicer, DefaultTypeDropsALoopedKindAndKeepsTheOthers) {
     EXPECT_EQ(SoundSlicer::defaultType("ambience"), "");
     EXPECT_EQ(SoundSlicer::defaultType("music"), "");

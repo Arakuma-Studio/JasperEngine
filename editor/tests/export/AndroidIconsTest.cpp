@@ -317,8 +317,7 @@ TEST(AndroidProject, AnEarlierExportsCodeAddsNoPermission) {
             project->getScenes().emplace_back();
             project->getScenes().back().cppScripts.push_back({code, {}, "System", {}});
         }
-        const AndroidProjectSettings& android = project->settings().getAndroidProjectSettings();
-        const std::vector<std::string> names = Exporter::androidManifestPermissions(*project, android, false, project->getProjectPath(),
+        const std::vector<std::string> names = Exporter::androidManifestPermissions(*project, *project, false, project->getProjectPath(),
                                                                                     Exporter::webSourceRoots(project.get()), false);
         EXPECT_EQ(names, c.counts ? all : std::vector<std::string>());
     }
@@ -334,11 +333,11 @@ TEST(AndroidProject, AsksForTheMicrophoneOnlyWhenTheGameDeclaresIt) {
         TestTempDir dir(declared ? "android-microphone" : "android-no-microphone");
         auto project = androidIconsProjectIn(dir / "game");
         if (declared) project->settings().getApplicationSettings().microphoneUsageDescription = "The pet repeats what you say.";
-        AndroidProjectSettings android = project->settings().getAndroidProjectSettings();
-        const std::vector<std::string> names = Exporter::androidManifestPermissions(*project, android, false, dir / "game", {}, false);
+        const std::shared_ptr<Project> settings = Project::makeSettingsSnapshot(*project);
+        const std::vector<std::string> names = Exporter::androidManifestPermissions(*project, *settings, false, dir / "game", {}, false);
         EXPECT_EQ(std::count(names.begin(), names.end(), recordAudio), declared ? 1 : 0) << (declared ? "declared" : "undeclared");
-        android.permissions.insert("record_audio");
-        const std::vector<std::string> listed = Exporter::androidManifestPermissions(*project, android, false, dir / "game", {}, false);
+        settings->settings().getAndroidProjectSettings().permissions.insert("record_audio");
+        const std::vector<std::string> listed = Exporter::androidManifestPermissions(*project, *settings, false, dir / "game", {}, false);
         EXPECT_EQ(std::count(listed.begin(), listed.end(), recordAudio), 1) << "the list's own, once";
 
         const fs::path target = dir / "export";

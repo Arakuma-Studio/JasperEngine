@@ -727,6 +727,22 @@ void ExportWindow::startRuntimeDownload(const std::string& id) {
     });
 }
 
+bool ExportWindow::takeKeystorePasswords(ExportConfig& config, const Project& settings, bool overwriteTarget) {
+    const AndroidProjectSettings& android = settings.settings().getAndroidProjectSettings();
+    if (config.platform == ShipPlatform::Android && !config.contentOnly && !android.keystorePath.empty() && !m_askKeystorePasswords &&
+        m_keystorePassword[0] == '\0' && !std::getenv("JASPER_ANDROID_KS_PASS")) {
+        m_askKeystorePasswords = true;
+        m_keystoreAsked = android.keystorePath.string() + " (" + android.keystoreAlias + ")";
+        m_pendingOverwrite = overwriteTarget;
+        return false;
+    }
+    config.keystorePassword = m_keystorePassword;
+    config.keyPassword = m_keyPassword;
+    std::fill(std::begin(m_keystorePassword), std::end(m_keystorePassword), '\0');
+    std::fill(std::begin(m_keyPassword), std::end(m_keyPassword), '\0');
+    return true;
+}
+
 void ExportWindow::drawKeystorePasswordDialog() {
     if (m_askKeystorePasswords) {
         ImGui::OpenPopup("Keystore Passwords##ExportKeystore");
@@ -734,17 +750,15 @@ void ExportWindow::drawKeystorePasswordDialog() {
     }
     if (!EditorModal::begin("Keystore Passwords##ExportKeystore", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
         return;
-    const AndroidProjectSettings& android = m_project->settings().getAndroidProjectSettings();
+    const std::string text = "Signing with " + m_keystoreAsked + ". The passwords are used for this build only and never saved.";
     // nothing reports them back: editor_status shows these two fields empty
-    EditorModal::message("Signing with " + android.keystorePath.string() + " (" + android.keystoreAlias +
-                         "). The passwords are used for this build only and never saved.");
+    EditorModal::message(text);
     std::string agentPassword, agentKeyPassword;
     if (EditorModal::field("keystore_password", agentPassword)) std::snprintf(m_keystorePassword, sizeof(m_keystorePassword), "%s", agentPassword.c_str());
     if (EditorModal::field("key_password", agentKeyPassword)) std::snprintf(m_keyPassword, sizeof(m_keyPassword), "%s", agentKeyPassword.c_str());
     dialogui::beginBody(28.0f);
     ImGui::PushTextWrapPos(0.0f);
-    ImGui::Text("Signing with %s (%s). The passwords are used for this build only and never saved.",
-                android.keystorePath.string().c_str(), android.keystoreAlias.c_str());
+    ImGui::TextUnformatted(text.c_str());
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     ImGui::SetNextItemWidth(-1);
@@ -922,8 +936,8 @@ void ExportWindow::drawWindowsSigningSection() {
     ImGui::PopID();
 }
 
-bool ExportWindow::takeSigningPassword(ExportConfig& config, bool overwriteTarget) {
-    const WindowsCodeSigning& signing = m_project->settings().getWindowsProjectSettings().signing;
+bool ExportWindow::takeSigningPassword(ExportConfig& config, const Project& settings, bool overwriteTarget) {
+    const WindowsCodeSigning& signing = settings.settings().getWindowsProjectSettings().signing;
     const bool windowsBuild = config.platform == ShipPlatform::Windows &&
                               (config.mode == ExportMode::Player || (config.mode == ExportMode::Desktop && hostBuildPlatform() == ShipPlatform::Windows));
     if (!windowsBuild || config.contentOnly || !signing.enabled || signing.method != "pfx" ||
@@ -931,6 +945,8 @@ bool ExportWindow::takeSigningPassword(ExportConfig& config, bool overwriteTarge
         return true;
     if (!m_signingPasswordEntered) {
         m_askSigningPassword = true;
+        m_signingAsked = "Signing with " + FileUtils::pathToUtf8(signing.certificate) + ". The password is used for this build only and never saved; set " +
+                         signing.passwordEnv + " to skip this question.";
         m_pendingOverwrite = overwriteTarget;
         return false;
     }
@@ -948,13 +964,10 @@ void ExportWindow::drawSigningPasswordDialog() {
     }
     if (!EditorModal::begin("Certificate Password##ExportSigning", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
         return;
-    const WindowsCodeSigning& signing = m_project->settings().getWindowsProjectSettings().signing;
-    const std::string text = "Signing with " + FileUtils::pathToUtf8(signing.certificate) + ". The password is used for this build only and "
-                             "never saved; set " + signing.passwordEnv + " to skip this question.";
-    EditorModal::message(text);
+    EditorModal::message(m_signingAsked);
     dialogui::beginBody(28.0f);
     ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextUnformatted(text.c_str());
+    ImGui::TextUnformatted(m_signingAsked.c_str());
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     ImGui::SetNextItemWidth(-1);

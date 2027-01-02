@@ -5,23 +5,12 @@
 
 #include "Out.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 
 #include <algorithm>
-#include <fstream>
 
 using namespace jasperengine;
 namespace fs = std::filesystem;
-
-namespace {
-
-    bool readSlotFile(const fs::path& path, std::string& out){
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        return true;
-    }
-
-}
 
 editor::SaveSlotCmd::SaveSlotCmd(Action action, std::string slot, uint64_t generation, savegame::CorruptMode mode)
     : action(action), slot(std::move(slot)), generation(generation), mode(mode){
@@ -51,7 +40,7 @@ bool editor::SaveSlotCmd::snapshot(const std::vector<std::string>& names){
         SlotState& state = slots[name];
         for (const fs::path& path : store.slotFiles(name)){
             std::string bytes;
-            if (!readSlotFile(path, bytes)){
+            if (!SharedFileReader::readAll(path, bytes)){
                 error = "Couldn't read " + path.filename().string() + " to keep it for undo";
                 return false;
             }

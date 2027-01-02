@@ -159,6 +159,8 @@ json PlayerConfig::toJson() const {
         out["input"]["dragThreshold"] = dragThreshold;
     if (linuxTouch)
         out["input"]["linuxTouch"] = true;
+    if (rawMouseDelta)
+        out["input"]["mouseDelta"] = "raw";
     // (only when set: a game at the defaults keeps its file)
     if (fixedTimestep != PlayerConfig().fixedTimestep || maximumDeltaTime != PlayerConfig().maximumDeltaTime || smoothStartFrames != 0) {
         out["time"] = {{"fixedTimestep", fixedTimestep}, {"maximumDeltaTime", maximumDeltaTime}};
@@ -433,6 +435,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.simulateTouchFromMouse = input->value("simulateTouchFromMouse", false);
             config.dragThreshold = input->value("dragThreshold", 0.0f);
             config.linuxTouch = input->value("linuxTouch", false);
+            config.rawMouseDelta = input->value("mouseDelta", "") == "raw";
             if (const auto cursor = input->find("gamepadCursor"); cursor != input->end() && cursor->is_object()){
                 GamepadCursorSettings& c = config.gamepadCursor;
                 c.speed = cursor->value("speed", c.speed);

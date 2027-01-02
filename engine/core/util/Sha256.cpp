@@ -3,9 +3,10 @@
 
 #include "Sha256.h"
 
+#include "io/watch/SharedFileReader.h"
+
 #include <algorithm>
 #include <cstring>
-#include <fstream>
 #include <vector>
 
 #if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__EMSCRIPTEN__)
@@ -222,23 +223,20 @@ std::string jasperengine::sha256Hex(std::string_view data) {
 }
 
 bool jasperengine::sha256File(const std::filesystem::path& path, std::string& hex, std::string* error, uint64_t* size) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+    SharedFileReader in(path);
+    if (!in.isOpen()) {
         if (error) *error = "cannot open " + path.string();
         return false;
     }
     Sha256 hash;
     std::vector<char> chunk(1 << 20);
     uint64_t total = 0;
-    while (in) {
-        in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
-        const std::streamsize got = in.gcount();
-        if (got > 0) {
-            hash.update(chunk.data(), static_cast<size_t>(got));
-            total += static_cast<uint64_t>(got);
-        }
+    int64_t got = 0;
+    while ((got = in.read(chunk.data(), chunk.size())) > 0) {
+        hash.update(chunk.data(), static_cast<size_t>(got));
+        total += static_cast<uint64_t>(got);
     }
-    if (in.bad()) {
+    if (got < 0) {
         if (error) *error = "read error in " + path.string();
         return false;
     }

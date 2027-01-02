@@ -344,10 +344,11 @@ async def test_foliage_quality_reaches_the_game(ed: Editor):
     await ed.call("save_scene", scene=sid)
     ed.check_eq(json.loads(game.read_text(encoding="utf-8")).get("foliageQuality"), ["medium", "medium", "medium"],
                 "a new project's Foliage Quality reaches the game")
+    before = json.loads(game.read_text(encoding="utf-8"))["foliageQuality"][1]
     await ed.call("set_project_settings", values={"quality.foliage_quality_mobile": "low"})
     try:
         await ed.call("save_scene", scene=sid)
         ed.check_eq(json.loads(game.read_text(encoding="utf-8")).get("foliageQuality"), ["medium", "low", "medium"],
                     "a changed Foliage Quality follows")
     finally:
-        await ed.call("set_project_settings", values={"quality.foliage_quality_mobile": "low"})
+        await ed.call("set_project_settings", values={"quality.foliage_quality_mobile": before})

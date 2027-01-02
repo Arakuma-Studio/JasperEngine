@@ -51,10 +51,11 @@ namespace {
     // A game has no .exr reader, so one it shows has to be cooked. One nothing names is left out, as it always
     // was: a source an importer read must not cost a cook, nor stop the export when it is broken.
     // `named`: what the scripts' strings name, read for the first file that nothing else uses
-    bool isExrUsed(Project& project, const std::string& projectRelative, std::optional<std::set<std::string>>& named){
+    bool isExrUsed(Project& project, const std::vector<std::string>& alwaysInclude, const std::string& projectRelative,
+                   std::optional<std::set<std::string>>& named){
         size_t runtimePaths = 0;
         if (!TextureTypeInference::referenceEdges(project, projectRelative).empty() ||
-            buildglob::firstMatch(project.settings().getAssetStripping().alwaysInclude, projectRelative) ||
+            buildglob::firstMatch(alwaysInclude, projectRelative) ||
             !project.getAssetIndex().runtimePathsTo(projectRelative, 1, runtimePaths).empty())
             return true;
         if (!named)
@@ -64,13 +65,14 @@ namespace {
 
 }
 
-bool TextureExport::gather(Project& project, std::map<std::string, TextureCookInputs>& inputs, std::string& error){
+bool TextureExport::gather(Project& project, std::map<std::string, TextureCookInputs>& inputs, std::string& error, const Project* settings){
+    const std::vector<std::string>& alwaysInclude = (settings ? *settings : project).settings().getAssetStripping().alwaysInclude;
     inputs.clear();
     std::optional<bool> readsFileValues;
     std::optional<std::set<std::string>> named;
     for (const std::string& path : projectTextureSources(project, true, true)){
         if (isExrTexture(path) &&
-            !isExrUsed(project, project.normalizeToProjectRelative((project.getAssetsPath() / path).lexically_normal()).generic_string(), named))
+            !isExrUsed(project, alwaysInclude, project.normalizeToProjectRelative((project.getAssetsPath() / path).lexically_normal()).generic_string(), named))
             continue;
         TextureCookInputs in;
         if (!gatherTextureInputs(project, path, in)){
@@ -108,7 +110,7 @@ bool TextureExport::gather(Project& project, std::map<std::string, TextureCookIn
         // A float image no reference shows the use of (a script's, a bundle's, Always Include's) ships in both
         // versions, when some shader could read the second
         if (TextureData::isFloatImagePath(path) &&
-            (in.inference.uses.empty() || buildglob::firstMatch(project.settings().getAssetStripping().alwaysInclude, in.projectRelative))){
+            (in.inference.uses.empty() || buildglob::firstMatch(alwaysInclude, in.projectRelative))){
             if (!readsFileValues)
                 readsFileValues = projectReadsFileValues(project);
             in.inference.needsEncoded = true;
@@ -185,7 +187,7 @@ bool TextureExport::writeFamily(TextureCookCache& cache, TextureFamily family, c
 TextureExportResult TextureExport::cookForExport(Project& project, const std::map<std::string, TextureCookInputs>& inputs,
                                                  const std::vector<TextureFamily>& families, const fs::path& assetsOut,
                                                  int threads, const std::function<void(int, int, const std::string&)>& progress,
-                                                 const std::function<bool()>& cancelled){
+                                                 const std::function<bool()>& cancelled, const Project* build){
     TextureExportResult out;
     // the readers of .exr, .tif and .psb: a command that exports with no cook queue open has not made them known
     registerEditorTextureCodecs();
@@ -194,7 +196,7 @@ TextureExportResult TextureExport::cookForExport(Project& project, const std::ma
     TextureCookQueue& queue = TextureCookQueue::get();
     const bool shared = queue.getProject() == &project;
     TextureCookCache& cache = shared ? queue.getCache() : local;
-    const TextureProjectSettings settings = textureProjectSettingsOf(project);
+    const TextureProjectSettings settings = textureProjectSettingsOf(build ? *build : project);
     if (!shared)
         local.open(project.getProjectInternalPath() / "cache" / "textures" / "v1", settings.globalCacheDir,
                    (uint64_t)std::max(settings.cacheSizeMB, 64) << 20);

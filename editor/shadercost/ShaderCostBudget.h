@@ -97,6 +97,7 @@ namespace jasperengine::editor::shadercost {
     struct BudgetRequest {
         std::vector<uint32_t> scenes;           // one that is not loaded is, and unloads again
         std::vector<TargetGpu> gpus;            // empty: the project's
+        Project* settings = nullptr;            // a Build Profile's (Project::makeSettingsSnapshot), none: the project's
         bool everything = false;                // measures every GPU, with or without a limit (the baseline)
         std::function<bool(const std::string& step)> progress;   // false cancels
     };
