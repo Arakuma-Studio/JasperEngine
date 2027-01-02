@@ -22,6 +22,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <chrono>
+#include <future>
 #include <thread>
 
 namespace TerrainMapCleanupTest_cpp {
@@ -145,18 +146,31 @@ TEST_F(TerrainMapCleanupTest, KeepsTheMapsOnlyABackupNames) {
 // A close that keeps the Auto Save copies (the project opens again, an agent's editor ends) while one is being
 // written: it names a map no file did before
 TEST_F(TerrainMapCleanupTest, KeepsTheMapsOfAnAutoSaveStillBeingWritten) {
-    giveHeight16(16);
-    settleFiles();
+    // (a project right in the temporary folder is the editor's own and has no backups)
+    const fs::path game = dir.path() / "Game";
+    fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/prefab-runtime", game, fs::copy_options::recursive);
+    ASSERT_TRUE(project->loadProject(game, false));
+    scene = project->getScene(project->findSceneByPath(game / "Main Scene.scene"));
+    if (!scene || !scene->scene) {
+        ASSERT_TRUE(project->loadScene(game / "Main Scene.scene", true, false, true));
+        scene = project->getScene(project->findSceneByPath(game / "Main Scene.scene"));
+    }
+    ASSERT_NE(scene, nullptr);
+    ASSERT_FALSE(scene->entities.empty());
     ASSERT_TRUE(save());
-    giveHeight16(16, 0x50);
-    settleFiles();
-    const fs::path unsaved = fileOf(HEIGHT_MAP);
+    const fs::path unsaved = strayMap("terrain_edit_9_9_height_1.png");
+    scene->scene->setEntityName(scene->entities.front(), unsaved.filename().string());
     scene->isModified = true;
 
     const fs::path copy = SceneBackups::backupPath(project->getProjectPath(), BackupKind::Scene, "Terrain.scene");
-    io::setAtomicFileFaultInjector([&](std::string_view step, const fs::path& file) {
-        // the write lasts until the close took the map, or for a second
-        for (int i = 0; i < 100 && step == "rename" && file.filename() == copy.filename() && fs::exists(unsaved); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    std::promise<void> writing;
+    io::setAtomicFileFaultInjector([&, held = false](std::string_view step, const fs::path& file) mutable {
+        if (step == "rename" && file.filename() == copy.filename() && !held) {
+            held = true;
+            writing.set_value();
+            // the write lasts until the close took the map, or for a second
+            for (int i = 0; i < 100 && fs::exists(unsaved); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
         return std::error_code();
     });
     const bool autosave = AppSettings::isAutosaveEnabled();
@@ -164,6 +178,9 @@ TEST_F(TerrainMapCleanupTest, KeepsTheMapsOfAnAutoSaveStillBeingWritten) {
     const float interval = project->getAutosaveInterval(scene->id);
     for (int i = 0; i < 2; i++) project->tickAutosave(interval + 2.0f, false);   // the first one starts the interval
     AppSettings::setAutosaveEnabled(autosave);
+    const bool handedOver = writing.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+    EXPECT_TRUE(handedOver) << "Auto Save writes no copy";
+    EXPECT_FALSE(fs::exists(copy)) << "the copy is written before the close begins";
 
     project->endProjectSession(true);
     jobs::system().ioWriteChannel().submit([] {}).wait();
