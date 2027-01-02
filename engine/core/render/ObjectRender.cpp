@@ -220,6 +220,10 @@ bool ObjectRender::isBatchVariant() const{
     return backend.isBatchVariant();
 }
 
+bool ObjectRender::hasDrawnBatch() const{
+    return backend.hasDrawnBatch();
+}
+
 const char* ObjectRender::getBatchLinkFailure() const{
     return backend.getBatchLinkFailure();
 }

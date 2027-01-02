@@ -357,6 +357,8 @@ namespace jasperengine{
         int batchInstanceBindSlot = -1;
         BatchLayout batchLayout = BatchLayout::NONE;
         const char* batchLinkFailure = nullptr;
+        // drew two or more objects together since it was loaded (hasDrawnBatch)
+        bool batchDrawn = false;
         // the next draw's batch (setNextDrawBatch), taken by that draw
         SokolObject* nextBatchVariant = nullptr;
         int nextBatchObjectSlot = -1;
@@ -534,6 +536,9 @@ namespace jasperengine{
         bool linkBatchVariant(const SokolObject& source, const ShaderData& sourceShader, const ShaderData& variantShader,
                               const std::string& objectBlock);
         bool isBatchVariant() const;
+        // whether this variant drew a batch since it was loaded: the editor's Stop lists those alone
+        // as variants a game makes at its start (every mesh that can batch loads one)
+        bool hasDrawnBatch() const;
         // what the last linkBatchVariant refused (null: linked, or never tried)
         const char* getBatchLinkFailure() const;
         // the next draw of this object may join a batch drawn by variant (linked to it), its object

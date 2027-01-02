@@ -533,6 +533,19 @@ function StopMaker:init()
   m.clearcoatEnabled = true
   m.clearcoatFactor = 1
   sphere:setMaterial(m)
+  sphere:setPosition(-3, 0, 0)
+  -- and two equal ones, which GPU Instancing draws together
+  _G.stopMakerPair = {}
+  for i = 1, 2 do
+    local twin = Primitive(self.scene)
+    twin:createSphere(1)
+    local sheen = twin:getMaterial()
+    sheen.sheenEnabled = true
+    sheen.sheenColor = Vector3(1, 1, 1)
+    twin:setMaterial(sheen)
+    twin:setPosition(i * 3 - 3, 0, 0)
+    stopMakerPair[i] = twin
+  end
   _G.stopMakerReady = true
 end
 return StopMaker
@@ -542,9 +555,13 @@ return StopMaker
 async def test_stop_writes_no_scene(ed: Editor):
     """S98 REQ-27 (AC27): Stop writes no scene file. The variant a script's object drew with, which
     no scene lists, goes to ShaderWarmup.json, written only when it gains a key; the build list
-    (get_build_info, what an export ships) has it."""
+    (get_build_info, what an export ships) has it. The instanced variant a batch was drawn with is
+    one a game makes at its start, in the colour and the depth pass; one nothing drew ships alone."""
     played = (await ed.call("create_scene", name="StopPlayed", type="3D", path="scenes/StopPlayed", in_build=True))["scene"]["id"]
     await ed.call("create_entity", scene=played, type="empty", name="Maker")
+    await ed.call("create_entity", scene=played, type="camera", name="Main Camera", position=[0, 4, 14],
+                  values={"camera": {"target": [0, 0, 0]}})
+    await ed.call("create_entity", scene=played, type="directional_light", name="Sun", values={"light": {"shadows": True}})
     await ed.call("create_script", kind="lua", name="StopMaker", entity="Maker", scene=played, content=STOP_MAKER)
     other = (await ed.call("create_scene", name="StopOther", type="3D", path="scenes/StopOther"))["scene"]["id"]
     await ed.call("create_entity", scene=other, type="cube", name="OtherBox")
@@ -563,6 +580,17 @@ async def test_stop_writes_no_scene(ed: Editor):
             return False
         return any("PBR_CLEARCOAT" in s.get("custom", "") for s in json.loads(warmup.read_text())["shaders"])
 
+    def instanced() -> dict:
+        """The instanced variants listed: {(pass, the material's lobe): whether each ships alone}."""
+        found: dict = {}
+        for s in json.loads(warmup.read_text())["shaders"]:
+            digits = s["key"][2:].rjust(16, "0")   # ShaderPool::getShaderKeyText: id, type and the variant's bits
+            kind = {2: ("colour", 41), 4: ("depth", 18)}.get(int(digits[4:8], 16))
+            if kind and int(digits[8:], 16) >> kind[1] & 1:
+                lobe = next((n for n in ("CLEARCOAT", "SHEEN") if f"PBR_{n}" in s["custom"]), "")
+                found.setdefault((kind[0], lobe), []).append(s.get("shipOnly", False))
+        return found
+
     async def build_names() -> list:
         info = await ed.call("get_build_info", include_shaders=True)
         return [s["name"] for s in info.get("shaders", [])]
@@ -574,7 +602,18 @@ async def test_stop_writes_no_scene(ed: Editor):
     async def play_once():
         await ed.call("play", action="start", scene=played)
         await ed.call("wait", until="stopMakerReady == true", timeout_seconds=120)
-        await ed.call("wait", frames=10)
+        # until the pair is drawn together, in the colour pass (a frame that draws no shadow) and in the
+        # shadow's (moved, so it is drawn again): each program is made in the background, and its objects
+        # draw one by one until it is ready
+        for shadow in (False, True):
+            for n in range(600):
+                if shadow:
+                    await ed.call("eval_lua", code=f"stopMakerPair[1]:setPosition(0, {n % 2} * 0.01, 0)")
+                stats = await ed.call("get_render_stats")
+                batched = stats["instanced_draws"] > (1 if shadow else 0) and (stats["shadow_triangles"] > 0) == shadow
+                if batched:
+                    break
+            ed.check(batched, f"GPU Instancing draws the pair{' and its shadow' if shadow else ''}: {stats}")
         stopped = await ed.call("play", action="stop", keep_changes="none")
         ed.check_eq(stopped["state"], "stopped", "stop")
         # A main-thread call follows Stop's queued work. Check for an in-flight save as well (S98).
@@ -583,6 +622,11 @@ async def test_stop_writes_no_scene(ed: Editor):
 
     await play_once()
     ed.check(clearcoat_listed(), f"ShaderWarmup.json gained the clear coat variant: {warmup.read_text() if warmup.exists() else 'absent'}")
+    listed_batches = instanced()
+    ed.check(False in listed_batches.get(("colour", "SHEEN"), []), f"a start makes the variant the pair was drawn with: {listed_batches}")
+    ed.check(False in listed_batches.get(("depth", ""), []), f"and the one of its shadows: {listed_batches}")
+    alone = listed_batches.get(("colour", "CLEARCOAT"), [])
+    ed.check(alone and all(alone), f"a single sphere's batch variant ships alone: {listed_batches}")
     ed.check_eq(scene_files(), before, "Stop changed no .scene file")
     # Extra JSON whitespace makes even a rewrite with identical keys observable.
     listed = warmup.read_bytes() + b"\n"

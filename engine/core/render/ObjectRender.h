@@ -134,6 +134,8 @@ namespace jasperengine {
         bool linkBatchVariant(const ObjectRender& source, const ShaderData& sourceShader, const ShaderData& variantShader,
                               const std::string& objectBlock);
         bool isBatchVariant() const;
+        // this variant drew a batch since it was loaded (false: each of its objects drew alone)
+        bool hasDrawnBatch() const;
         // what the last linkBatchVariant refused (null: linked or never tried; diagnostics)
         const char* getBatchLinkFailure() const;
         // the next draw() may join a batch of variant's (linked to this object), whose instances

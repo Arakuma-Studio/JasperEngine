@@ -5444,6 +5444,17 @@ void editor::ProjectShaders::collectSceneShaderKeys(const SceneProject* scenePro
                     if (mesh.submeshes[s].gbufferShader) {
                         keys.insert(ShaderPool::getShaderKey(ShaderType::GBUFFER, mesh.submeshes[s].gbufferShaderProperties));
                     }
+                    // and the instanced ones Play drew batches with. Every mesh that can batch loads them:
+                    // one that drew nothing ships alone (collectPlayedShaderKeys)
+                    if (includeRuntimeEntities && mesh.submeshes[s].batch) {
+                        const SubmeshBatchVariants& batch = *mesh.submeshes[s].batch;
+                        if (batch.render.hasDrawnBatch()) {
+                            keys.insert(ShaderPool::getShaderKey(ShaderType::MESH, batch.shaderProperties, batch.shaderId));
+                        }
+                        if (batch.depthRender.hasDrawnBatch()) {
+                            keys.insert(ShaderPool::getShaderKey(ShaderType::DEPTH, batch.depthShaderProperties, batch.depthShaderId));
+                        }
+                    }
                     // the extra pass as loaded: its variant and the reference it was loaded with (the
                     // build-fail state does not matter; the material may name another pass by now
                     // if the mesh has not reloaded yet)

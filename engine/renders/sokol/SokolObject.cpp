@@ -609,6 +609,7 @@ void SokolObject::beginLoad(PrimitiveType primitiveType){
     std::fill(std::begin(batchUniformSlots), std::end(batchUniformSlots), (int8_t)-1);
     batchInstanceBindSlot = -1;
     batchLayout = BatchLayout::NONE;
+    batchDrawn = false;
     nextBatchVariant = nullptr;
     nextBatchObjectSlot = -1;
 }
@@ -1952,6 +1953,7 @@ void SokolObject::destroy(){
     }
     resetPipelines();
     resetWarm();
+    batchDrawn = false;
     bind = {};
     loadDesc.reset();
     // dynamic pipelines stay in SokolPipelineCache until their shader goes
@@ -2452,6 +2454,7 @@ void SokolDrawBatch::flush(){
             SokolPassRecorder::annotateNextInstances(0);
         return;
     }
+    variant->batchDrawn = true;
     Engine::addDrawStats(count, trianglesOf(head.primitive, head.count) * count, (uint64_t)head.count * count);
     state.frame.instancedDraws++;
     state.frame.batchedInstances += count;
@@ -2637,6 +2640,10 @@ const char* SokolObject::getBatchLinkFailure() const{
 
 bool SokolObject::isBatchVariant() const{
     return batchLayout != BatchLayout::NONE;
+}
+
+bool SokolObject::hasDrawnBatch() const{
+    return batchDrawn;
 }
 
 bool SokolDrawBatch::appendInstance(SokolObject* last, const void* objectBlock, unsigned int size){

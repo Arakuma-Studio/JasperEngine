@@ -116,6 +116,8 @@ callers outside a load (the inspector, the MCP tools, `warmUp`).
 - Stop also adds the variants those objects can draw with elsewhere (another Device Tier, light
   count or Lit Quality), as for an object placed in the scene. They are marked `"shipOnly": true`:
   builds ship them, and no game makes them at its start. A Play that draws with one removes the mark.
+  GPU Instancing is the same: the instanced variant of a batch Play drew is made at the start, one that drew
+  nothing ships alone.
   The **Warm-up List** row counts them as *only shipped*. The first draw with one may still compile it
   on the device. A scene unloaded during Play gives only what it drew with.
 - The file is written only when it gains an entry, sorted, so repeated Play sessions leave it as
