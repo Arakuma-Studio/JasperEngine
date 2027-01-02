@@ -731,6 +731,8 @@ namespace jasperengine::editor {
         // W-MODULE-SWITCHED-OFF: a compiled game or a source export without the physics or the navigation
         // its scenes use, which Play and a prebuilt player have
         void warnSwitchedOffModules();
+        // a web build: W-WEB-CANVAS-SOLID, and the notices of web settings the project never chose (main thread)
+        void noteWebSettings();
         // ApplePrivacy::compose's warnings ("W-PRIVACY-...: message", else a plugin manifest's) as build warnings
         void warnPrivacy(const std::string& platform, const std::vector<std::string>& warnings);
         // NSUserTrackingUsageDescription in ios.plist_entries or ios.plist_xml
@@ -1273,6 +1275,14 @@ namespace jasperengine::editor {
         // file names in name order, and the <script> tags of web.script_urls then of those files
         // (served from plugins/ next to the page)
         static const char* webNativeStub();
+        // the <script> that hands the engine what it reads of Project Settings > Web when it starts
+        // (window.jasperengineWeb, JasperEngineWeb.cpp), "" when all of it is the default
+        static std::string webSettingsScript(const WebProjectSettings& web);
+        // the ProjectNotices a web build raises: a project older than a setting that changes its web game
+        static std::vector<std::string> webNoticesToRaise(const WebProjectSettings& web, bool seeThroughScenes);
+        // W-WEB-CANVAS-SOLID's message for the shipped scenes whose background colour is see-through,
+        // "" when there is none or the canvas is transparent
+        static std::string webSolidCanvasNotice(const WebProjectSettings& web, const std::vector<std::string>& seeThroughScenes);
         static std::vector<std::string> webNativePluginFiles(const fs::path& webPluginsDir);
         // the drop-in plugin folders' web/*.js below plugins/native (nativeRoot): "AdsKit/ads.js",
         // in plugin-name order; the page loads them from plugins/<Name>/ after the flat ones

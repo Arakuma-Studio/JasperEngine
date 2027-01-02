@@ -132,6 +132,7 @@
 #include "asset/ImportedAssets.h"
 #include "sprite/SpriteSheetPool.h"
 #include "util/StringUtils.h"
+#include "util/YamlNumbers.h"
 #include "resources/icons/jasperengine-logo_png.h"
 
 #include "stb_image.h"
@@ -168,6 +169,7 @@
 
 #include "microphone_session_ios.h"
 #include "asset/MissingAssetTracker.h"
+#include "ProjectNotices.h"
 #include "shadercost/ShaderCostBaseline.h"
 #include "shadercost/ShaderCostBudget.h"
 #include "project/ProjectModels.h"
@@ -3615,6 +3617,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 shippedScenes = std::move(bundleScenes);
             }
             if (imported && !leaveOutUnreadableScenes(importError)) imported = false;
+            if (imported) noteWebSettings();
             // R12: nothing a shipped scene uses is excluded (a game would miss it at runtime)
             if (imported && !contentFilter.empty()) {
                 project->getAssetIndex().waitUntilReady();
@@ -6317,6 +6320,20 @@ void editor::Exporter::warnSwitchedOffModules() {
     }
 }
 
+void editor::Exporter::noteWebSettings() {
+    // (a source export for GLES3 / WebGL2 only is the web's)
+    const bool web = config.mode == ExportMode::Web || (config.mode == ExportMode::Player && config.platform == BuildPlatform::Web) ||
+                     (config.mode == ExportMode::SourceCode && config.selectedBackends == std::set<ShaderBackend>{ShaderBackend::GLES3});
+    if (!web) return;
+    std::vector<std::string> seeThrough;
+    for (const SceneProject& scene : project->getScenes())
+        if (scene.scene && scene.inBuild && shipsScene(scene.id) && scene.scene->getBackgroundColor().w < 1.0f) seeThrough.push_back(scene.name);
+    const std::string notice = webSolidCanvasNotice(settings->settings().getWebProjectSettings(), seeThrough);
+    if (!notice.empty()) warn("W-WEB-CANVAS-SOLID", notice);
+    for (const std::string& id : webNoticesToRaise(project->settings().getWebProjectSettings(), !seeThrough.empty()))
+        project->getNotices().raise(*project, id);
+}
+
 bool editor::Exporter::isShippedShaderSource(const fs::path& path, bool runtimeShaders) {
     std::string ext = path.extension().string();
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -7338,6 +7355,32 @@ const char* editor::Exporter::webNativeStub() {
            "emit: function(p, e, d) { this._pendingEvents.push([p, e, d]); }};</script>";
 }
 
+std::string editor::Exporter::webSettingsScript(const WebProjectSettings& web) {
+    std::string values;
+    auto add = [&values](const std::string& value) { values += (values.empty() ? "" : ", ") + value; };
+    if (web.transparentCanvas.value_or(false)) add("transparentCanvas: true");
+    if (!web.oneStepPerWheelNotch.value_or(false)) add("wheelNotch: 4");
+    if (web.maxPixelRatio.value_or(1.0f) > 1.0f) add("maxPixelRatio: " + YamlNumbers::text(*web.maxPixelRatio));
+    if (!web.canvasAntialiasing.value_or(true)) add("antialias: false");
+    return values.empty() ? std::string() : "<script>window.jasperengineWeb = {" + values + "};</script>\n";
+}
+
+std::vector<std::string> editor::Exporter::webNoticesToRaise(const WebProjectSettings& web, bool seeThroughScenes) {
+    std::vector<std::string> ids;
+    if (!web.transparentCanvas && seeThroughScenes) ids.push_back("web-canvas-solid");
+    if (!web.oneStepPerWheelNotch) ids.push_back("web-wheel-strength");
+    if (!web.maxPixelRatio) ids.push_back("web-pixel-ratio");
+    return ids;
+}
+
+std::string editor::Exporter::webSolidCanvasNotice(const WebProjectSettings& web, const std::vector<std::string>& seeThroughScenes) {
+    if (web.transparentCanvas.value_or(false) || seeThroughScenes.empty()) return "";
+    std::string where;
+    for (size_t i = 0; i < seeThroughScenes.size() && i < 3; i++) where += (i ? ", " : "") + ("'" + seeThroughScenes[i] + "'");
+    if (seeThroughScenes.size() > 3) where += ", +" + std::to_string(seeThroughScenes.size() - 3) + " more";
+    return "The page does not show through " + where + " (background alpha below 1): Transparent Canvas (web.transparent_canvas) is off.";
+}
+
 std::vector<std::string> editor::Exporter::webNativePluginFiles(const fs::path& webPluginsDir) {
     std::vector<std::string> files;
     std::error_code ec;
@@ -7414,7 +7457,7 @@ bool editor::Exporter::writeExportSettingsScript(std::string& cmakeContent) {
     std::erase_if(folderFiles, [](const std::string& file) { return file.find(';') != std::string::npos; });
     std::vector<std::string> pageFiles = nativeFiles;
     pageFiles.insert(pageFiles.end(), folderFiles.begin(), folderFiles.end());
-    value("native_scripts", webNativeScripts(web.scriptUrls, pageFiles));
+    value("native_scripts", webSettingsScript(web) + webNativeScripts(web.scriptUrls, pageFiles));
     // first in <head>, always: web.head_include snippets and plugin scripts may register before
     // the engine starts (it adopts what they queued)
     value("native_stub", webNativeStub());

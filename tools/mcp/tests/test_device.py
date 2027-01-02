@@ -416,6 +416,33 @@ async def test_simulated_platform_quality(ed: Editor):
     await ed.check_error("set_device_simulation", platform="playstation")
 
 
+async def test_simulated_web_pixel_ratio(ed: Editor):
+    """A phone whose platform is Web draws at Project Settings > Web > Max Pixel Ratio, as the web game's canvas does."""
+    before = await settings_of(ed, "web.max_pixel_ratio")
+
+    async def drawn() -> list:
+        await ed.call("wait", frames=3)
+        size = (await ed.call("configure_game_view"))["resolution"]
+        lua = await ed.call("eval_lua", code="return Screen.uiScale, Screen.dpi", allow_edit_mode=True)
+        return [size["width"], size["height"], *lua["values"]]
+
+    try:
+        await ed.call("configure_game_view", device="iphone_13", orientation="portrait")
+        native = await drawn()
+        ed.check_eq(native[:3], [1170, 2532, 3])
+        await ed.call("set_device_simulation", platform="web")
+        for most, expected in ((2, [780, 1688, 2, 192]), (1, [390, 844, 1, 96]), (4, [1170, 2532, 3, 288])):
+            await ed.call("set_project_settings", values={"web.max_pixel_ratio": most})
+            ed.check_eq(await drawn(), expected, f"Max Pixel Ratio {most}")
+        await ed.call("set_device_simulation", platform="auto")
+        ed.check_eq(await drawn(), native, "the phone's own game again")
+    finally:
+        await ed.call("set_device_simulation", platform="auto")
+        await ed.call("configure_game_view", device="none")
+        await ed.call("set_project_settings", values=before)
+    await ed.check_error("set_project_settings", values={"web.max_pixel_ratio": 5})
+
+
 async def test_device_info_quirks(ed: Editor):
     """GPU quirks (docs/specs/release-performance-and-gpu-quirks.md AC22): on llvmpipe get_device_info
     has the driver and the two software-GL quirks with their reasons, and Lua sees the same."""
