@@ -3162,6 +3162,11 @@ namespace jasperengine{
 		bool loadAndProcessFog();
 		void releaseSkyEnvironment(SkyboxComponent& sky);
 		void updateSkyEnvironment(SkyboxComponent& sky);
+		// #1365: this frame's updateSkyEnvironment found the sky's image still loading. It can be ready later in the frame:
+		// loading or drawing the sky then would upload it and let its pixels go before the light is made of them, and every
+		// face would be read and decoded again. The next frame makes the light first
+		bool skyLightWaits = false;
+		bool leaveSkyImageToLight(const SkyboxComponent& sky) const;
 		// A six-file cube whose faces IBL cannot read: Wait while the editor cooks them again with
 		// their CPU copy (one request an image generation, at most MAX_CUBE_COPY_ASKS a cube id),
 		// Report the first time it cannot (no editor, the bound reached), Quiet after that for the
