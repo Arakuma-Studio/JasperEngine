@@ -265,6 +265,12 @@ writes left (append-only logs, private temp files, export and import staging) ar
 and subscribes to `io::setPublishListener` for its own writes (S05; nothing else may).
 `io::ScopedFileLock` is the cross-process lock (shared or exclusive, blocking or not).
 
+**Reading files.** A file that is written again, kept for undo or copied from what was read is read with
+`SharedFileReader` (`engine/core/io/watch/SharedFileReader.h`: `readAll`, or `read` in pieces) or `assetio::readFile`,
+and a failed read ends the step before anything is written. Not with an `std::ifstream`: on macOS, Android and Windows
+it takes a disk error for the end of the file, and a part of the file would go over the whole. A test makes a read fail with
+`setReadFaultInjector` (`editor/tests/UnreadableFilesTest.cpp`).
+
 **Changing the format.** Scenes, `project.yaml` and `.material` files carry `formatVersion`
 (current: `StreamMigrations::currentVersion`) as their first key; prefabs keep `version` (current 5). Loaders run
 `StreamMigrations::migrate` (`editor/StreamMigrations.h`) on the raw YAML before decoding, so

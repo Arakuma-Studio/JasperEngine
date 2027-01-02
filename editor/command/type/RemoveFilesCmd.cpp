@@ -3,11 +3,10 @@
 
 #include "RemoveFilesCmd.h"
 #include "Out.h"
+#include "io/watch/SharedFileReader.h"
 #include "util/FileUtils.h"
 
 #include <cstdio>
-#include <fstream>
-#include <iterator>
 
 using namespace jasperengine;
 
@@ -35,10 +34,7 @@ bool editor::RemoveFilesCmd::execute() {
     for (const fs::path& file : files) {
         std::error_code ec;
         if (!fs::is_regular_file(file, ec)) return false;
-        std::ifstream in(file, std::ios::binary);
-        if (!in) return false;
-        contents.emplace_back(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        if (in.bad()) return false;
+        if (!SharedFileReader::readAll(file, contents.emplace_back())) return false;
     }
     for (size_t i = 0; i < files.size(); i++) {
         std::error_code ec;

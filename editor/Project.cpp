@@ -54,6 +54,7 @@
 #include "component/PrefabComponent.h"
 #include "io/watch/LinkedFolders.h"
 #include "io/watch/FileWatcher.h"
+#include "io/watch/SharedFileReader.h"
 #include "diag/HangWatchdog.h"
 #include "diag/Journal.h"
 #include "util/ProjectChecks.h"
@@ -9397,13 +9398,11 @@ bool editor::Project::writeVersionControlMetadata() {
         std::optional<std::string> existing;
         std::error_code ec;
         if (fs::exists(target, ec)) {
-            std::ifstream fin(target, std::ios::binary);
-            if (!fin) {
+            if (!SharedFileReader::readAll(target, existing.emplace())) {
                 Out::error("Failed to read %s", target.string().c_str());
                 success = false;
                 continue;
             }
-            existing = std::string(std::istreambuf_iterator<char>(fin), std::istreambuf_iterator<char>());
         }
         std::string content;
         if (vcsfiles::refresh(existing, file.second, file.first, content) == vcsfiles::Refresh::LeaveAlone) {

@@ -256,20 +256,26 @@ always; a compiled build in the user data folder. A compiled build, and a prebui
 Folder since, copies the players' `SaveGame` slots and `UserSettings.xml` there. It only reads the old folder, and replaces and deletes nothing a player has.
 
 - **The slots** are copied when the user data folder has no `saves/`: those of the folder the game is started
-  in, else of the game's own folder. They appear together or not at all. While `saves/` is there, in any form,
+  in, else of the game's own folder. They appear together or not at all; only a slot file that cannot be read stays
+  behind (below). While `saves/` is there, in any form,
   none are copied, so a player who deletes every save in the game does not get the old ones back.
 - **Deleting by hand:** when a compiled build of this version has seen `saves/`, deleting that folder does not
   bring the old slots back either (a small file, `.jasperengine-saves`, says so). Without that file they are
   copied again: after deleting the whole user data folder, when only older compiled builds had run, or when
   `saves/` was made since the last start.
 - **`UserSettings.xml`** is copied once, from the folder the game is started in, when the user data folder has
-  none. When that fails it is not tried again, as in older engines.
+  none. When it cannot be read, the next start tries again, and never over one the game has written meanwhile. Any
+  other failure is not tried again, as in older engines.
 - **Files the game writes itself stay where they are** (`data://save.json`, `data://saves/slot1.json`), as do
   logs, caches and downloaded bundles. A compiled build does not see them: a game that keeps its progress in
   such files, not in SaveGame slots or UserSettings, starts without it after the change. They are in the folder
   the prebuilt build was started in.
-- **When the slots cannot be copied**, none are: on a full disk, when one slot file cannot be read, or when
-  every slot file is damaged. The game starts without them in the user data folder, the log says why, and the
+- **A slot file that cannot be read** (a disk error, no permission) is tried again a few times in the same start, for
+  less than a second in all. Then the others are copied without it. It stays in the old folder, the log names it, and no later
+  start copies it: by then the player may have newer saves. When it is the newest file of its slot, the game loads
+  the slot's older one.
+- **When the slots cannot be copied**, none are: on a full disk, when the folder cannot be listed, or when no slot
+  file is a save that can be read. The game starts without them in the user data folder, the log says why, and the
   next start tries again. A save made meanwhile gives that folder its `saves/`: the old slots then stay in the
   old folder. A save that fails too does not: the game removes the `saves/` it made for it. Only when the game is
   killed during that first save can `saves/` stay without a save, and end the tries.

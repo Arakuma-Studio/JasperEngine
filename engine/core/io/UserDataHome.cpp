@@ -7,13 +7,16 @@
 #include "PlatformConfig.h"
 #include "io/AtomicFile.h"
 #include "io/ScopedFileLock.h"
+#include "io/watch/SharedFileReader.h"
 #include "save/SaveFormat.h"
 #include "save/SaveGameStore.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
-#include <fstream>
+#include <map>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -67,17 +70,42 @@ namespace {
         return savegame::parseSlotFileName(homeUtf8(file.filename()), slot, generation, corrupt);
     }
 
-    // The files of this game's slots in saves/ of a folder. `own`: the folder is the game's, so slots that name
-    // no game (those of older engines) are its own. False, with a line for the log, when they cannot be known: the
-    // folder cannot be listed, a slot file cannot be read, or none is a save (a newer engine's is one)
-    bool slotsOf(const fs::path& folder, const std::string& id, bool own, std::vector<fs::path>& out){
-        out.clear();
+    using Clock = std::chrono::steady_clock;
+
+    // How much longer one start may wait for files that cannot be read, all of them together
+    constexpr Clock::duration RETRY_TIME = std::chrono::milliseconds(600);
+
+    // `read`, and again a few times when it fails: a disk that wakes up, or another program that has the file open
+    template <typename Read>
+    bool readWithRetries(Clock::duration& left, Read read){
+        constexpr auto PAUSE = std::chrono::milliseconds(50);
+        bool good = read();
+        if (good) return true;
+        const Clock::time_point start = Clock::now();
+        for (int n = 0; n < 3 && !good && Clock::now() - start + PAUSE < left; n++){
+            std::this_thread::sleep_for(PAUSE);
+            good = read();
+        }
+        left -= std::min(left, Clock::now() - start);
+        return good;
+    }
+
+    struct Slots {
+        std::vector<fs::path> files;        // this game's: saves, and damaged ones beside them
+        std::vector<fs::path> saves;        // those of `files` that are a save (a newer engine's is one)
+        std::vector<fs::path> unread;       // whose and what they are is not known
+    };
+
+    // The slot files in saves/ of a folder. `own`: the folder is the game's, so slots that name no game (those of
+    // older engines) are its own. False, with a line for the log, when nothing is to be copied for now: the folder
+    // cannot be listed, or there are files and none could be read as a save
+    bool slotsOf(const fs::path& folder, const std::string& id, bool own, Clock::duration& retryTime, Slots& out){
+        out = {};
         if (missing(folder / SAVES)) return true;
-        bool readable = false, others = false;
-        std::string why;
+        bool others = false;
         std::error_code ec;
         fs::directory_iterator it(folder / SAVES, ec);
-        for (; !ec && why.empty() && it != fs::directory_iterator(); it.increment(ec)){
+        for (; !ec && it != fs::directory_iterator(); it.increment(ec)){
             std::error_code typeError;
             const fs::file_type type = it->status(typeError).type();
             // (a link that leads nowhere may be a slot on a drive that is not there)
@@ -85,38 +113,54 @@ namespace {
             bool corrupt = false;
             if (!isSlotName(it->path(), corrupt) || (type != fs::file_type::regular && !unknown)) continue;
             std::string head(savegame::MAX_HEADER_BYTES, '\0');
-            std::ifstream in(it->path(), std::ios::binary);
-            in.read(head.data(), static_cast<std::streamsize>(head.size()));
-            if (!in.is_open() || in.bad()) why = "cannot read " + homeUtf8(it->path());
-            head.resize(static_cast<size_t>(std::max<std::streamsize>(in.gcount(), 0)));
+            int64_t got = -1;
+            const bool read = readWithRetries(retryTime, [&]() {
+                SharedFileReader in(it->path());
+                got = in.read(head.data(), head.size());
+                return got >= 0;
+            });
+            if (!read){
+                out.unread.push_back(it->path());
+                continue;
+            }
+            head.resize(static_cast<size_t>(got));
             const SlotFile file = slotFile(homeUtf8(it->path().filename()), head);
             const bool ours = file.game.empty() ? own : file.game == id;
             others = others || !ours;
-            readable = readable || (ours && file.readable);
-            if (ours) out.push_back(it->path());
+            if (ours) out.files.push_back(it->path());
+            if (ours && file.readable) out.saves.push_back(it->path());
         }
+        std::string why;
         if (ec) why = "cannot list it: " + ec.message();
-        else if (why.empty() && !out.empty() && !readable) why = "every slot file is damaged";
+        else if (out.saves.empty() && !out.unread.empty()) why = "cannot read " + homeUtf8(out.unread.front());
+        else if (out.saves.empty() && !out.files.empty()) why = "every slot file is damaged";
         if (!why.empty()) say(true, "Saves: cannot copy the saves of " + homeUtf8(folder / SAVES) + " (" + why + "); trying again at the next start");
         else if (others) say(false, "Saves: " + homeUtf8(folder) + " has saves nothing says are this game's: left alone");
         return why.empty();
     }
 
-    // To a file that is not there; it is on the disk after this
-    bool copyFile(const fs::path& from, const fs::path& to, std::string& error){
-        std::ifstream in(from, std::ios::binary);
-        io::AtomicWriteOptions options;
-        options.createOnly = true;
-        io::AtomicFileWriter out;
-        bool good = in && out.open(to, options);
-        std::vector<char> buffer(256u << 10);
-        while (good && in){
-            in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-            if (in.gcount() > 0) good = out.write(buffer.data(), static_cast<size_t>(in.gcount()));
-        }
-        if (good && in.eof() && out.commit().ok()) return true;
-        error = out.result().ok() ? "cannot read " + homeUtf8(from) : out.result().message;
-        return false;
+    enum class Copied { Yes, Unreadable, NotWritten };
+
+    // To a file that is not there; it is on the disk after this. A file that cannot be read whole leaves nothing there
+    Copied copyFile(const fs::path& from, const fs::path& to, Clock::duration& retryTime, std::string& error){
+        bool written = true;
+        const bool read = readWithRetries(retryTime, [&]() {
+            SharedFileReader in(from);
+            if (!in.isOpen()) return false;
+            io::AtomicWriteOptions options;
+            options.createOnly = true;
+            io::AtomicFileWriter out;
+            written = out.open(to, options);
+            std::vector<char> buffer(256u << 10);
+            int64_t got = 0;
+            while (written && (got = in.read(buffer.data(), buffer.size())) > 0) written = out.write(buffer.data(), static_cast<size_t>(got));
+            if (written && got < 0) return false;
+            written = written && out.commit().ok();
+            if (!written) error = out.result().message;
+            return true;
+        });
+        if (!read) error = "cannot read " + homeUtf8(from);
+        return !read ? Copied::Unreadable : written ? Copied::Yes : Copied::NotWritten;
     }
 
     // Deletes a folder of INCOMING's name, with the slots in it and their temporary files. It stays when it
@@ -134,8 +178,9 @@ namespace {
         fs::remove(folder, ec);
     }
 
-    // `slots` as saves/ of the per-user folder: all of them, or none and no trace
-    bool copySlots(const std::vector<fs::path>& slots, const fs::path& perUser, std::string& error){
+    // `slots` as saves/ of the per-user folder, all of them in one rename, or none and no trace. Files that cannot
+    // be read go to `slots.unread`; without a save among the others there is no saves/
+    bool copySlots(Slots& slots, const fs::path& perUser, Clock::duration& retryTime, std::string& error){
         fs::path incoming;
         std::error_code ec;
         for (int n = 0; !ec; n++){
@@ -147,7 +192,16 @@ namespace {
             return false;
         }
         bool good = true;
-        for (const fs::path& slot : slots) good = good && copyFile(slot, incoming / slot.filename(), error);
+        for (const fs::path& slot : slots.files){
+            const Copied copied = copyFile(slot, incoming / slot.filename(), retryTime, error);
+            if (copied == Copied::Unreadable){
+                slots.unread.push_back(slot);
+                std::erase(slots.saves, slot);
+            }
+            good = good && copied != Copied::NotWritten;
+            if (!good) break;
+        }
+        good = good && !slots.saves.empty();
         if (good){
             io::AtomicWriteOptions options;
             options.createOnly = true;
@@ -158,23 +212,45 @@ namespace {
         return good;
     }
 
+    // For the log: which files were left out, and what the game shows of their slots instead
+    void sayUnread(const Slots& slots){
+        std::map<std::string, uint64_t> newest;
+        std::string slot;
+        uint64_t generation = 0;
+        bool corrupt = false;
+        for (const fs::path& file : slots.saves)
+            if (savegame::parseSlotFileName(homeUtf8(file.filename()), slot, generation, corrupt)) newest[slot] = std::max(newest[slot], generation);
+        for (const fs::path& file : slots.unread){
+            if (!savegame::parseSlotFileName(homeUtf8(file.filename()), slot, generation, corrupt)) continue;
+            const auto shown = newest.find(slot);
+            std::string text = "Saves: cannot read " + homeUtf8(file) + ": it was not copied and is still there. ";
+            if (corrupt) text += "It was put aside as damaged before";
+            else if (shown == newest.end()) text += "The game has no save \"" + slot + "\"";
+            else if (shown->second < generation) text += "The game loads an older one of \"" + slot + "\", " + savegame::slotFileName(slot, shown->second);
+            else text += "A newer one of \"" + slot + "\" was copied";
+            say(true, std::move(text));
+        }
+    }
+
     void mark(const fs::path& marker, const char* text){
         if (missing(marker)) io::writeFileAtomic(marker, text);
     }
 
     // The slots, unless the per-user folder has saves/ or had it
-    void bringSlots(const Places& places){
+    void bringSlots(const Places& places, Clock::duration& retryTime){
         const fs::path saves = places.perUser / SAVES, marker = places.perUser / SAVES_MARKER;
-        std::vector<fs::path> sources = {places.start}, slots;
+        std::vector<fs::path> sources = {places.start};
         if (!missing(saves) || !missing(marker)) sources.clear();
         else if (!places.game.empty() && !sameFolder(places.start, places.game)) sources.push_back(places.game);
         for (const fs::path& source : sources){
-            if (!slotsOf(source, places.id, sameFolder(source, places.game), slots)) break;
-            if (slots.empty()) continue;
+            Slots slots;
+            if (!slotsOf(source, places.id, sameFolder(source, places.game), retryTime, slots)) break;
+            if (slots.files.empty()) continue;
             std::string error;
-            if (copySlots(slots, places.perUser, error))
+            if (copySlots(slots, places.perUser, retryTime, error)){
                 say(false, "Saves: copied the saves of " + homeUtf8(source) + " to " + homeUtf8(places.perUser));
-            else if (missing(saves))        // (else another copy of the game was first)
+                sayUnread(slots);
+            } else if (missing(saves))        // (else another copy of the game was first)
                 say(true, "Saves: cannot copy the saves of " + homeUtf8(source) + " to " + homeUtf8(places.perUser) + " (" + error +
                           "); trying again at the next start");
             break;
@@ -182,16 +258,22 @@ namespace {
         if (!missing(saves)) mark(marker, "saves/ was here: older saves are not copied to this folder again\n");
     }
 
-    // The start folder's settings, once, as older engines did
-    void bringSettings(const Places& places){
+    // The start folder's settings, once, as older engines did. Only those that cannot be read are tried again, and
+    // not when the game has written its own meanwhile
+    void bringSettings(const Places& places, Clock::duration& retryTime){
         const fs::path marker = places.perUser / SETTINGS_MARKER, old = places.start / SETTINGS;
         std::error_code ec;
         std::string error;
         if (!missing(marker)) return;
-        if (missing(places.perUser / SETTINGS) && fs::is_regular_file(old, ec)){
-            if (copyFile(old, places.perUser / SETTINGS, error))
-                say(false, "UserSettings: copied " + homeUtf8(old) + " to " + homeUtf8(places.perUser));
-            else say(true, "UserSettings: cannot copy " + homeUtf8(old) + " to " + homeUtf8(places.perUser) + " (" + error + ")");
+        const fs::file_type type = fs::status(old, ec).type();
+        // (one that cannot be asked for, or a link to a drive that is not there, cannot be read)
+        const bool there = type == fs::file_type::regular || type == fs::file_type::none || (type == fs::file_type::not_found && !missing(old));
+        if (missing(places.perUser / SETTINGS) && there){
+            const Copied copied = copyFile(old, places.perUser / SETTINGS, retryTime, error);
+            if (copied == Copied::Yes) say(false, "UserSettings: copied " + homeUtf8(old) + " to " + homeUtf8(places.perUser));
+            else say(true, "UserSettings: cannot copy " + homeUtf8(old) + " to " + homeUtf8(places.perUser) + " (" + error + ")" +
+                           (copied == Copied::Unreadable ? "; trying again at the next start" : ""));
+            if (copied == Copied::Unreadable) return;
         }
         mark(marker, "./UserSettings.xml of older builds was looked for once\n");
     }
@@ -217,8 +299,9 @@ std::filesystem::path open(const Places& places){
     io::ScopedFileLock lock(places.perUser / LOCK_FILE);
     for (fs::directory_iterator it(places.perUser, ec), end; lock.isLocked() && !ec && it != end; it.increment(ec))
         if (homeUtf8(it->path().filename()).rfind(INCOMING, 0) == 0) removeIncoming(it->path());
-    bringSlots(places);
-    bringSettings(places);
+    Clock::duration retryTime = RETRY_TIME;
+    bringSlots(places, retryTime);
+    bringSettings(places, retryTime);
     return places.perUser;
 }
 
