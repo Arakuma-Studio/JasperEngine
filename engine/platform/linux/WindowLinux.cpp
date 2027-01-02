@@ -700,6 +700,8 @@ void WindowLinux::releasePointerGrab() {
     if (!gDisplay || !gPointerGrabbed) return;
     XUngrabPointer(gDisplay, CurrentTime);
     gPointerGrabbed = false;
+    // what the mouse does for another window is not the next capture's
+    X11Pen::stopRawMotion();
 }
 
 void WindowLinux::releasePointer() {

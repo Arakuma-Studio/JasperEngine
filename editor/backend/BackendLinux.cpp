@@ -1887,7 +1887,9 @@ void processEvent(XEvent& event) {
                 // (PlayInput turns the movement into the game's)
                 float dx = static_cast<float>(event.xmotion.x - centerX);
                 float dy = static_cast<float>(event.xmotion.y - centerY);
-                if (Input::isRawMouseDelta()) X11Pen::takeRawMotion(dx, dy, event.xmotion.x_root, event.xmotion.y_root);
+                // (the Scene view's fly camera keeps the desktop's pointer speed)
+                const bool gameLook = backend->gameMouseMode == MouseMode::CAPTURED && !backend->mouseControlSuspended;
+                if (gameLook && Input::isRawMouseDelta()) X11Pen::takeRawMotion(dx, dy, event.xmotion.x_root, event.xmotion.y_root);
                 else X11Pen::stopRawMotion();
                 backend->virtualMouseX += dx;
                 backend->virtualMouseY += dy;

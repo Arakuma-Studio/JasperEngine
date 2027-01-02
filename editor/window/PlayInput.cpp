@@ -65,7 +65,9 @@ bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale
     // A captured cursor reports a virtual position that leaves the view,
     // so the mouse follows window focus like the keyboard below.
     const bool capturedMouse = mouseMode == MouseMode::CAPTURED;
-    bool forwardMouse = capturedMouse ? focused && !cursorReleased : hovered;
+    // Without the editor window's focus it does nothing in the game, and ImGui has no position for it
+    // (-FLT_MAX) until it moves with the focus back.
+    bool forwardMouse = capturedMouse ? focused && !cursorReleased && Engine::isFocused() && ImGui::IsMousePosValid() : hovered;
     // the game's pointer is locked while the Game view has the focus (Input::getPointerLockState)
     if (capturedMouse) {
         Engine::systemPointerLockChanged(focused && !cursorReleased);
@@ -126,15 +128,16 @@ bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale
         // Project Settings > Input > Mouse Delta: the backends move a captured pointer by the mouse's
         // own movement, which the game gets as a built one does (Engine::capturedMouseStep)
         if (capturedMouse && Input::isRawMouseDelta()) {
-            if (lookKnown) {
+            // (the first frame only tells where the pointer is: what it did elsewhere is no movement)
+            if (!lookKnown) lookMouse = io.MousePos;
+            if (mouseSceneId == sceneId) {
                 const Vector2 moved(io.MousePos.x - lookMouse.x, io.MousePos.y - lookMouse.y);
                 const Vector2 step = Engine::capturedMouseStep(Vector2(moved.x * scale.x, moved.y * scale.y), moved);
-                x = lookPosition.x + step.x;
-                y = lookPosition.y + step.y;
+                x = mousePos.x + step.x;
+                y = mousePos.y + step.y;
             }
             lookKnown = true;
             lookMouse = io.MousePos;
-            lookPosition = ImVec2(x, y);
         }
 
         // Engine::transformCoordPos maps the view rect onto the canvas and drops what

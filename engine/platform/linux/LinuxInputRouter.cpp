@@ -197,6 +197,8 @@ bool LinuxInputRouter::handleEvent(XEvent& event) {
         case MotionNotify: {
             const int mods = linuxKeyModifiers(event.xmotion.state);
             if (WindowLinux::isRelativeMouse()) {
+                // the window has lost the focus: another one's pointer only crosses it
+                if (!WindowLinux::isPointerGrabbed()) return true;
                 const int dx = event.xmotion.x - WindowLinux::lastWarpX();
                 const int dy = event.xmotion.y - WindowLinux::lastWarpY();
                 if (dx == 0 && dy == 0) return true; // our own warp
