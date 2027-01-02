@@ -6,6 +6,7 @@
 // its sidecar, and moves the others to the map backups (T1 R32, T3 R29, T5 R61)
 
 #include "TerrainProjectFixture.h"
+#include "AppSettings.h"
 #include "DocumentFile.h"
 #include "SceneBackup.h"
 #include "SymlinkSupport.h"
@@ -13,11 +14,15 @@
 #include "command/type/SetAssetMetaCmd.h"
 #include "foliage/TreeDataFile.h"
 #include "io/AtomicFile.h"
+#include "jobs/JobSystem.h"
 #include "texture/TextureImportSettings.h"
 #include "window/TerrainEditWindow.h"
 #include "util/AssetDatabase.h"
 
 #include <yaml-cpp/yaml.h>
+
+#include <chrono>
+#include <thread>
 
 namespace TerrainMapCleanupTest_cpp {
 
@@ -135,6 +140,39 @@ TEST_F(TerrainMapCleanupTest, KeepsTheMapsOnlyABackupNames) {
     closeAgain();
     EXPECT_FALSE(fs::exists(ofScene));
     EXPECT_FALSE(fs::exists(ofUntitled));
+}
+
+// A close that keeps the Auto Save copies (the project opens again, an agent's editor ends) while one is being
+// written: it names a map no file did before
+TEST_F(TerrainMapCleanupTest, KeepsTheMapsOfAnAutoSaveStillBeingWritten) {
+    giveHeight16(16);
+    settleFiles();
+    ASSERT_TRUE(save());
+    giveHeight16(16, 0x50);
+    settleFiles();
+    const fs::path unsaved = fileOf(HEIGHT_MAP);
+    scene->isModified = true;
+
+    const fs::path copy = SceneBackups::backupPath(project->getProjectPath(), BackupKind::Scene, "Terrain.scene");
+    io::setAtomicFileFaultInjector([&](std::string_view step, const fs::path& file) {
+        // the write lasts until the close took the map, or for a second
+        for (int i = 0; i < 100 && step == "rename" && file.filename() == copy.filename() && fs::exists(unsaved); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return std::error_code();
+    });
+    const bool autosave = AppSettings::isAutosaveEnabled();
+    AppSettings::setAutosaveEnabled(true);
+    const float interval = project->getAutosaveInterval(scene->id);
+    for (int i = 0; i < 2; i++) project->tickAutosave(interval + 2.0f, false);   // the first one starts the interval
+    AppSettings::setAutosaveEnabled(autosave);
+
+    project->endProjectSession(true);
+    jobs::system().ioWriteChannel().submit([] {}).wait();
+    io::setAtomicFileFaultInjector(nullptr);
+
+    std::string text;
+    ASSERT_TRUE(DocumentFiles::readBytes(copy, text));
+    EXPECT_NE(text.find(unsaved.filename().string()), std::string::npos) << "the copy names the map";
+    EXPECT_TRUE(fs::exists(unsaved)) << "the close took a map of the copy it keeps";
 }
 
 // A deleted scene, the old files of a revert, and a component preset: all can name a map no scene does

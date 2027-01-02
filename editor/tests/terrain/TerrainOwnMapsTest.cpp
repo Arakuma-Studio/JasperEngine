@@ -85,6 +85,12 @@ namespace {
             assetsSystem.reset();
         }
 
+        // What moves unused maps away runs at a close, and knows the files alone: the scene is saved first
+        void saveAndCollect() {
+            ASSERT_TRUE(project->saveSceneToPath(scene->id, project->getProjectPath() / scene->filepath));
+            TerrainEditWindow::collectUnusedTerrainMaps(project.get());
+        }
+
         Texture& texture(terraincore::MapId map, Entity entity = NULL_ENTITY) {
             return *terrainMapTexture(entity == NULL_ENTITY ? terrain() : scene->scene->getComponent<TerrainComponent>(entity), map);
         }
@@ -307,7 +313,10 @@ namespace {
                     EXPECT_TRUE(bytesOf(writer.maps[i]) == before[i].shown) << "undo gives the picture back";
                 }
                 expectSourcesAsTheyWere("the undo");
-                if (collected) TerrainEditWindow::collectUnusedTerrainMaps(project.get());
+                if (collected) {
+                    ASSERT_NO_FATAL_FAILURE(saveAndCollect());
+                    for (const auto& [path, bytes] : edited) EXPECT_FALSE(fs::exists(project->resolveAssetPath(path))) << path << " was not collected";
+                }
                 ASSERT_TRUE(history()->redo()) << history()->lastRefusal();
                 expectSourcesAsTheyWere("the redo");
                 for (size_t i = 0; i < writer.maps.size(); i++) {
@@ -378,7 +387,10 @@ TEST_F(TerrainOwnMapsTest, GenerateAtAnotherSizeReplacesTheMap) {
             EXPECT_EQ(texture(HEIGHT_MAP).getPath(0), path);
             EXPECT_TRUE(bytesOf(HEIGHT_MAP) == shown);
             EXPECT_TRUE(fileBytes(file) == stored) << "the undo wrote " << path;
-            if (collected) TerrainEditWindow::collectUnusedTerrainMaps(project.get());
+            if (collected) {
+                ASSERT_NO_FATAL_FAILURE(saveAndCollect());
+                EXPECT_FALSE(fs::exists(project->resolveAssetPath(made))) << made << " was not collected";
+            }
             ASSERT_TRUE(history()->redo()) << history()->lastRefusal();
             settleFiles();
             EXPECT_EQ(texture(HEIGHT_MAP).getPath(0), made);
