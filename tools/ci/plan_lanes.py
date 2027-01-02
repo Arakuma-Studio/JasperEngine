@@ -19,10 +19,10 @@ applies CI's stricter rules:
   (SANITIZER_INPUTS, a .github/ change included), every test of both binaries when its own settings
   or definition did (ASAN_SETTINGS, ci.yml's asan job or env), else nothing: the advisory run on main
   runs it after the merge;
-- macos and ios, on a pull request: only when an Apple-only input changed (APPLE_INPUTS); ios in the
-  merge queue too (the nightly builds it for every change); macos in the queue for what the macOS build
-  compiles or links (MACOS_PATHS, MACOS_BUILD), on a push, full runs and the nightly for every change
-  that builds;
+- macos and ios, on a pull request: only when an Apple-only input changed (APPLE_INPUTS), macos also for
+  what the unit tests see only there (MACOS_TESTED); ios in the merge queue too (the nightly builds it for
+  every change); macos in the queue for what the macOS build compiles or links (MACOS_PATHS, MACOS_BUILD),
+  on a push, full runs and the nightly for every change that builds;
 - MCP runs the planned files that are in the CI suite (run_tests.ci_files()); the rest are listed
   under not_in_ci with their reason. A planned whole suite is the CI suite;
 - windows_parts, the windows lane's matrix: on a pull request, a dispatch, in the merge queue and the advisory
@@ -207,6 +207,10 @@ APPLE_INPUTS = ("engine/platform/apple/*", "engine/platform/mac/*", "engine/work
                 "tools/*/xcode_sync_*", "tools/test_xcode_sync_sources.py", "engine/shaders/msl21*", "tools/ci/macos.sh",
                 "tools/ci/platform-common.sh", "tools/ci/retry.sh", ".github/actions/report/*")
 APPLE_LANES = ("macos", "ios")
+# the macos lane alone on a pull request: code whose macOS behaviour only that lane's unit tests see. The file
+# watcher, FSEvents behind shared code (a change green on Linux and Windows came back from the queue, #2072),
+# and the editor's Objective-C++, which no iOS build reads
+MACOS_TESTED = ("engine/core/io/watch/*", "editor/*.mm")
 # the macos lane in the merge queue, the last gate before main: what an Apple build alone reads
 # (MACOS_PATHS: APPLE_INPUTS, Objective-C sources, Mac and Apple named sources and resources, the vendored
 # sokol, the lane's ccache actions), whatever else the macOS build compiles or links (MACOS_BUILD: C/C++
@@ -761,11 +765,14 @@ def _decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_
 
     def apple_scope(names=APPLE_LANES) -> None:
         """A pull request's macos and ios lanes, the merge queue's ios: only when an Apple-only input
-        changed (APPLE_INPUTS)."""
+        changed (APPLE_INPUTS), or for macos one of MACOS_TESTED."""
         apple = [f for f in files if cc.match(f, APPLE_INPUTS)]
+        tested = [f for f in files if cc.match(f, MACOS_TESTED)]
         for name in names:
             if apple:
                 lane(name, True, f"{apple[0]} changed (what only an Apple build reads)")
+            elif name == "macos" and tested:
+                lane(name, True, f"{tested[0]} changed (only the macos lane's tests see how it behaves there)")
             elif event == "merge_group":
                 lane(name, False, "no Apple-only input changed (APPLE_INPUTS): the macos lane compiles a C/C++ change with "
                                   "the same Apple compiler, and the nightly builds the Xcode project for iOS")

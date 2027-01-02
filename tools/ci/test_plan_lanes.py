@@ -628,6 +628,22 @@ class Rules(unittest.TestCase):
             for name in pl.APPLE_LANES:
                 self.assertTrue(r["lanes"][name]["run"], (f, name))
                 self.assertIn(f, r["lanes"][name]["why"])
+        # macos alone: what only its tests see (MACOS_TESTED)
+        for f in ("engine/core/io/watch/FileWatchService.cpp", "engine/core/io/watch/backends/FsEventsBackend.cpp",
+                  "editor/util/ClipboardMac.mm", "editor/titleart/fonts/SystemFontListMac.mm"):
+            for event in ("pull_request", "workflow_dispatch"):
+                r = decide(event, plan(["editor/App.cpp", f]))
+                self.assertTrue(r["lanes"]["macos"]["run"], (f, event))
+                self.assertIn(f, r["lanes"]["macos"]["why"])
+                self.assertFalse(r["lanes"]["ios"]["run"], (f, event))
+            self.assertFalse(decide("merge_group", plan([f]))["lanes"]["ios"]["run"], f)
+        for f in ("engine/core/io/AtomicFile.cpp", "editor/App.h"):
+            self.assertFalse(decide("pull_request", plan([f]))["lanes"]["macos"]["run"], f)
+        # not for an update that only merges main into a green head (merge_only.py tells)
+        r = decide("pull_request", plan(["engine/core/io/watch/FileWatchService.cpp", "engine/platform/mac/SystemMac.mm"]))
+        self.assertTrue(r["lanes"]["macos"]["run"])
+        pl.merge_only_plan(r, "merge-only update")
+        self.assertEqual(runs(r), {"changes", "lint"})
         # the merge queue builds macos for any change that builds (ios: below); a full run, the nightly and
         # the rollback both; a push macos (its cache)
         self.assertTrue(decide("merge_group", plan(["editor/App.cpp"]))["lanes"]["macos"]["run"])
