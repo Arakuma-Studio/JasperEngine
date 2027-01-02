@@ -743,7 +743,8 @@ void setPropertiesTool(const CallPtr& call) {
     // S105 R77: a bake input of a baked light, or a contributor, changed by this edit
     const lightingtools::BakeBaseline bake = lightingtools::bakeBaseline(project, sceneId);
     // (only values as they were read: no step)
-    if (multi->empty()) {
+    const bool changed = !multi->empty();
+    if (!changed) {
         delete multi;
     } else if (!runSceneCommand(sceneId, multi, error)) {
         call->fail(error);
@@ -832,7 +833,7 @@ void setPropertiesTool(const CallPtr& call) {
         for (const std::string& warning : warnings) warningText += " Warning: " + warning + ".";
     }
     call->ok("Set " + std::to_string(changes.size()) + " propert" + (changes.size() == 1 ? "y" : "ies") + " on " +
-             std::to_string(entities.size()) + " GameObject(s) (one undo step). New values: " + data["values"].dump() + warningText, data);
+             std::to_string(entities.size()) + " GameObject(s) (" + (changed ? "one undo step" : "no change, no undo step") + "). New values: " + data["values"].dump() + warningText, data);
 }
 
 // ------------------------------------------------------------------ get_inspector_layout

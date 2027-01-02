@@ -280,6 +280,22 @@ async def test_set_properties_atomic(ed: Editor):
     ed.check_eq(await value(ed, sid, a, "transform", "position"), [1, 0, 0])
     ed.check_eq(await value(ed, sid, b, "transform", "position"), [2, 0, 0], "rejection leaves all targets unchanged")
 
+    # a value given back as it was read is no change: no undo step, and the answer says so
+    volume = await create(ed, sid, "Volume")
+    await ed.call("add_component", scene=sid, entity=volume, component="voxelvolume")
+    steps = len((await ed.call("get_undo_history", scene=sid, scope="scene"))["entries"])
+    slots = {"materialSlots": await value(ed, sid, volume, "voxelvolume", "materialSlots")}
+    given = await ed.call_raw("set_properties", {"scene": sid, "entity": volume, "values": {"voxelvolume": slots}})
+    ed.check(not given.is_error and "(no change, no undo step)" in given.text, given.text)
+    ed.check_eq(len((await ed.call("get_undo_history", scene=sid, scope="scene"))["entries"]), steps, "nothing to undo")
+    mixed = {"voxelvolume": {**slots, "enabled": False}}
+    given = await ed.call_raw("set_properties", {"scene": sid, "entity": volume, "values": mixed})
+    ed.check(not given.is_error and "(one undo step)" in given.text, given.text)
+    ed.check_eq(given.structured["values"], mixed, "the values given, changed or not")
+    ed.check_eq(len((await ed.call("get_undo_history", scene=sid, scope="scene"))["entries"]), steps + 1, "one step")
+    await ed.call("undo", scene=sid)
+    ed.check_eq(await value(ed, sid, volume, "voxelvolume", "enabled"), True)
+
 
 async def test_components(ed: Editor):
     sid = await scene(ed, "ComponentClipboard")
