@@ -181,6 +181,7 @@ namespace jasperengine::editor{
     };
 
     class App : public EditorHost{
+        friend struct AppTestAccess;
     private:
         Project project;
 
@@ -621,6 +622,7 @@ namespace jasperengine::editor{
         bool activateRunningGame(SceneProject& sceneProject);
         // the play session's scene while it runs (PLAYING, the simulation not held), else nullptr
         const SceneProject* runningGameScene() const;
+        void attachImportQueues();
         void pollExternalChanges();
         // main-thread time for the file watcher's batches per loop iteration (S05 R22)
         static constexpr double PUMP_BUDGET_MS = 1.0;
