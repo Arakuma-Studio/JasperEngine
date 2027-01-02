@@ -9,6 +9,7 @@
 
 #include "Data.h"
 #include "ContentReads.h"
+#include "Log.h"
 #include "ResourcePack.h"
 #include "jobs/JobSystem.h"
 #include "profiler/LoadTiming.h"
@@ -174,14 +175,27 @@ unsigned int Data::openPath(const char *aFilename) {
     if (res != 0)
         return res;
 
-    dataLength = df.length();
-    dataPtr = new unsigned char[dataLength];
+    return readAll(df, aFilename);
+}
+
+unsigned int Data::readAll(File& file, const char *name) {
+    const unsigned int length = file.length();
+    dataPtr = new unsigned char[length];
     if (dataPtr == NULL)
         return FileErrors::OUT_OF_MEMORY;
+    dataOwned = true;
     // what the read gave: a file rewritten since its length was asked is shorter, and the rest of
     // this memory is not its content
-    dataLength = df.read(dataPtr, dataLength);
-    dataOwned = true;
+    dataLength = file.read(dataPtr, length);
+    if (dataLength < length && file.readFailed()) {
+        // the first part of a file is no file: a decoder may take it for the whole picture
+        Log::error("Cannot read %s: the read failed after %u of %u bytes", name, dataLength, length);
+        delete[] dataPtr;
+        dataPtr = 0;
+        dataLength = 0;
+        dataOwned = false;
+        return FileErrors::READ_FAILED;
+    }
     return FileErrors::FILEDATA_OK;
 }
 
@@ -189,16 +203,9 @@ unsigned int Data::open(File *aFile) {
     if (dataOwned)
         delete[] dataPtr;
     dataPtr = 0;
+    dataOwned = false;
     offset = 0;
-
-    dataLength = aFile->length();
-    dataPtr = new unsigned char[dataLength];
-    if (dataPtr == NULL)
-        return FileErrors::OUT_OF_MEMORY;
-    // (what the read gave, as above)
-    dataLength = aFile->read(dataPtr, dataLength);
-    dataOwned = true;
-    return FileErrors::FILEDATA_OK;
+    return readAll(*aFile, "an open file");
 }
 
 int Data::eof() {

@@ -17,7 +17,8 @@ namespace jasperengine {
         FILEDATA_OK       = 0,
         INVALID_PARAMETER = 1,
         FILE_NOT_FOUND    = 2,
-        OUT_OF_MEMORY    = 3
+        OUT_OF_MEMORY    = 3,
+        READ_FAILED       = 4    // it is there, and a read of it failed (a disk error, a damaged package)
     };
 
     class JASPERENGINE_API FileData {

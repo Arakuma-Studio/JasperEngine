@@ -1173,7 +1173,7 @@ Files (for saves prefer `File.readText` / `File.writeText` / `Json.readFile`, 2.
 `:writeString(s)`, `:read8/16/32()`, `:eof()`, `:length()`, `:seek(n)`, `:pos()`;
 `Data(path)` reads asset data; `FileData.getBaseDir(p)`, `FileData.getFilePathExtension(p)`,
 `FileData.getSystemPath(p)`. Constants `FileErrors.FILEDATA_OK`, `INVALID_PARAMETER`,
-`FILE_NOT_FOUND`, `OUT_OF_MEMORY`.
+`FILE_NOT_FOUND`, `OUT_OF_MEMORY`, `READ_FAILED`.
 
 `require("folder.module")` loads `folder/module.lua` from the Lua directory (or its `lua/`
 subfolder). Use it for shared helper modules.
