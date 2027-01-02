@@ -19,6 +19,7 @@
 #include "render/shadow/ShadowTiers.h"
 #include "texture/MaterialPbr.h"
 #include "device/DeviceSettings.h"
+#include "device/PlatformDefaults.h"
 #include "pixelart/ScreenTransition.h"
 #include "debug/DebugOverlay.h"
 #include "render/GpuCreation.h"
@@ -105,6 +106,8 @@ namespace jasperengine::player {
         int bitmapTextCacheMiB = 0;
         // Project Settings > UI > Default Font (#984): assets-relative, "" the engine font
         std::string uiDefaultFont;
+        // Project Settings > UI > Keyboard Avoidance
+        bool uiKeyboardAvoidance = false;
 
         // loading
         uint32_t loadingScene = 0;         // 0: none
@@ -159,6 +162,8 @@ namespace jasperengine::player {
         bool sdfPrimitives = true;
         bool transformAwareText = true;
         PbrTier mobilePbrTier = PbrTier::REDUCED;
+        // Project Settings > Quality > Platform Defaults: what the settings left automatic are worth
+        PlatformDefaultsMode platformDefaults = PlatformDefaultsMode::PER_PLATFORM;
         // Project Settings > Graphics > Light Mode
         LightMode lightMode = LightMode::AUTOMATIC;
         // Project Settings > Graphics > Screen Transitions (S48): "transitions", written when not the defaults

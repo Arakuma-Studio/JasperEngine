@@ -7,8 +7,9 @@
 # The build goes to build/asan: RelWithDebInfo, ccache, -fsanitize=address,undefined
 # -fno-omit-frame-pointer -fno-sanitize-recover=undefined (undefined behaviour aborts like an ASan
 # error) -fno-sanitize=pointer-overflow (as engine/cmake/JasperSanitizers.cmake: with it the binary's
-# data passes the 2 GB x86-64 reaches and it does not link). The CMake has no sanitizer option of its own: these are the standard CMAKE_*_FLAGS, so
-# every target, the vendored libraries included, is instrumented.
+# data passes the 2 GB x86-64 reaches and it does not link). These are the standard CMAKE_*_FLAGS, not
+# JASPERENGINE_SANITIZE, so every target, the vendored libraries included, is instrumented.
+# JASPERENGINE_DEBUG_INFO is lines unless set, a sanitizer build's default (JasperDebugInfo.cmake).
 #
 # By default every test suite runs in its own process, SAN_JOBS at a time, so one report (which
 # ends its process: halt_on_error) does not hide the suites after it. Logs: build/asan/san-logs/
@@ -40,6 +41,7 @@ san='-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=
 
 if [ "${SAN_NO_BUILD:-0}" != 1 ]; then
     cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DJASPERENGINE_TESTS=ON \
+        -DJASPERENGINE_DEBUG_INFO="${JASPERENGINE_DEBUG_INFO:-lines}" \
         -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
         -DCMAKE_C_FLAGS="$san" -DCMAKE_CXX_FLAGS="$san" \
         -DCMAKE_EXE_LINKER_FLAGS="$san" -DCMAKE_SHARED_LINKER_FLAGS="$san" -DCMAKE_MODULE_LINKER_FLAGS="$san" >/dev/null

@@ -43,6 +43,9 @@ namespace jasperengine::editor {
         // without a new number, and the file has not got it. Asked at every load, of the file as it was
         // read: a new project has to be created with the field, and the button has to leave it written
         std::function<bool(const YAML::Node& root)> raisedBy;
+        // No save writes that field while the notice is pending, so the file raises it by itself at every load,
+        // a teammate's too: project.yaml does not store the notice
+        bool raisedByEveryLoad = false;
         // ...or ProjectNotices::raise, for what only shows later (an export, Play): neither of the two above
         std::string text;        // what changed and what it means, one line
         std::string details;     // the button's tooltip, and what an agent says of it: what it does, whole sentences
@@ -72,7 +75,7 @@ namespace jasperengine::editor {
         // not run yet. To be called as often as the case comes up, on the main thread; it needs a `pending`, or it
         // is back after its own button
         bool raise(const Project& project, const std::string& id, mcp::Json before = mcp::Json::object());
-        // project.yaml's `notices`, those with a button: a sequence, or null when there are none
+        // project.yaml's `notices`, those that are stored: a sequence, or null when there are none
         YAML::Node encode(const Project& project) const;
 
         // What this user has not answered, in order
@@ -96,7 +99,7 @@ namespace jasperengine::editor {
         bool loaded = false;
 
         const std::pair<std::string, mcp::Json>* entryOf(const std::string& id) const;
-        // One without a button is not; one this editor does not know (a newer editor's) is
+        // One without a button or of `raisedByEveryLoad` is not; one this editor does not know (a newer editor's) is
         static bool isStored(const std::string& id);
         bool isPending(const Project& project, const std::pair<std::string, mcp::Json>& entry) const;
         void readAnswers(const std::filesystem::path& projectPath);

@@ -59,7 +59,7 @@ class ModuleTest(unittest.TestCase):
         cc = {"g++": "gcc", "clang++": "clang"}[cxx]
         r = subprocess.run(["cmake", "-S", str(self.dir / "src"), "-B", str(tree), f"-DCMAKE_BUILD_TYPE={build_type}",
                             f"-DCMAKE_C_COMPILER={shutil.which(cc)}", f"-DCMAKE_CXX_COMPILER={shutil.which(cxx)}",
-                            "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-UJASPERENGINE_DEBUG_INFO", *defines],
+                            "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-UJASPERENGINE_DEBUG_INFO", "-UJASPERENGINE_SANITIZE", *defines],
                            capture_output=True, text=True, env=env)
         flags = {}
         commands = tree / "compile_commands.json"
@@ -110,6 +110,17 @@ class ModuleTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(flags["plain.cpp"], ["-g"], flags)
 
+    def test_a_sanitizer_build_has_lines_by_default(self):
+        for sanitize in ("address;undefined", "thread"):
+            with self.subTest(sanitize=sanitize):
+                code, out, flags = self.configure("g++", "Debug", f"-DJASPERENGINE_SANITIZE={sanitize}")
+                self.assertEqual(code, 0, out)
+                self.assertEqual(flags["plain.cpp"][-1:], ["-g1"], flags)
+        for defines, env_value in ((["-DJASPERENGINE_DEBUG_INFO=full"], None), ([], "full")):
+            with self.subTest(defines=defines, env_value=env_value):
+                code, out, flags = self.configure("g++", "Debug", "-DJASPERENGINE_SANITIZE=thread", *defines, env_value=env_value)
+                self.assertEqual((code, flags["plain.cpp"]), (0, ["-g"]), out)
+
     def test_an_unknown_value_fails_the_configure(self):
         code, out, _ = self.configure("g++", "Debug", "-DJASPERENGINE_DEBUG_INFO=minimal")
         self.assertNotEqual(code, 0)
@@ -134,7 +145,7 @@ class BuildShTest(unittest.TestCase):
         docker.chmod(0o755)
         self.bin = bin_dir
 
-    def build(self, value: str | None):
+    def build(self, value: str | None, **extra: str):
         """(returncode, output, [argv of each docker run])"""
         log = Path(tempfile.mkdtemp(dir=self.dir))
         env = {k: v for k, v in os.environ.items() if k not in ("JASPERENGINE_DEBUG_INFO", "SANITIZE", "UNITY", "CXX_STANDARD")}
@@ -142,6 +153,7 @@ class BuildShTest(unittest.TestCase):
                    RUN="0", UNIT_SUITE="core")
         if value is not None:
             env["JASPERENGINE_DEBUG_INFO"] = value
+        env.update(extra)
         r = subprocess.run([str(ROOT / "tools/build.sh"), "unit-tests"], capture_output=True, text=True, env=env,
                            stdin=subprocess.DEVNULL)
         runs = []
@@ -164,6 +176,28 @@ class BuildShTest(unittest.TestCase):
         argv = runs[0]
         self.assertFalse([a for a in argv if a.startswith("JASPERENGINE_DEBUG_INFO=")], argv)
         self.assertIn("-DJASPERENGINE_DEBUG_INFO=full", argv[-1])
+
+    def test_a_sanitizer_build_takes_the_modules_default_unless_set(self):
+        _, out, runs = self.build(None, SANITIZE="address,undefined")
+        self.assertTrue(runs, out)
+        self.assertIn("-UJASPERENGINE_DEBUG_INFO", runs[0][-1], "a tree configured before forgets its value")
+        self.assertNotIn("-DJASPERENGINE_DEBUG_INFO", runs[0][-1])
+        _, out, runs = self.build("full", SANITIZE="address,undefined")
+        self.assertTrue(runs, out)
+        self.assertIn("-DJASPERENGINE_DEBUG_INFO=full", runs[0][-1])
+
+    def test_run_sanitizer_tests_has_the_same_default(self):
+        cmake = self.bin / "cmake"
+        cmake.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$@"  >&2\nexit 1\n')
+        cmake.chmod(0o755)
+        for value, expected in ((None, "lines"), ("full", "full")):
+            with self.subTest(value=value):
+                env = {k: v for k, v in os.environ.items() if k not in ("JASPERENGINE_DEBUG_INFO", "SAN_NO_BUILD")}
+                env["PATH"] = f"{self.bin}{os.pathsep}{env['PATH']}"
+                if value is not None:
+                    env["JASPERENGINE_DEBUG_INFO"] = value
+                r = subprocess.run([str(ROOT / "tools/run-sanitizer-tests.sh")], capture_output=True, text=True, env=env)
+                self.assertIn(f"-DJASPERENGINE_DEBUG_INFO={expected}", r.stderr.splitlines(), r.stderr)
 
     def test_an_unknown_value_stops_before_the_build(self):
         code, out, runs = self.build("lines;rm")

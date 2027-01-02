@@ -453,14 +453,24 @@ TerrainWorldRuntime* TerrainWorldSystem::getRuntime(Entity entity) {
 }
 
 TerrainWorldRuntime* TerrainWorldSystem::ensureRuntime(Entity entity, std::string* error) {
-    if (TerrainWorldRuntime* runtime = getRuntime(entity)) return runtime;
-    syncRuntimes();
-    if (TerrainWorldRuntime* runtime = getRuntime(entity)) return runtime;
+    if (!getRuntime(entity)) syncRuntimes();
+    if (TerrainWorldRuntime* runtime = getRuntime(entity)) {
+        // as the component has it now: an edit in this same frame must not meet the last pump's
+        if (const TerrainWorldComponent* world = scene->findComponent<TerrainWorldComponent>(entity)) applyTileOptions(*runtime, *world);
+        return runtime;
+    }
     if (error) {
         const std::string why = getError(entity);
         *error = why.empty() ? "the GameObject is not a Terrain World (it needs a Terrain and an enabled Terrain World)" : why;
     }
     return nullptr;
+}
+
+// R29: brushes, edit_terrain and generation make tiles; a game's Lua edits do not, and are not told
+void TerrainWorldSystem::applyTileOptions(TerrainWorldRuntime& runtime, const TerrainWorldComponent& component) {
+    terraincore::TiledStoreOptions& options = runtime.store().options();
+    options.autoAddTiles = component.autoAddTiles && !runtime.playing();
+    options.tellLeftOut = !runtime.playing();
 }
 
 void TerrainWorldSystem::syncRuntimes() {
@@ -584,8 +594,7 @@ void TerrainWorldSystem::pump(double now) {
 
         const terraincore::WorldPlatformBudget budget = runtime->platformBudget();
         runtime->applySettings(component->poolSize, component->lodDistance, component->uploadBudget, budget.nearTiles);
-        // R29: brushes, edit_terrain and generation make tiles; a game's Lua edits do not
-        runtime->store().options().autoAddTiles = component->autoAddTiles && !runtime->playing();
+        applyTileOptions(*runtime, *component);
         updateFocuses(*runtime, *component);
         const uint32_t overviewBefore = runtime->overviewRevision();
         const int residentBefore = runtime->tiles().stats().residentPages;

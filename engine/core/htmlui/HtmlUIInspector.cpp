@@ -1915,6 +1915,7 @@ bool HtmlUIInspector::screenBoxes(Scene* scene, Entity entity, std::vector<Inspe
             if (!scrolledAway){
                 box.ref = refs.of(element);
                 box.text = truncateUtf8(ownText(element), kTextLimit);
+                box.textField = isTextEntryField(element);
                 out.push_back(std::move(box));
             }
         }

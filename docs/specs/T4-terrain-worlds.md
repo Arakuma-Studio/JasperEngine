@@ -333,7 +333,8 @@ implementer copies something, in which case the normal rule applies.
   `generate_terrain` take a World through `entity` in T1's schema, with no other change (D12).
 - **R29 Auto tiles.** With **Auto Add Tiles** (on for edits by brush, `edit_terrain` and generation;
   off for Lua), a write over an absent tile creates it, filled with `baseHeight` and with border samples
-  copied from any neighbours. Creating is part of the same undo step. An op whose shape reaches past the
+  copied from any neighbours. Creating is part of the same undo step. With it off, an op or a scripted stroke
+  says how many absent tiles it reached (`tiles_left_out`), and one that reaches nothing else is refused. An op whose shape reaches past the
   addressable lattice is refused whole by T1's `validateOps` (programme D15), and one that would pass R6's
   bounding box by the store's `canWrite` (T1 R86), before anything commits.
 - **R30 Undo.** A brush or op is one undo step, whatever it crosses: T1's `OverlayMapStore` and

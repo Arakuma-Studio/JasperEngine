@@ -146,16 +146,6 @@ namespace {
         bool wasModified = false;
     };
 
-    std::shared_ptr<ComponentClip> clipOf(Project* project, uint32_t sceneId, Entity entity, ComponentType type, YAML::Node value) {
-        auto clip = std::make_shared<ComponentClip>();
-        clip->project = EntityClipboard::projectKey(project);
-        clip->sceneId = sceneId;
-        clip->type = type;
-        clip->entity = entity;
-        clip->value = std::move(value);
-        return clip;
-    }
-
     std::string topField(const std::string& path) {
         const size_t end = path.find_first_of(".[");
         return end == std::string::npos ? path : path.substr(0, end);
@@ -241,7 +231,7 @@ namespace {
             }
             std::string reason;
             Command* paste = ComponentValuesCmd::buildPasteValues(project, sceneId, {entity}, desc->type,
-                                                                  clipOf(project, sceneId, entity, desc->type, spliced), &reason);
+                                                                  EntityClipboard::valuesClip(project, sceneId, entity, desc->type, spliced), &reason);
             return add(paste, reason);
         }
 
@@ -267,7 +257,7 @@ namespace {
                     return add(new PrefabOverrideCmd(project, sceneId, entity, PrefabOverrideCmd::Operation::RevertProperty, desc->type, {}), "");
                 }
                 return add(ComponentValuesCmd::buildPasteValues(project, sceneId, {entity}, desc->type,
-                                                                clipOf(project, sceneId, entity, desc->type, YAML::Clone(component.baseNode)), &reason),
+                                                                EntityClipboard::valuesClip(project, sceneId, entity, desc->type, YAML::Clone(component.baseNode)), &reason),
                            reason);
             }
             switch (component.state) {
@@ -275,11 +265,11 @@ namespace {
                     return add(new RemoveComponentCmd(project, sceneId, entity, desc->type), "");
                 case scene::ChangeState::Removed:
                     return add(ComponentValuesCmd::buildPasteAsNew(project, sceneId, {entity},
-                                                                   clipOf(project, sceneId, entity, desc->type, YAML::Clone(component.baseNode)), &reason),
+                                                                   EntityClipboard::valuesClip(project, sceneId, entity, desc->type, YAML::Clone(component.baseNode)), &reason),
                                reason);
                 case scene::ChangeState::Modified:
                     return add(ComponentValuesCmd::buildPasteValues(project, sceneId, {entity}, desc->type,
-                                                                    clipOf(project, sceneId, entity, desc->type, YAML::Clone(component.baseNode)), &reason),
+                                                                    EntityClipboard::valuesClip(project, sceneId, entity, desc->type, YAML::Clone(component.baseNode)), &reason),
                                reason);
                 case scene::ChangeState::Unchanged:
                     return true;

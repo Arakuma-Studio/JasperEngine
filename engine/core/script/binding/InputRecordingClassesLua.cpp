@@ -28,6 +28,7 @@
 #include "io/FileData.h"
 #include "io/watch/FileWatcher.h"
 #include "jobs/JobSystem.h"
+#include "thread/GameCallbacks.h"
 #include "math/Vector2.h"
 #include "math/Vector3.h"
 
@@ -263,20 +264,22 @@ namespace {
                 return true;
             }
             std::weak_ptr<InputReplayLua> weak = handle;
-            jobs::submit([weak, path, text = std::move(text)]() {
-                auto parsed = std::make_shared<input::ParsedScript>();
-                std::string why;
-                const bool good = input::parseScript(text, *parsed, why);
-                jobs::postToMain([weak, parsed, why, good, path]() {
+            auto parsed = GameCallbacks::keep(std::function<void(std::shared_ptr<input::ParsedScript>, const std::string&)>(
+                [weak, path](std::shared_ptr<input::ParsedScript> script, const std::string& why) {
                     std::shared_ptr<InputReplayLua> self = weak.lock();
                     if (!self) return;
-                    if (!good) {
+                    if (!script) {
                         self->error = path + ": " + why;
                         Log::error("InputRecording.play: %s", self->error.c_str());
                         return;
                     }
-                    startReplay(self, parsed);
-                });
+                    startReplay(self, script);
+                }));
+            jobs::submit([parsed, text = std::move(text)]() {
+                auto result = std::make_shared<input::ParsedScript>();
+                std::string why;
+                if (!input::parseScript(text, *result, why)) result = nullptr;
+                jobs::postToMain([parsed, result, why]() { parsed(result, why); }, jobs::MainPost::Engine);
             }, {jobs::Lane::Normal, jobs::GateClass::Default, "input-script-parse"});
             return true;
         }();

@@ -21,14 +21,16 @@ namespace jasperengine::editor::mcp {
 
     // info.material
     Json terrainMaterialJson(Scene* scene, Entity entity);
-    // info.holes: null without a map
+    // info.holes: null without a map; of a World, whose holes are its tiles', only their size
     Json terrainHolesJson(TerrainComponent& terrain);
-    // a point's hole, and with full its collision_gap, nav_excluded, layers_painted, layers_drawn and fetches
-    void addTerrainPointMaterial(Scene* scene, Entity entity, float localX, float localZ, bool full, Json& sample);
+    // a point's hole, and with full its collision_gap, nav_excluded, layers_painted, layers_drawn and fetches.
+    // False when a World cannot tell them: no tile there, or in Play one not in memory yet. They are null then
+    bool addTerrainPointMaterial(Scene* scene, Entity entity, float localX, float localZ, bool full, Json& sample);
     // the most points a sample_terrain call reads the full material of: a dense grid of heights stays
     // under the result's size cap and its time
     constexpr size_t MAX_MATERIAL_POINTS = 64;
-    // stats.coverage of a local rectangle: its hole fraction and layer-count histogram
+    // stats.coverage of a local rectangle: its hole fraction and layer-count histogram; of a World, over the
+    // tiles in memory, with the share of the rectangle that is not
     Json terrainCoverageJson(TerrainComponent& terrain, float minX, float minZ, float maxX, float maxZ);
 
 }

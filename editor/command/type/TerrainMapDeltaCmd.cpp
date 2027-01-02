@@ -198,6 +198,7 @@ bool editor::TerrainMapDeltaCmd::applyXor(bool makesTiles) {
     if (!makesTiles) pause.emplace(*terrain);
     std::vector<uint8_t> xored;
     std::vector<uint8_t> current;
+    std::vector<std::pair<const MapDelta*, const Tile*>> written;
     for (const MapDelta& delta : maps) {
         // (a World's maps have no texture: their stored texels say it)
         const int stride = terrain->world ? bytesPerTexel(store.format(delta.map))
@@ -211,7 +212,27 @@ bool editor::TerrainMapDeltaCmd::applyXor(bool makesTiles) {
             for (size_t i = 0; i < bytes; i++) {
                 current[i] ^= xored[i];
             }
-            store.writeBytes(delta.map, rect, current);
+            const terraincore::WriteResult wrote = store.writeBytes(delta.map, rect, current);
+            if (makesTiles && terrain->world && !wrote.ok) {
+                // ops that fit the World one by one and not together: none of the edit stays
+                lastError = "The Terrain World refused the edit: " + wrote.error + ". Nothing was changed.";
+                // (the refused write can have reached a part of its texels)
+                for (size_t i = 0; i < bytes; i++) current[i] ^= xored[i];
+                store.writeBytes(delta.map, rect, current);
+                for (auto it = written.rbegin(); it != written.rend(); ++it) {
+                    const auto& [done, doneTile] = *it;
+                    const terraincore::TexelRect doneRect = deltaTileRect(doneTile->x, doneTile->y, done->bounds);
+                    const size_t doneBytes = static_cast<size_t>(doneRect.area()) * bytesPerTexel(store.format(done->map));
+                    xored.resize(doneBytes);
+                    current.resize(doneBytes);
+                    if (!unpackTerrainBytes(doneTile->bytes, xored) || !store.readBytes(done->map, doneRect, current)) continue;
+                    for (size_t i = 0; i < doneBytes; i++) current[i] ^= xored[i];
+                    store.writeBytes(done->map, doneRect, current);
+                }
+                if (std::unique_ptr<terraincore::TerrainStoreUndoHook> hook = store.takeUndoHook()) hook->undo(store);
+                return false;
+            }
+            written.emplace_back(&delta, &tile);
         }
     }
     if (makesTiles) {

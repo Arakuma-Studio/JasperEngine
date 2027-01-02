@@ -16,6 +16,8 @@
 #include "object/ui/UIDataTransfer.h"
 #include "HtmlUIClock.h"
 
+#include "../../../libs/rmlui/Source/Core/ElementReleaseDeferral.h"
+
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -207,7 +209,8 @@ namespace {
     class DragListener;
 
     struct Runtime {
-        std::unordered_map<Rml::Context*, std::unique_ptr<Session>> sessions;
+        // (shared: a listener of a drag's events may end it, while what sent the event goes on with the session)
+        std::unordered_map<Rml::Context*, std::shared_ptr<Session>> sessions;
         std::unordered_map<Rml::Context*, DragListener*> listeners;
         Rml::Context* programmatic = nullptr;   // the context of the UIDrag drag
         bool starting = false;                  // UIDrag::begin is sending dragstart
@@ -218,10 +221,10 @@ namespace {
         return value;
     }
 
-    Session* sessionOf(Rml::Context* context){
+    std::shared_ptr<Session> sessionOf(Rml::Context* context){
         auto& sessions = runtime().sessions;
         auto it = sessions.find(context);
-        return it != sessions.end() ? it->second.get() : nullptr;
+        return it != sessions.end() ? it->second : nullptr;
     }
 
     // ---- events ----
@@ -288,9 +291,13 @@ namespace {
         Rml::Element* old = session.hovered.get();
         if (old == hovered)
             return;
+        const Rml::ObserverPtr<Rml::Element> entered = hovered ? hovered->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
         if (old)
             dispatch(session, old, kDragLeave);
-        session.hovered = hovered ? hovered->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
+        if (session.ended)
+            return;
+        session.hovered = entered;
+        hovered = entered.get();
         if (hovered){
             session.transfer->dropEffect = defaultEffect(session.transfer->effectAllowed);
             dispatch(session, hovered, kDragEnter);
@@ -300,6 +307,8 @@ namespace {
 
     // dragover on the element under the drag: whether it accepts, with which effect
     void dragOver(Session& session){
+        if (session.ended)
+            return;
         Rml::Element* hovered = session.hovered.get();
         session.moved = false;
         if (!hovered){
@@ -312,6 +321,8 @@ namespace {
         UIDataTransferState& transfer = *session.transfer;
         transfer.dropEffect = defaultEffect(transfer.effectAllowed);
         const bool prevented = dispatch(session, hovered, kDragOver);
+        if (session.ended)
+            return;
         std::string effect = transfer.dropEffect;
         const bool byZone = !prevented && dropzoneAccepts(hovered, transfer, effect);
         session.accepted = (prevented || byZone) && effectAllows(transfer.effectAllowed, effect);
@@ -375,8 +386,9 @@ namespace {
         auto it = r.sessions.find(context);
         if (it == r.sessions.end())
             return;
-        std::unique_ptr<Session> session = std::move(it->second);
+        const std::shared_ptr<Session> session = std::move(it->second);
         r.sessions.erase(it);
+        session->ended = true;
         if (r.programmatic == context)
             r.programmatic = nullptr;
         setFeedback(*session, nullptr, false);
@@ -395,13 +407,13 @@ namespace {
         session->transfer->rowView.reset();
     }
 
-    Session* start(Rml::Element* source, bool programmatic, Rml::Vector2f pointer){
+    std::shared_ptr<Session> start(Rml::Element* source, bool programmatic, Rml::Vector2f pointer){
         Rml::Context* context = source->GetContext();
         if (!context)
             return nullptr;
         if (sessionOf(context))
             finish(context);
-        auto session = std::make_unique<Session>();
+        auto session = std::make_shared<Session>();
         session->context = context;
         session->source = source->GetObserverPtr();
         session->transfer = std::make_shared<UIDataTransferState>();
@@ -428,23 +440,26 @@ namespace {
             session->body = body->GetObserverPtr();
         }
         TooltipManager::hideForDrag(context);
-        Session* result = session.get();
-        runtime().sessions[context] = std::move(session);
-        return result;
+        runtime().sessions[context] = session;
+        return session;
     }
 
     // RmlUi's dragend (or UIDrag's): the report of the drop, then the cleanup at the next update
-    void endDrag(Session& session, bool cancelled){
+    // (false when it was over already, also by a listener of the dragleave)
+    bool endDrag(Session& session, bool cancelled){
         if (session.ended)
-            return;
+            return false;
         if ((cancelled || !session.dropped) && session.hovered.get()){
             Rml::Element* hovered = session.hovered.get();
             session.hovered.reset();
             dispatch(session, hovered, kDragLeave);
+            if (session.ended)
+                return false;
         }
         session.cancelled = cancelled;
         session.transfer->dropEffect = (session.dropped && !cancelled) ? session.effect : "none";
         session.ended = true;
+        return true;
     }
 
     // RmlUi's dragdrop: the drop on an accepting target, else a dragleave
@@ -453,7 +468,7 @@ namespace {
         if (session.moved)
             dragOver(session);
         Rml::Element* hovered = session.hovered.get();
-        if (!hovered)
+        if (!hovered || session.ended)
             return;
         if (session.accepted){
             session.transfer->dropEffect = session.effect;
@@ -484,7 +499,7 @@ namespace {
                     return;
                 }
                 case Rml::EventId::Drag:{
-                    Session* session = sessionOf(context);
+                    const std::shared_ptr<Session> session = sessionOf(context);
                     if (!session || session->programmatic || session->ended)
                         return;
                     session->pointer = Rml::Vector2f(event.GetParameter<float>("mouse_x", session->pointer.x),
@@ -496,7 +511,7 @@ namespace {
                     return;
                 }
                 case Rml::EventId::Dragdrop:{
-                    Session* session = sessionOf(context);
+                    const std::shared_ptr<Session> session = sessionOf(context);
                     if (!session || session->programmatic || session->ended)
                         return;
                     session->pointer = Rml::Vector2f(event.GetParameter<float>("mouse_x", session->pointer.x),
@@ -505,14 +520,14 @@ namespace {
                     return;
                 }
                 case Rml::EventId::Dragend:{
-                    Session* session = sessionOf(context);
+                    const std::shared_ptr<Session> session = sessionOf(context);
                     if (!session || event.GetTargetElement() != session->source.get())
                         return;
                     endDrag(*session, event.GetParameter<int>("cancelled", 0) != 0);
                     return;
                 }
                 case Rml::EventId::Keydown:{
-                    Session* session = sessionOf(context);
+                    const std::shared_ptr<Session> session = sessionOf(context);
                     if (!session || session->ended || event.GetParameter<int>("key_identifier", 0) != Rml::Input::KI_ESCAPE)
                         return;
                     // Escape (gamepad B) cancels; the key goes no further (a dialog stays open)
@@ -594,13 +609,13 @@ const char* DragDropSession::rmlEventOf(const std::string& domType){
 }
 
 std::shared_ptr<UIDataTransferState> DragDropSession::transferOf(Rml::Element* element){
-    Session* session = element ? sessionOf(element->GetContext()) : nullptr;
+    const std::shared_ptr<Session> session = element ? sessionOf(element->GetContext()) : nullptr;
     return session ? session->transfer : nullptr;
 }
 
 DragState DragDropSession::stateOf(Rml::Context* context){
     DragState state;
-    Session* session = sessionOf(context);
+    const std::shared_ptr<Session> session = sessionOf(context);
     if (!session || session->ended)
         return state;
     state.active = true;
@@ -619,17 +634,24 @@ bool DragDropSession::begin(Rml::Element* source, std::vector<UIDataTransferStat
         return false;
     Rml::Context* context = source->GetContext();
     install(context);
+    // (the listeners of this drag's events, and of the one it ends, may destroy the elements this goes on with)
+    const Rml::ElementReleaseDeferral deferral(context);
     // one drag at a time: a programmatic one before, or a pointer drag in this context, ends cancelled
     if (runtime().programmatic)
         cancel();
-    if (Session* existing = sessionOf(context)){
+    // (its dragend listener may have begun one: replaced too, also when it is in another context)
+    if (Rml::Context* other = runtime().programmatic)
+        finish(other);
+    if (const std::shared_ptr<Session> existing = sessionOf(context)){
         if (!existing->programmatic && !existing->ended)
             context->CancelDrag();
         finish(context);
     }
+    if (!source->GetContext())
+        return false;
     const Rml::Vector2f box = source->GetBox().GetSize(Rml::BoxArea::Border);
     const Rml::Vector2f pointer = source->GetAbsoluteOffset(Rml::BoxArea::Border) + box * 0.5f;
-    Session* session = start(source, true, pointer);
+    const std::shared_ptr<Session> session = start(source, true, pointer);
     if (!session)
         return false;
     for (UIDataTransferState::Entry& entry : entries){
@@ -646,8 +668,7 @@ bool DragDropSession::begin(Rml::Element* source, std::vector<UIDataTransferStat
     runtime().starting = true;
     source->DispatchEvent(Rml::EventId::Dragstart, startParameters, &prevented);
     runtime().starting = false;
-    session = sessionOf(context);
-    if (!session)
+    if (sessionOf(context) != session)
         return false;
     if (prevented){
         // HTML5: a prevented dragstart starts no drag (no dragend either)
@@ -656,61 +677,66 @@ bool DragDropSession::begin(Rml::Element* source, std::vector<UIDataTransferStat
     }
     if (Rml::Element* alive = session->source.get())
         alive->DispatchEvent(Rml::EventId::Drag, parameters(*session, nullptr));
-    return sessionOf(context) != nullptr;
+    return sessionOf(context) == session;
 }
 
 bool DragDropSession::over(Rml::Element* target){
     Rml::Context* context = runtime().programmatic;
-    Session* session = sessionOf(context);
+    const std::shared_ptr<Session> session = sessionOf(context);
     if (!session || session->ended)
         return false;
+    const Rml::ElementReleaseDeferral deferral(context);
     if (target){
         const Rml::Vector2f box = target->GetBox().GetSize(Rml::BoxArea::Border);
         session->pointer = target->GetAbsoluteOffset(Rml::BoxArea::Border) + box * 0.5f;
     }
     if (Rml::Element* source = session->source.get())
         source->DispatchEvent(Rml::EventId::Drag, parameters(*session, nullptr));
-    retarget(*session, target);
+    if (session->ended)
+        return false;
+    retarget(*session, target && target->GetContext() ? target : nullptr);
     dragOver(*session);
-    return session->accepted;
+    return session->accepted && !session->ended;
 }
 
 bool DragDropSession::drop(Rml::Element* target){
     Rml::Context* context = runtime().programmatic;
-    Session* session = sessionOf(context);
+    const std::shared_ptr<Session> session = sessionOf(context);
     if (!session || session->ended)
         return false;
+    const Rml::ElementReleaseDeferral deferral(context);
     if (target && target != session->hovered.get())
         over(target);
-    session = sessionOf(context);
-    if (!session)
+    if (session->ended)
         return false;
     dropOn(*session, session->hovered.get());
     const bool dropped = session->dropped;
-    Rml::Element* source = session->source.get();
-    endDrag(*session, false);
-    if (source){
+    if (!endDrag(*session, false))
+        return dropped;
+    if (Rml::Element* source = session->source.get()){
         Rml::Dictionary endParameters = parameters(*session, nullptr);
         source->DispatchEvent(Rml::EventId::Dragend, endParameters);
     }
-    finish(context);
+    // (a listener may have started the next drag)
+    if (sessionOf(context) == session)
+        finish(context);
     return dropped;
 }
 
 void DragDropSession::cancel(){
     Runtime& r = runtime();
     if (Rml::Context* context = r.programmatic){
-        Session* session = sessionOf(context);
-        if (session && !session->ended){
-            Rml::Element* source = session->source.get();
-            endDrag(*session, true);
-            if (source){
+        const std::shared_ptr<Session> session = sessionOf(context);
+        const Rml::ElementReleaseDeferral deferral(context);
+        if (session && endDrag(*session, true)){
+            if (Rml::Element* source = session->source.get()){
                 Rml::Dictionary endParameters = parameters(*session, nullptr);
                 endParameters["cancelled"] = 1;
                 source->DispatchEvent(Rml::EventId::Dragend, endParameters);
             }
         }
-        finish(context);
+        if (sessionOf(context) == session)
+            finish(context);
         return;
     }
     // a pointer drag: the one of any context
@@ -723,12 +749,12 @@ void DragDropSession::cancel(){
 }
 
 bool DragDropSession::programmaticActive(){
-    Session* session = sessionOf(runtime().programmatic);
+    const std::shared_ptr<Session> session = sessionOf(runtime().programmatic);
     return session && !session->ended;
 }
 
 std::shared_ptr<UIDataTransferState> DragDropSession::programmaticTransfer(){
-    Session* session = sessionOf(runtime().programmatic);
+    const std::shared_ptr<Session> session = sessionOf(runtime().programmatic);
     return session ? session->transfer : nullptr;
 }
 
@@ -744,7 +770,7 @@ bool DragDropSession::isDragSourceIn(const Rml::Element* view){
 
 void DragDropSession::update(Rml::Context* context){
     install(context);
-    Session* session = sessionOf(context);
+    const std::shared_ptr<Session> session = sessionOf(context);
     if (!session)
         return;
     if (session->ended){
@@ -760,6 +786,9 @@ void DragDropSession::update(Rml::Context* context){
         return;
     }
 
+    // the events below (dragenter, dragleave, dragover, scroll) may destroy the elements this goes on with
+    const Rml::ElementReleaseDeferral deferral(context);
+
     const double now = HtmlUIClock::now();
     const float dt = (float)std::clamp(now - session->lastTime, 0.0, 0.1);
     session->lastTime = now;
@@ -768,17 +797,16 @@ void DragDropSession::update(Rml::Context* context){
         Rml::Element* hovered = context->GetElementAtPoint(session->pointer, session->source.get());
         retarget(*session, hovered);
         dragOver(*session);
+        if (session->ended)
+            return;
     }
 
     // auto-scroll near a scroll container's edge (the content moves under the pointer: a dragover again)
     Rml::Vector2f velocity(0.0f, 0.0f);
     if (Rml::Element* scroller = scrollerAt(session->hovered.get(), session->pointer, velocity)){
         if (dt > 0.0f){
-            if (velocity.y != 0.0f)
-                scroller->SetScrollTop(scroller->GetScrollTop() + velocity.y * dt);
-            if (velocity.x != 0.0f)
-                scroller->SetScrollLeft(scroller->GetScrollLeft() + velocity.x * dt);
             session->moved = true;
+            scroller->SetScrollOffset(Rml::Vector2f(scroller->GetScrollLeft(), scroller->GetScrollTop()) + velocity * dt);
         }
     }
 }

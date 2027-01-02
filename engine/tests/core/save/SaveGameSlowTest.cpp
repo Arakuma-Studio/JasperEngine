@@ -44,6 +44,8 @@ using jasperengine::test::LogCapture;
 using jasperengine::test::TestTempDir;
 namespace fs = std::filesystem;
 
+// The app is paused while a worker is stuck with slot1: the pause waits its 2 s, then still writes the other
+// slots, as no frame comes and the system may end the app
 TEST(SaveGameStoreSlow, FlushPastTheLimitLogsAbandoned){
     TestTempDir dir("savegame-slow");
     savegame::SaveGameStore& store = savegame::SaveGameStore::instance();
@@ -62,7 +64,7 @@ TEST(SaveGameStoreSlow, FlushPastTheLimitLogsAbandoned){
         }
     } cleanup{store, *release};
     io::setAtomicFileFaultInjector([entered, release](std::string_view step, const fs::path& path) -> std::error_code {
-        if (step == "write" && path.string().find(".jsave") != std::string::npos){
+        if (step == "write" && path.string().find("slot1.") != std::string::npos){
             entered->set();
             release->wait();
         }
@@ -73,6 +75,8 @@ TEST(SaveGameStoreSlow, FlushPastTheLimitLogsAbandoned){
     ASSERT_TRUE(savegame::fromJson(nlohmann::json::parse(R"({"a":1})"), payload, error));
     ASSERT_TRUE(store.write("slot1", "main", payload, savegame::WriteOptions(), nullptr).ok());
     ASSERT_TRUE(entered->waitFor(10000.0)) << "the worker started the write";
+    for (const char* slot : {"slot2", "slot3"})
+        ASSERT_TRUE(store.write(slot, "main", payload, savegame::WriteOptions(), nullptr).ok());
 
     LogCapture log;
     const auto started = std::chrono::steady_clock::now();
@@ -84,6 +88,8 @@ TEST(SaveGameStoreSlow, FlushPastTheLimitLogsAbandoned){
     Engine::systemFocus(true);
     EXPECT_EQ(log.count(D_LOG_WARN, "SaveGame: \"slot1\" was not written before the app paused (2 s)"), 1u);
     EXPECT_GE(waited, 1.9);
+    EXPECT_TRUE(fs::exists(dir.path() / "saves" / "slot2.g1.jsave"));
+    EXPECT_TRUE(fs::exists(dir.path() / "saves" / "slot3.g1.jsave"));
 
     release->set();
     EXPECT_TRUE(store.flush("slot1").ok());

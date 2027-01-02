@@ -128,8 +128,9 @@ jobs:
             image: linux
             ccache: nightly-tsan
             cap: 4G
-            # shuffled: 6 processes (shadow memory cap), 2 at a time on 8x16
-            run: SANITIZE=thread UNIT_PROCESSES=6 UNIT_PARALLEL=2 UNIT_TEST_ARGS='--gtest_filter=-*Gpu* ${{ needs.runners.outputs.gtest_order }}' tools/build.sh unit-tests
+            # shuffled: 16 processes, 2 at a time on 8x16. TSan's runtime gives back little of what a process
+            # ever used, and two of six outgrew the machine's 16 GB (docs/testing.md, UNIT_PROCESSES)
+            run: SANITIZE=thread UNIT_PROCESSES=16 UNIT_PARALLEL=2 UNIT_TEST_ARGS='--gtest_filter=-*Gpu* ${{ needs.runners.outputs.gtest_order }}' tools/build.sh unit-tests
           - name: Cooked texture formats and sokol barriers (Vulkan, lavapipe)
             id: texture-formats-vulkan
             image: linux

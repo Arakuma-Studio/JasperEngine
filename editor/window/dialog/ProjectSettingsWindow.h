@@ -13,6 +13,7 @@
 #include "util/NativePluginMerge.h"
 #include "SaveGameSettings.h"
 #include "device/DeviceSettings.h"
+#include "device/PlatformDefaults.h"
 #include "procmat/ProcMatQaSettings.h"
 #include "vfx/VfxQaSettings.h"
 #include "model/ModelImportSettings.h"
@@ -58,6 +59,7 @@ namespace jasperengine::editor {
         int m_pixelsPerUnit = 1;
         int m_bitmapTextCacheMiB = 0;
         std::string m_uiDefaultFont;   // #984, assets-relative
+        std::optional<bool> m_uiKeyboardAvoidance;   // empty: the project never chose
         CanvasScalerSettings m_uiScale;
         int m_textureStrategyIndex = 0;
         bool m_vsyncEnabled = true;
@@ -76,6 +78,8 @@ namespace jasperengine::editor {
         // the shadow quality tier of each platform (Engine::Platform order), as ShadowTier ints
         int m_shadowTiers[6] = {2, 0, 1, 0, 2, 2};
         int m_shadowMemoryMiB[6] = {};
+        // Quality > Platform Defaults the rows it moves were read with
+        PlatformDefaultsMode m_platformDefaults = PlatformDefaultsMode::PER_PLATFORM;
         // T3 R40: Project Settings > Graphics > Terrain
         int m_terrainTiers[6] = {0, 0, 0, 0, 0, 0};
         bool m_shipAllTerrainTiers = false;
@@ -119,6 +123,14 @@ namespace jasperengine::editor {
         // Quality > Device Tiers and the rest of the device settings (S56), and the platform
         // group the table shows
         DeviceSettings m_deviceSettings;
+        // Device Detection's Test: the device tried on the rules, this machine's until one is typed
+        struct DetectionTest {
+            bool typed = false;
+            std::string gpu;
+            int platform = 0;   // DeviceRulePlatform, never Any
+            int memoryMB = 0;
+            int cores = 0;
+        } m_detectionTest;
         int m_deviceTierGroup = 1;
         NavigationProjectSettings m_navigation;
         TitleArtProjectSettings m_titleArt;
@@ -374,7 +386,10 @@ namespace jasperengine::editor {
         bool drawShaderGlobalTexture(const char* id, ShaderGlobalType type, std::string& path);
         void refreshShaderGlobalUses();
         void drawQualitySettings();
+        // reads the rows Platform Defaults moves from the project again
+        void syncPlatformDefaults();
         void drawDeviceTierSettings();
+        void drawDeviceDetectionSettings();
         void drawUploadBudgetSettings();
         void drawTextureSettings();
         void drawPhysicsSettings();

@@ -839,14 +839,18 @@ std::shared_ptr<HtmlUIImageCache::PrewarmJob> HtmlUIImageCache::prewarm(const st
     prewarms.push_back(job);
     // the jobs' main-thread part runs at the start of every frame until they are done
     if (idle)
-        jobs::postToMain([](){ HtmlUIImageCache::get().scheduleTick(); });
+        jobs::postToMain([](){ HtmlUIImageCache::get().scheduleTick(); }, jobs::MainPost::Engine);
     return job;
+}
+
+void HtmlUIImageCache::endPrewarms(){
+    prewarms.clear();
 }
 
 void HtmlUIImageCache::scheduleTick(){
     update();
     if (!prewarms.empty())
-        jobs::postToMain([](){ HtmlUIImageCache::get().scheduleTick(); });
+        jobs::postToMain([](){ HtmlUIImageCache::get().scheduleTick(); }, jobs::MainPost::Engine);
 }
 
 void HtmlUIImageCache::update(double budgetMs){

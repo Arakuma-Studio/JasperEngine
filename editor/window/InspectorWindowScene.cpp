@@ -77,7 +77,7 @@ void editor::InspectorWindow::drawSceneHtmlUi(SceneProject* sceneProject){
         "scene has drawn, so over the scene layers added after this one (a UI scene's on-screen controls under a pause menu).");
     drawScenePropertyRow<int>(sceneProject, "html_ui_msaa_samples", "Anti-aliasing (MSAA)", ScenePropertyInputType::SampleCount, -1.0f, 0.0f, 8.0f,
         "Multisampling of the scene's screen UI Documents (and of Texture-mode documents set to Scene Default). Project Default: "
-        "Project Settings > Graphics > HTML UI MSAA (Auto: 1 sample on phones and the web, 4 on desktop). More samples smooth "
+        "Project Settings > Graphics > HTML UI MSAA (Auto: 1 sample; 4 on desktop with Platform Defaults Per Platform). More samples smooth "
         "rotated and curved edges at more GPU memory; rounded boxes and clips antialias at any count.");
     ImGui::EndTable();
 }

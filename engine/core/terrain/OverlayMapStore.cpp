@@ -643,9 +643,10 @@ WriteResult OverlayMapStore::flushToBase() {
         mapState->unflushed = TexelRect{};
         for (auto& [key, tile] : mapState->tiles) {
             if (intersect(tile.rect, unflushed).empty()) continue;
+            // (a refused write can have reached part of the tile, which a rewind takes back)
+            tile.shown = true;
             const WriteResult wrote = baseStore->writeBytes(mapState->id, tile.rect, tileAfter(*mapState, tile));
             if (!wrote.ok) return wrote;
-            tile.shown = true;
         }
     }
     return WriteResult{true, "", 0};
