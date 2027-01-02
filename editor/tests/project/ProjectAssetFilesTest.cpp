@@ -359,16 +359,16 @@ TEST(ProjectShaderForks, AnExportsShadersAreNotTheProjects) {
     ASSERT_TRUE(h.ready);
     const fs::path assets = h.project->getAssetsPath();
     auto write = [](const fs::path& folder) {
-        for (const char* file : {"glow.vert", "glow.frag"}) test::TestTempDir::write(folder / file, "#version 450\nvoid main() {}\n");
-        test::TestTempDir::write(folder / "ripple.frag", "#version 450\n// @effect\nvoid main() {}\n");
+        for (const char* file : {"glow.vert", "glow.frag"}) jasperengine::test::TestTempDir::write(folder / file, "#version 450\nvoid main() {}\n");
+        jasperengine::test::TestTempDir::write(folder / "ripple.frag", "#version 450\n// @effect\nvoid main() {}\n");
     };
     write(assets / "forks");
     std::vector<fs::path> exports = {assets / "old_export"};
     write(exports[0] / "shaderlib");
-    test::TestTempDir::write(exports[0] / "jasperengine.py", "#");
+    jasperengine::test::TestTempDir::write(exports[0] / "jasperengine.py", "#");
     if (tests::symlinksPermitted()) {
         write(h.root / "export" / "shaderlib");
-        test::TestTempDir::write(h.root / "export" / "jasperengine.py", "#");
+        jasperengine::test::TestTempDir::write(h.root / "export" / "jasperengine.py", "#");
         exports.push_back(assets / "own_export");
         fs::create_directory_symlink(h.root / "export", exports[1]);
     }
