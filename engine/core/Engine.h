@@ -1075,6 +1075,14 @@ namespace jasperengine {
         // says, what the editor loads beside it always in the background. Default false.
         static void setAsyncLoadingOutsideGame(bool enable);
         static bool isAsyncLoadingOutsideGame();
+        // While one lives its thread loads in the call, whatever the two settings say; neither changes
+        class JASPERENGINE_API LoadInCallScope {
+        public:
+            LoadInCallScope();
+            ~LoadInCallScope();
+            LoadInCallScope(const LoadInCallScope&) = delete;
+            LoadInCallScope& operator=(const LoadInCallScope&) = delete;
+        };
 
         // At a frame's start: the shaders and pipelines created off the render thread that are
         // ready, and a step of the shader warm-up list

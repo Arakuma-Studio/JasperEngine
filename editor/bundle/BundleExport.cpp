@@ -150,12 +150,16 @@ BundleClosureInput bundles::closureInput(Project& project, const std::vector<Bun
     return input;
 }
 
-BundlePlan bundles::plan(Project& project, const BuildContentFilter* filter, const std::optional<std::vector<uint32_t>>& profileScenes) {
+BundlePlan bundles::plan(Project& project, const BuildContentFilter* filter, const std::optional<std::vector<uint32_t>>& profileScenes,
+                         std::optional<AssetStrippingSettings> stripping, std::optional<uint32_t> loadingScene) {
     BundlePlan out;
     out.entries = bundles::list(project.getProjectPath());
     const BundleRegistry registry(project, out.entries);
     for (const BundleFinding& finding : registry.validate()) out.findings[finding.bundle].push_back(finding.message);
-    out.closure = computeBundleClosure(project, closureInput(project, out.entries, filter, profileScenes));
+    BundleClosureInput input = closureInput(project, out.entries, filter, profileScenes);
+    input.stripping = std::move(stripping);
+    input.loadingScene = loadingScene;
+    out.closure = computeBundleClosure(project, input);
     return out;
 }
 

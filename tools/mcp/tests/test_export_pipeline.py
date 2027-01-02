@@ -13,6 +13,7 @@ checks what landed:
 - a never-saved scene is cooked (game.json loads it), with W-SCENE-UNSAVED;
 - what a build leaves out is in its warnings, each with a code: a scene that could not be read when the project
   opened too. One damaged since fails the build, unless allow_missing_assets leaves it out;
+- a .meta that can't be read stops a build as a missing asset does, and is not written over;
 - the web page step (export-settings/apply.cmake) writes index.html and always links a favicon;
 - textures larger than many phones and browsers take are named in W-TEXTURE-SIZE;
 - a source export in a folder named with spaces, @ and glob characters configures with every source.
@@ -409,6 +410,50 @@ async def test_what_a_build_leaves_out_is_in_its_warnings(ed: Editor):
                                    capture_output=True, text=True, timeout=600, env={**os.environ, "HOME": str(ed.scratch.home)})
     ed.check(proc.returncode != 0, f"exit {proc.returncode}: {proc.stdout[-2000:]}")
     ed.check_in("No scene of the build can be read", proc.stdout + proc.stderr)
+
+
+async def test_an_unreadable_meta_is_a_missing_asset(ed: Editor):
+    """A texture whose .meta holds a merge conflict has default import settings in the editor: the build stops and names
+    it, or warns with allow_missing_assets, one nothing references too. The file stays as it is, and is taken once fixed.
+    Red control: the .meta is written over with a new GUID and the build succeeds without a word"""
+    textures = ed.project / "textures"
+    textures.mkdir(parents=True, exist_ok=True)
+    for name in ("conflicted", "unused"):
+        (textures / f"{name}.png").write_bytes(tiny_png())
+    await ed.call("sync_files", paths=["textures/conflicted.png", "textures/unused.png"])
+    await ed.call("create_material", path="materials/conflicted.material", values={"baseColorTexture": "textures/conflicted.png"})
+    scene = (await ed.call("create_scene", name="Conflicted", path="scenes/Conflicted.scene"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, name="Conflicted", type="cube")
+    await ed.call("link_material", scene=scene, entity="Conflicted", material="materials/conflicted.material")
+    await ed.call("save_project", untitled_scene_dir="scenes")
+    good, bad = {}, {}
+    for name in ("conflicted", "unused"):
+        meta = textures / f"{name}.png.meta"
+        good[meta] = meta.read_text()
+        bad[meta] = good[meta] + "labels:\n<<<<<<< HEAD\n  - a\n=======\n  - b\n>>>>>>> theirs\n"
+        meta.write_text(bad[meta])
+        # not one another program is writing now
+        os.utime(meta, (meta.stat().st_mtime - 60,) * 2)
+    guid = (await ed.call("resolve_asset", asset="textures/conflicted.png"))["guid"]
+    ed.check_in(guid, good[textures / "conflicted.png.meta"], "the asset keeps its GUID")
+
+    out = ed.scratch.root / "export-unreadable-meta"
+    message = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", backends=["opengl"], overwrite=True,
+                            timeout_seconds=900, expect_error=True)
+    ed.check_in("textures/conflicted.png, whose .meta can't be read (an unresolved merge conflict)", message)
+    job = await source_export(ed, out, allow_missing_assets=True)
+    ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
+    said = "\n".join(w["message"] for w in job["result"]["warnings"] if w.get("code") == "W-MISSING-ASSET")
+    for name in ("conflicted", "unused"):
+        ed.check_in(f"textures/{name}.png", said)
+    for meta, text in bad.items():
+        ed.check_eq(meta.read_text(), text, f"{meta.name} is left as it is")
+
+    for meta, text in good.items():
+        meta.write_text(text)
+    job = await source_export(ed, out)
+    ed.check_eq(job["status"], "succeeded", f"once fixed, without a restart: {job.get('message')}")
+    ed.check("W-MISSING-ASSET" not in warning_codes(job), f"{job['result']['warnings']}")
 
 
 def tiny_png() -> bytes:

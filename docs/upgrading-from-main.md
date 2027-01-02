@@ -281,6 +281,22 @@ filtering) and the particles (S20's simulation). The
 images and their diffs are in `build/upgrade-from-main/check/screenshots/`; gameplay, the
 transcripts, does not differ at all.
 
+### The web canvas is solid
+
+A web page used to show through a game where a scene's background colour, or a material's output, had an alpha
+below 1. The canvas is now solid, as in Play and on every other platform. A page that shows through on purpose
+needs **Project Settings > Player > Web > Transparent Canvas**; a web build warns `W-WEB-CANVAS-SOLID` when a
+shipped scene's background alpha is below 1 and it is off.
+
+### The web game's resolution
+
+An upgraded project's web game draws one pixel for each of the page's, as before, and the browser enlarges it on
+phones and dense screens. A new project draws at up to 2 a side: **Project Settings > Player > Web > Max Pixel
+Ratio**. A web build of an upgraded project offers it once.
+
+The browser also smooths the edges of a scene without post-processing, which Play and the other platforms do
+not. An upgraded project keeps that; a new one has **Canvas Antialiasing** off, and the scene's MSAA decides.
+
 ## C++ scripts
 
 A C++ script written against origin/main's API (a `ScriptBase` with `DPROPERTY` fields, a

@@ -221,3 +221,27 @@ async def test_rename_from_the_menu(ed: Editor):
     await shot(ed, "ui-rename")
     await ed.call("undo", scope="project")
     await wait_ui(ed, lambda s: entry(s, "brick.png"), "the rename undone")
+
+
+async def test_rename_in_play_keeps_async_loading(ed: Editor):
+    """A texture the scene draws, renamed while the game plays with Async Loading off: the editor loads it
+    under its new name at once, and the game's own loads stay in the call until Play stops"""
+    await ed.call("create_entity", scene="Main.scene", type="cube", name="Wall",
+                  values={"mesh": {"submeshes[0].material.baseColorTexture": "assets/textures/brick.png"}})
+    await ed.call("set_project_settings", values={"player.async_loading": False})
+    await open_textures(ed)
+    await ed.call("play", action="start", scene="Main.scene", auto_pause=False)
+    try:
+        ed.check_eq((await ed.call("eval_lua", code="return Engine.asyncLoading"))["values"], [False])
+        await open_textures(ed)
+        await context_menu(ed, "brick.png", "Rename")
+        await frames(ed, 4)
+        await ui_input.for_editor(ed).type("h3")
+        await ui_input.for_editor(ed).key("Return")
+        await wait_ui(ed, lambda s: entry(s, "h3.png") and not entry(s, "brick.png"), "h3.png listed instead of brick.png")
+        wall = await ed.call("get_runtime_entity", entity="Wall", components=["mesh"])
+        ed.check("textures/h3.png" in str(wall) and "brick.png" not in str(wall), f"the Wall draws the renamed file: {wall}")
+        ed.check_eq((await ed.call("eval_lua", code="return Engine.asyncLoading"))["values"], [False],
+                    "the game's Async Loading is as it was")
+    finally:
+        await ed.call("play", action="stop", auto_pause=False)

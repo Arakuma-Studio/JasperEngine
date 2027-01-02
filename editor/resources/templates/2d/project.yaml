@@ -41,7 +41,12 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 2647759525
+web:
+  transparentCanvas: false
+  oneStepPerWheelNotch: true
+  maxPixelRatio: 2
+  canvasAntialiasing: false
+startSceneId: 219478661
 loading:
   asyncLoading: true
 saveLocation: user_folder
@@ -60,4 +65,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 5f38c403bc55d54d773fc0094fb4b562
+    filepathGuid: b5f781b305b8395ffc15b51f177f55a7

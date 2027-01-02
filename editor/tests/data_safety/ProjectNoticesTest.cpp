@@ -23,9 +23,11 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ProjectNoticesTest_cpp {
@@ -326,6 +328,32 @@ TEST_F(ProjectNoticesTest, RaisedAfterTheLoad) {
     ASSERT_TRUE(open(dismissed));
     EXPECT_FALSE(dismissed.getNotices().raise(dismissed, later[0])) << "dismissed for good";
     EXPECT_TRUE(shown(dismissed).empty());
+}
+
+// A web build's notice: its button turns the setting on in one undo step, and an undo brings it back
+TEST_F(ProjectNoticesTest, WebSettingsNeverChosen) {
+    writeProject("formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Web\n" + CHOSEN);
+    const std::vector<std::pair<std::string, std::function<bool(const WebProjectSettings&)>>> notices = {
+        {"web-canvas-solid", [](const WebProjectSettings& web) { return web.transparentCanvas.value_or(false); }},
+        {"web-wheel-strength", [](const WebProjectSettings& web) { return web.oneStepPerWheelNotch.value_or(false); }},
+        {"web-pixel-ratio", [](const WebProjectSettings& web) { return web.maxPixelRatio.value_or(1.0f) == 2.0f; }},
+    };
+    for (const auto& [id, isOn] : notices) {
+        const auto on = [isOn = isOn](Project& project) { return isOn(project.settings().getWebProjectSettings()); };
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        EXPECT_TRUE(shown(project).empty()) << "a load never raises it";
+        ASSERT_TRUE(project.getNotices().raise(project, id));
+        EXPECT_EQ(shown(project), Ids{id});
+        ASSERT_TRUE(project.getNotices().restore(project, id));
+        EXPECT_TRUE(on(project));
+        EXPECT_TRUE(shown(project).empty());
+        project.getProjectCommandHistory()->undo();
+        EXPECT_FALSE(on(project));
+        EXPECT_EQ(shown(project), Ids{id});
+        ASSERT_TRUE(project.getNotices().dismiss(project, id));
+    }
 }
 
 // A project from before new ones had Async Loading on: Play now pauses for its loads as its exports do. Turning
