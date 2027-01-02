@@ -19,11 +19,14 @@
 #include "render/shadow/ShadowTiers.h"
 #include "settings/SettingsRegistry.h"
 #include "support/EditorTestSupport.h"
+#include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectShaders.h"
 #include "organisation/AssetLabels.h"
 #include "util/AssetDatabase.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -758,6 +761,58 @@ TEST(BuildProfileCompile, GameConfigHasTheSceneListAndTheProfilesSettings) {
     EXPECT_EQ(game.startScene, menu);
     EXPECT_NE(game.canvasWidth, 320u);
     EXPECT_NE(game.lightMode, LightMode::TILED);
+    editor::test::closeProject(project);
+}
+
+// What a build leaves out and how it is made follow the profile's settings too (red before: the open project's were read)
+TEST(BuildProfileCompile, TheExportFollowsTheProfilesPlayerSettings) {
+    editor::test::ensureEngine();
+    jasperengine::test::TestTempDir dir("build-profile-export"), out("build-profile-export-out");
+    Project project;
+    openProjectWithIcon(dir, project);
+    project.settings().setBuildMethod("prebuilt");
+    const std::shared_ptr<Project> snapshot = Project::makeSettingsSnapshot(project);
+    snapshot->settings().setBuildMethod("compile");
+    AssetStrippingSettings stripping;
+    stripping.exclude = {"art/icon.png"};
+    snapshot->settings().setAssetStripping(stripping);
+
+    EXPECT_FALSE(ExporterTestAccess::compiles(&project, &project));
+    EXPECT_TRUE(ExporterTestAccess::compiles(&project, snapshot.get()));
+
+    // the engine modules the profile's switches keep, none of which the empty project needs
+    struct Switch {
+        const char* name;
+        const char* module;
+        void (*set)(ProjectSettings&);
+    };
+    const auto ships = [&](Project* settings, const std::string& module) {
+        Exporter exporter;
+        const std::vector<std::string> modules = ExporterTestAccess::compiledModules(exporter, &project, out / "modules", ExportMode::Desktop, settings);
+        return std::find(modules.begin(), modules.end(), module) != modules.end();
+    };
+    for (const Switch& own : {Switch{"Strip Engine Code", "video", [](ProjectSettings& s) { s.setStripEngineCode(false); }},
+                              Switch{"Protect Content", "bundles", [](ProjectSettings& s) { s.setProtectContent(true); }},
+                              Switch{"Development Build", "htmlui", [](ProjectSettings& s) { s.setDevelopmentBuild(true); }}}) {
+        EXPECT_FALSE(ships(&project, own.module)) << own.name;
+        const std::shared_ptr<Project> switched = Project::makeSettingsSnapshot(project);
+        own.set(switched->settings());
+        EXPECT_TRUE(ships(switched.get(), own.module)) << own.name;
+    }
+
+    // Runtime Shader Compilation ships an include file with the shaders' sources, not with the assets
+    std::ofstream(dir.path() / "art" / "shared.glsl") << "// shared\n";
+    project.shaders().setRuntimeShadersEnabled(false);
+    snapshot->shaders().setRuntimeShadersEnabled(true);
+    const auto shipsAssets = [&](Project* settings, const std::string& name) {
+        Exporter exporter;
+        std::string error;
+        EXPECT_TRUE(ExporterTestAccess::copyAssets(exporter, &project, out / name, error, {}, settings)) << error;
+        const fs::path art = out / name / "project" / "assets" / "art";
+        return std::pair(fs::exists(art / "icon.png"), fs::exists(art / "shared.glsl"));
+    };
+    EXPECT_EQ(shipsAssets(&project, "project-assets"), std::pair(true, true));
+    EXPECT_EQ(shipsAssets(snapshot.get(), "profile-assets"), std::pair(false, false));
     editor::test::closeProject(project);
 }
 
