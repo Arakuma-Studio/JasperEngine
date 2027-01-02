@@ -45,6 +45,9 @@ namespace jasperengine::editor {
 
         // False when the text is not a meta (no valid guid), with a reason
         static bool parse(const std::string& text, AssetMeta& meta, std::string* error = nullptr);
+        // `text` without a byte order mark and the blank lines in front: what a guid line can be put before. YAML
+        // takes blank lines after that line for more of its value, and refuses a tab there. Empty for a blank file
+        static std::string contentOf(const std::string& text);
         // Why `text`, the content of a .meta, can't be used: it does not parse, or holds a merge conflict. The
         // editor leaves such a file as it is. Empty when it reads, or lacks only its guid (an importer's
         // settings written before it)

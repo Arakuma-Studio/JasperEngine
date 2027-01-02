@@ -743,6 +743,8 @@ namespace {
 TEST(AssetMeta, DamageTellsWhatIsLeftAlone) {
     EXPECT_EQ(AssetMeta::damageOf(heroMeta("64")), "");
     EXPECT_EQ(AssetMeta::damageOf("import:\n  spriteSheet: {mode: multiple}\n"), "") << "settings written before the GUID";
+    for (const char* blank : {"", " \n\t\r\n", "\xEF\xBB\xBF"}) EXPECT_EQ(AssetMeta::damageOf(blank), "") << "nothing to lose";
+    EXPECT_EQ(AssetMeta::damageOf("\xEF\xBB\xBF \n\t\nlabels: [hero]\n"), "") << "blank lines before the first key";
     EXPECT_EQ(AssetMeta::damageOf(conflictedImport()), "an unresolved merge conflict");
     EXPECT_NE(AssetMeta::damageOf("metaVersion: 1\nguid: nope\n"), "");
     EXPECT_NE(AssetMeta::damageOf("import: [1, 2\n"), "");

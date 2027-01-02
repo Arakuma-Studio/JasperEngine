@@ -1697,7 +1697,7 @@ bool editor::AssetDatabase::writeIdentity(const Entry& entry, bool yieldToFile, 
             // a sidecar written before its GUID (an importer's settings set while the asset was being
             // imported) keeps its sections: the GUID goes in front of them
             const bool beforeItsGuid = hadText && text.find("guid:") == std::string::npos &&
-                                       AssetMeta::parse("guid: " + entry.guid.str() + "\n" + text, meta);
+                                       AssetMeta::parse("guid: " + entry.guid.str() + "\n" + AssetMeta::contentOf(text), meta);
             if (!beforeItsGuid) {
                 // being written by another program (a non-atomic writer truncates, then writes): the
                 // next walk reads it whole. One that stays so is left as it is (UnreadableMeta), so it
@@ -1739,6 +1739,15 @@ bool editor::AssetDatabase::writeIdentity(const Entry& entry, bool yieldToFile, 
         if (parsed && bytes == text) {
             return true;
         }
+        // one that would not read back is never written over what is there
+        if (AssetMeta check; hadText) {
+            std::string why;
+            if (!AssetMeta::parse(bytes, check, &why) || check.guid != entry.guid) {
+                Out::warning("Could not write the GUID into %s: it would not read then (%s). It is left as it is",
+                             metaPath.string().c_str(), why.c_str());
+                return false;
+            }
+        }
         assetio::noteOwnWrite(text, bytes);
         std::string error;
         bool superseded = false;
@@ -1754,7 +1763,7 @@ bool editor::AssetDatabase::writeIdentity(const Entry& entry, bool yieldToFile, 
         }
         if (hadText && !parsed) {
             // (settings written before the GUID of a new asset are not worth a word)
-            const bool blank = text.find_first_not_of(" \t\r\n") == std::string::npos;
+            const bool blank = AssetMeta::contentOf(text).empty();
             const std::string name = AssetTypes::metaPathFor(entry.path).generic_string();
             const auto tracked = byGuid.find(entry.guid);
             const bool itsOwn = entry.metaLacksGuid || (tracked != byGuid.end() && tracked->second == relativeKeyOf(entry.path));

@@ -64,11 +64,18 @@ namespace {
 
 }
 
+std::string editor::AssetMeta::contentOf(const std::string& text) {
+    const size_t first = text.find_first_not_of(" \t\r\n", text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0);
+    if (first == std::string::npos) return std::string();
+    const size_t before = text.find_last_of('\n', first);
+    return text.substr(before == std::string::npos ? first : before + 1);
+}
+
 std::string editor::AssetMeta::damageOf(const std::string& text) {
     AssetMeta meta;
     std::string error;
     const bool lacksGuid = text.find("guid:") == std::string::npos;
-    if (parse(lacksGuid ? "guid: 00000000000000000000000000000001\n" + text : text, meta, &error)) {
+    if (parse(lacksGuid ? "guid: 00000000000000000000000000000001\n" + contentOf(text) : text, meta, &error)) {
         return std::string();
     }
     return error.empty() ? "not a meta file" : error;
