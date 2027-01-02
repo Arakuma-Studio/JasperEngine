@@ -52,6 +52,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <optional>
 #include <vector>
 
 struct ImGuiDockNode;
@@ -144,6 +145,10 @@ namespace jasperengine::editor{
 
     struct AlertData{
         bool needShow = false;
+        uint64_t serial = 0;
+        bool drawn = false;
+        // the MCP calls whose code raised it (a batch's step: the batch too); empty: no tool did
+        std::vector<uint64_t> toolCalls;
         std::string title;
         std::string message;
         std::string note; // optional highlighted note rendered below the message
@@ -420,6 +425,12 @@ namespace jasperengine::editor{
         uint64_t alertSerial = 0;
         // An MCP agent's answer to the alert, pressed by showAlert on the next frame
         std::string alertPendingChoice;
+        // The user's alert that a tool's took the place of: back once that one is answered
+        std::optional<AlertData> replacedAlert;
+        // An agent opened a dialog under the user's alert: it has the one place, the alert is back after it
+        bool alertWaits = false;
+        void newAlert();
+        void drawAlert();
         ProjectSaveDialog projectSaveDialog;
         SpriteConversionDialog spriteConversionDialog;   // S45 R21
         SceneSaveDialog sceneSaveDialog;
@@ -915,6 +926,10 @@ namespace jasperengine::editor{
         // MCP: answers it like pressing the button (applied on the next frame)
         bool answerDialog(const std::string& choice, const std::map<std::string, EditorDialogValue>& values, std::string& error);
         uint64_t getAlertSerial() const { return alertSerial; }
+        bool isAlertOfCall(uint64_t callSerial) const;
+        // The serial of the open info alert no tool raised, in an editor with a window (else 0): only the
+        // user presses its OK, and it holds no edit back (it has no callback). Without a window nobody could.
+        uint64_t usersAlert() const;
         // MCP busy policy: an export started in the Build Settings window is running
         bool isExportRunning() const { return exportWindow.isExporting(); }
         // MCP stdio client gone, or a stop signal: close without save prompts, reporting unsaved
