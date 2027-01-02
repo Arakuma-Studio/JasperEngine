@@ -172,7 +172,7 @@ CI_SUITE_GUARD_TRIGGERS = ("tools/mcp/tests/test_*.py", "tools/mcp/run_tests.py"
 # an engine source changes (any can hold an event or walk one): every event must stay cleared at Stop.
 # The lint reads every engine source but the vendored libraries, the tests and the IDE projects
 EVENT_CLEARS_LINT = "tools/check_event_clears.py"
-EVENT_CLEARS_SKIPPED = ("engine/libs/", "engine/tests/", "engine/workspaces/")
+EVENT_CLEARS_SKIPPED = ("engine/libs/", "engine/tests/", "engine/workspaces/", "editor/tests/", "editor/libs/")
 # render code changes: no string literal names a GPU vendor or renderer (a workaround is a GPU quirk)
 GPU_VENDOR_LINT = "tools/check_gpu_vendor_branches.py"
 GPU_VENDOR_TRIGGERS = ("engine/renders/*", "engine/core/render/*", "engine/shaderlib/*", "engine/core/device/gpu_tiers.json",
@@ -196,7 +196,7 @@ AREA_LINTS = {
         lambda f: _scans(f, ("engine/core/",), (".cpp", ".h", ".hpp", ".cc", ".mm"))
         or f == "tools/content_reads_allowlist.txt", ()),
     "tools/check_stream_keys.py": (lambda f: match(f, ("editor/Stream*.cpp", "editor/reflect/components/*")), None),
-    EVENT_CLEARS_LINT: (lambda f: f.startswith("engine/") and f.endswith(CXX) and not f.startswith(EVENT_CLEARS_SKIPPED), ()),
+    EVENT_CLEARS_LINT: (lambda f: f.startswith(("engine/", "editor/")) and f.endswith(CXX) and not f.startswith(EVENT_CLEARS_SKIPPED), ()),
     # every job an engine or editor source queues has a name of its own
     "tools/check_job_names.py": (
         lambda f: _scans(f, ("editor/", "engine/"), (".cpp", ".h", ".hpp", ".cc", ".mm", ".inl"))

@@ -43,6 +43,13 @@ namespace jasperengine::editor {
     bool removeTileFile(const std::filesystem::path& folder, terraincore::TileCoord tile, std::string& error);
     // R32: a tile file's encoded bytes as they are (an import's swap, its undo), atomically
     bool writeTileBytes(const std::filesystem::path& folder, terraincore::TileCoord tile, const std::string& bytes, std::string& error);
+    // The same of a tile file kept elsewhere (an import's). On a full disk it still works where the two
+    // folders share one: the kept file takes the tile's name. The kept file stays either way.
+    bool placeTileFile(const std::filesystem::path& folder, terraincore::TileCoord tile, const std::filesystem::path& from, std::string& error);
+    // Why `needed` more bytes do not fit on the disk of `folder`, in numbers; empty when they do or nobody knows
+    std::string terrainWorldRoomProblem(const std::filesystem::path& folder, uintmax_t needed);
+    // What that asks the disk with; a test puts its own here
+    std::function<std::filesystem::space_info(const std::filesystem::path&)>& terrainWorldDiskSpace();
     // R27: T5's tree file of a tile (tiles/x_z.jetrees), atomically, or removed
     bool writeTreeBytes(const std::filesystem::path& folder, terraincore::TileCoord tile, const std::string& bytes, std::string& error);
     bool removeTreeFile(const std::filesystem::path& folder, terraincore::TileCoord tile, std::string& error);
@@ -55,6 +62,7 @@ namespace jasperengine::editor {
         bool begin(const std::filesystem::path& folder, std::string& error);
         // Before each file is written: its name in the folder
         void writes(const std::string& name) { files.insert(name); }
+        const std::filesystem::path& path() const { return folder; }
         // Once nothing uses the world. Returns `error`, and with it the folder to delete by hand when it stays
         std::string takeBack(std::string error);
 

@@ -96,6 +96,8 @@ namespace jasperengine::terraincore {
         int64_t largeEditTexels = 2048ll * 2048ll;
         // R30
         uint64_t snapshotCapBytes = 2ull << 30;
+        // an edit says which absent tiles it left out (leftOutOf): an editor's does, a game's does not
+        bool tellLeftOut = false;
     };
 
     // R30, D11: what a large edit would cost, for dry_run and the allow_no_undo check
@@ -162,6 +164,7 @@ namespace jasperengine::terraincore {
         TexelRect preferredBlock(MapId map) const override;
         bool sparse() const override { return true; }
         std::vector<TexelRect> blocksOf(MapId map, TexelRect rect, bool makes) const override;
+        std::vector<TexelRect> leftOutOf(MapId map, TexelRect rect) const override;
         std::unique_ptr<TerrainLargeEdit> beginLarge(MapId map, TexelRect rect) override;
         std::unique_ptr<TerrainStoreUndoHook> takeUndoHook() override;
         TiledMapStore* tiled() override { return this; }

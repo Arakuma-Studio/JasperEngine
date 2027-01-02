@@ -7,6 +7,7 @@ import math
 import time
 
 import harness
+import pngdiff
 from harness import Editor, skip
 from job_result import job_reply
 from htmlui_pixels import decode_png
@@ -149,6 +150,26 @@ async def test_wait_game_seconds_time_scale_zero(ed: Editor):
         ed.check_eq(timed["reason"], "game_seconds", "with the time scale back the wait runs its game time")
     finally:
         await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+
+
+async def test_play_loads_as_the_exported_game(ed: Editor):
+    """Play loads assets in the call or in the background as Project Settings > Player > Async Loading
+    says, which a new project has on; the editor's own loads always go in the background."""
+    settings = (await ed.call("get_project_settings", keys=["player.async_loading"]))["settings"]
+    ed.check_eq(settings["player.async_loading"], True, "a new project loads in the background")
+    probe = "local t = Texture('%s'); t:load(); return Engine.asyncLoading, t:getWidth() == 4"
+    for on in (False, True):
+        # a file each: the second Play finds the first one's image loaded
+        (ed.project / f"loaded-{on}.png").write_bytes(pngdiff.encode(4, 4, b"\xff\x80\x40\xff" * 16))
+        await ed.call("set_project_settings", values={"player.async_loading": on})
+        await ed.call("play", action="start", auto_pause=True, fixed_fps=60)
+        try:
+            loaded = (await ed.call("eval_lua", code=probe % f"loaded-{on}.png"))["values"]
+            ed.check_eq(loaded, [on, not on], f"Async Loading {on}: [Engine.asyncLoading, loaded in the call]")
+        finally:
+            await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+        edit = await ed.call("eval_lua", code="return Engine.asyncLoading", allow_edit_mode=True)
+        ed.check_eq(edit["values"], [True], "editing loads in the background")
 
 
 async def test_stop_restores_scene(ed: Editor):

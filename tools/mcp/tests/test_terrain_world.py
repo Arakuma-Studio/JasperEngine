@@ -134,6 +134,15 @@ async def test_all_or_nothing(ed: Editor):
     message = await ed.check_error("edit_terrain_world", scene=sid, create=create, ops=[{"op": "add_tiles", "tiles": [[1, 0]]}, {"op": "remove_tiles", "tiles": [[5, 5]]}])
     ed.check("ops[1]" in message, f"the op is the reason: {message}")
     ed.check(not list(ed.project.rglob("Again.terrainworld")), "a create taken back leaves no folder")
+    # the second removal fails only once the ops run: a focus is no undo step, so it stays, but not without its World
+    ops = [{"op": "set_focus", "x": 10, "z": 10}, {"op": "remove_tiles", "tiles": [[0, 0]]}, {"op": "remove_tiles", "tiles": [[0, 0]]}]
+    message = await ed.check_error("edit_terrain_world", scene=sid, create=create, ops=ops)
+    ed.check("ops[2]" in message and message.count("Nothing was changed.") == 1 and "focus" not in message, f"the World went with its focus: {message}")
+    ed.check(not list(ed.project.rglob("Again.terrainworld")), "nor does this one")
+    message = await ed.check_error("edit_terrain_world", scene=sid, entity=world, ops=ops)
+    ed.check("ops[2]" in message and "Nothing was changed" not in message and "The focus and streaming changes of the ops before it stay." in message,
+             f"the focus stays in a World that was there: {message}")
+    ed.check_eq(files(folder), before, "its tiles are back")
     out = await ed.call("edit_terrain_world", scene=sid, create=create, ops=[{"op": "add_tiles", "tiles": [[1, 0]]}])
     ed.check_eq(out["tile_count"], 5, "the same create with a good op")
 
@@ -550,6 +559,24 @@ async def test_an_edit_the_world_refuses_says_so(ed: Editor):
     await ed.call("set_properties", scene=sid, entity=world, values={"terrainworld": {"enabled": True}})
     await ed.call("edit_terrain", scene=sid, entity=world, ops=[paint])
     ed.check_eq(plain_images(ed), images_before, "no image file a World does not read")
+
+    # with Auto Add Tiles off the absent tiles stay absent, and both tools say what they left out
+    await ed.call("set_properties", scene=sid, entity=world, values={"terrainworld": {"autoAddTiles": False}})
+    there = tiles(folder)
+    for x in (61, 100):
+        stroke = {"mode": "raise", "points": [[x, 20]], "size": 6, "strength": 1}
+        raised = {"op": "raise", "delta": 2, "shape": {"type": "circle", "center": [x, 20], "radius": 6}}
+        if x == 100:
+            for tool, args in (("sculpt_terrain", {"strokes": [stroke]}), ("edit_terrain", {"ops": [raised]})):
+                message = await ed.check_error(tool, scene=sid, entity=world, **args)
+                ed.check("Auto Add Tiles is off" in message, f"{tool} names what stopped it: {message}")
+            continue
+        out = (await ed.call("sculpt_terrain", scene=sid, entity=world, strokes=[stroke]))["strokes"][0]
+        ed.check_eq([w["code"] for w in out.get("warnings", [])], ["tiles_left_out"], "the stroke says what it left out")
+        out = await ed.call("edit_terrain", scene=sid, entity=world, ops=[raised])
+        ed.check("tiles_left_out" in [w["code"] for w in out["warnings"]], f"so does the op: {out['warnings']}")
+    await ed.call("save_scene", scene=sid)
+    ed.check_eq(tiles(folder), there, "no tile was made")
 
 
 async def test_sample_reads_the_tiles(ed: Editor):

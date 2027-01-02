@@ -330,8 +330,9 @@ TEST_F(TerrainWorldGpu, TilesStreamInWithTheLayersThatAreThere) {
         jasperengine::test::GpuEnvironment::drawFrames(1);
         const int gap = magentaPixels();
         frames++;
-        // (a page or the overview missing opens hundreds; one on the seam of two levels is NoCracks' matter)
-        holes += gap > FRAME_WIDTH / 4;
+        // (one pixel is the software renderer's: llvmpipe leaves one open now and then, about one frame in a
+        // thousand here, on an edge two triangles of one grid share, with no LOD change or border near it)
+        holes += gap > 1;
         worst = std::max(worst, gap);
         unloaded += !scene.getComponent<MeshComponent>(terrain->getEntity()).loaded;
         const std::vector<uint8_t> frame = pixels();

@@ -168,7 +168,7 @@ async def test_shadow_settings(ed: Editor):
     await ed.call("set_properties", scene=scene, entity=cube, values={"mesh": {"staticShadowCaster": True}})
     await ed.call("set_scene_settings", scene=scene, settings={"shadows_quality": "ultra", "shadow_distance": 70.0,
                                                                "shadow_fade_fraction": 0.2, "shadow_cascade_blend": False})
-    await ed.call("set_project_settings", values={"graphics.shadow_tier.android": "medium"})
+    await ed.call("set_project_settings", values={"graphics.shadow_tier.android": "high"})
 
     await ed.call("save_scene", scene=scene, path="scenes/ShadowSettings.scene")
     text = (ed.project / "scenes/ShadowSettings.scene").read_text()
@@ -214,7 +214,7 @@ async def test_shadow_settings(ed: Editor):
     ed.check_eq(v["quality"], v["ULTRA"])
     ed.check(abs(v["sdist"] - 70) < 1e-4 and abs(v["fade"] - 0.2) < 1e-5 and v["blend"] is False, f"scene values {v}")
     project = await ed.call("get_project_settings", keys=["graphics.shadow_tier.android"])
-    ed.check_eq(harness.find_key(project, "graphics.shadow_tier.android"), "medium")
+    ed.check_eq(harness.find_key(project, "graphics.shadow_tier.android"), "high")
 
     # the effective tier follows the scene's Quality
     st = await settle(ed, scene)
@@ -232,7 +232,7 @@ async def test_shadow_settings(ed: Editor):
     ed.check_eq(sorted(st["short_of_memory"]), ["android"])
     android = st["short_of_memory"]["android"]
     ed.check_eq([android["tier"], android["budget_bytes"], [light["id"] for light in android["smaller"]], android["without"]],
-                ["medium", 1 << 20, [sun], []])
+                ["high", 1 << 20, [sun], []], "the project's tier for Android, not this machine's (medium)")
     ed.check(android["needed_bytes"] > 1 << 20, f"needed {android['needed_bytes']}")
     ed.check("graphics.shadow_memory" in st["next"], st["next"])
     await ed.call("set_project_settings", values={"graphics.shadow_memory.android": 0})

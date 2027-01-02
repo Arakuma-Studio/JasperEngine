@@ -620,16 +620,39 @@ async def test_open_scene_without_a_watcher():
             ed.check(old in written, f"the file has {old!r}")
             safe_save(ed.project / level, written.replace(old, new))
 
+        def hint(r) -> str:
+            line = (r.structured or {}).get("next") or ""
+            ed.check(line in r.text, f"in the text too: {r.text!r}")
+            return line if level in line else ""
+
+        ed.check_eq(hint(await ed.call_raw("get_scene_tree", {})), "", "no hint after the editor's own save")
+        await ed.call("create_entity", type="empty", name="Extra", select=False)
+        r = await ed.call_raw("save_scene", {})
+        ed.check(not r.is_error and not hint(r), f"nor by the save itself: {r.text}")
+        ed.check_eq(hint(await ed.call_raw("find_entities", {"name": "Before"})), "", "nor after it")
+
+        # until then every result from the old copy says there is a newer file, a batch once
         await replace(b"name: Before", b"name: After")
+        r = await ed.call_raw("get_scene_tree", {})
+        ed.check("Before" in r.text and "After" not in r.text, f"never reloaded on its own: {r.text}")
+        for tool, args in (("get_scene_tree", {}), ("find_entities", {"scene": level, "name": "Before"})):
+            line = hint(await ed.call_raw(tool, args))
+            ed.check("newer" in line and "open_scene takes the file" in line and "discard" not in line, f"{tool}: {line!r}")
+        r = await ed.call_raw("batch", {"calls": [{"tool": "get_scene_tree", "arguments": {}}] * 2})
+        ed.check(not r.is_error and r.text.count("open_scene takes the file") == 1, f"a batch once: {r.text}")
+        ed.check(not hint(await ed.call_raw("list_assets", {"pattern": "**/*.scene"})), "not on a result that is of no scene")
         r = await ed.call_raw("open_scene", {"scene": level})
         ed.check(not r.is_error, r.text)
         ed.check_eq(r.structured.get("disk_change"), "reloaded", r.text)
         found = await ed.call("find_entities", name="After")
         ed.check(bool(find_key(found, "entities")), f"the editor has the new file: {found!r}")
+        ed.check_eq(hint(await ed.call_raw("get_scene_tree", {})), "", "no hint once it is taken")
 
         # with unsaved edits it asks, as it does when the watcher saw the change
         await ed.call("create_entity", type="empty", name="Mine", select=False)
         await replace(b"name: After", b"name: Theirs")
+        line = hint(await ed.call_raw("get_scene_tree", {}))
+        ed.check('unsaved: "discard"' in line and "drops" in line, f"names what it costs: {line!r}")
         r = await ed.call_raw("open_scene", {"scene": level})
         ed.check(r.is_error and "changed on disk" in r.text, f"refused over unsaved edits: {r.text}")
         ed.check(b"name: Theirs" in (ed.project / level).read_bytes(), "their file is left alone")

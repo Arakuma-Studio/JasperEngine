@@ -53,8 +53,10 @@ namespace {
 
 std::string editor::titleArtRuntimeSettingsText(const TitleArtProjectSettings& settings){
     auto group = [](const TitleArtGroupValues& v){ return titleart::Json{{"desktop", v.desktop}, {"mobile", v.mobile}, {"web", v.web}}; };
+    titleart::Json effects = titleart::Json::object();
+    for (const char* name : {"desktop", "mobile", "web"}) effects[name] = titleArtEffectsName(settings.effectsQuality.of(name));
     const titleart::Json root = {{"version", 1}, {"frame_budget_ms", group(settings.frameBudgetMs)}, {"release_delay_s", group(settings.releaseDelaySeconds)},
-                                 {"cache_budget_mib", group(settings.cacheBudgetMiB)}, {"reference_height", settings.referenceHeight}};
+                                 {"cache_budget_mib", group(settings.cacheBudgetMiB)}, {"effects_quality", effects}, {"reference_height", settings.referenceHeight}};
     return root.dump(1);
 }
 

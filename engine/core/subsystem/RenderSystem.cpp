@@ -1347,6 +1347,7 @@ void RenderSystem::load(){
         objectLightsCleared = false;
         directionalLightsOnlyKnown = false;
         nonDirectionalLightSeen = false;
+        severalLightsSeen = false;
         areaLightSeen = false;
         iesProfileSeen = false;
         patternLightSeen = false;
@@ -1881,6 +1882,9 @@ int RenderSystem::checkLightsAndShadow(){
             iesProfileSeen = true;
         }
     }
+    // (a sun replaced by a point light: a build has the variants of several lights for it, no more)
+    if (numLights > 1 || (directionalLightsOnly && nonDirectionalLightSeen))
+        severalLightsSeen = true;
     directionalLightsOnly = hasLights && !nonDirectionalLightSeen;
 
     // 2D lights are gated only by their own component count, NOT by
@@ -2557,6 +2561,15 @@ namespace {
         }
         return false;
     }
+
+    // ... or a variant whose loops take one light
+    bool drawsSingleLight(const MeshComponent& mesh){
+        for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
+            if (ShaderPool::isSingleLight(mesh.submeshes[s].shaderProperties))
+                return true;
+        }
+        return false;
+    }
 }
 
 void RenderSystem::updateObjectLights(){
@@ -2618,9 +2631,11 @@ void RenderSystem::updateObjectLights(){
         }
 
         const uint32_t layerBit = 1u << scene->getEntityLayer(entity);
-        // (a mesh that left the 'Dlo' variant picks again: its point and spot lights were in the SH)
+        // (a mesh that left the 'Dlo' variant, or the one of a single light, picks again: its other lights
+        // were in the SH)
         bool repick = picked.epoch != lightListEpoch || picked.layerBit != layerBit || picked.bounds != mesh.worldAABB ||
-                      picked.directionalOnly != drawsDirectionalOnly(mesh) || picked.probeUsage != mesh.lightProbeUsage;
+                      picked.directionalOnly != drawsDirectionalOnly(mesh) ||
+                      picked.singleLight != drawsSingleLight(mesh) || picked.probeUsage != mesh.lightProbeUsage;
 
         if (!repick && !changedLights.empty()){
             // a light that reached it changed, or a changed light reaches it now
@@ -2745,9 +2760,11 @@ void RenderSystem::selectMeshLights(Entity entity, MeshComponent& mesh, const Tr
     // builds meanwhile) takes that light in its SH: drawn, never shaded as a sun nor dropped
     const bool directionalOnly = drawsDirectionalOnly(mesh);
     picked.directionalOnly = directionalOnly;
+    // so do the lights past the first on a mesh still on the variant of a single light
+    picked.singleLight = drawsSingleLight(mesh);
     const LightBounds bounds(mesh.worldAABB, transform.worldPosition);
     const uint32_t layerBit = 1u << scene->getEntityLayer(entity);
-    const int cap = std::min(lightListCap, MAX_LIGHTS_PER_OBJECT);
+    const int cap = picked.singleLight ? 1 : std::min(lightListCap, MAX_LIGHTS_PER_OBJECT);
 
     // the previous pick earns a margin while the light list holds the same lights
     uint16_t previous[MAX_LIGHTS_PER_OBJECT];
@@ -4302,6 +4319,7 @@ MeshShaderEnvironment RenderSystem::getMeshShaderEnvironment() const{
     environment.lightsWithoutLight = lightsWithoutLight;
     environment.lightCapacity = getLightCapacity(QualityResolver::maxPixelLights(scene->getMaxLightsPerObject()));
     environment.directionalLightsOnly = directionalLightsOnly;
+    environment.singleLight = !severalLightsSeen;
     environment.areaLights = areaLightSeen;
     environment.iesProfiles = iesProfileSeen;
     // S105: patterns since load(), the bake's depth tiles
@@ -5501,6 +5519,9 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
     // directional lights only (not with Tiled lights, whose tiles list the scene's lights as they come)
     if (environment.directionalLightsOnly && inputs.directionalOnlyShader && !manifest && (p_punctual || p_vertexLights) && !p_tiledLights)
         variant.properties |= ShaderPool::getDirectionalOnlyProperty();
+    // a scene of one light: any shader's light loops turn once, in the variants without shadows
+    if (environment.singleLight && (p_punctual || p_vertexLights) && !p_receiveShadows && !p_tiledLights)
+        variant.properties |= ShaderPool::getSingleLightProperty();
     // S78's Light Steps: each 2D light's term quantized (the count is a uniform, off is the
     // variant without the bit)
     if (p_light2d && environment.light2DSteps)
@@ -6908,6 +6929,7 @@ void RenderSystem::renderUber(TextureRender* source, unsigned int sourceWidth, u
         targetHeight = (float)System::instance().getScreenHeight();
     }
     uberPassRender.applyViewport(viewport);
+    const Rect fragmentViewport = windowViewport(viewport, !destination && !targetFramebuffer());
 
     if (uberRender.beginDraw(pip)){
         const PostProcessingSettings& settings = postSettings();
@@ -6974,7 +6996,7 @@ void RenderSystem::renderUber(TextureRender* source, unsigned int sourceWidth, u
                                           settings.ditherEnabled ? 1.0f / 255.0f : 0.0f);
         float falloffScale = 0.0f;
         float falloffBias = -1.0f;
-        fillVignette(settings, viewport, targetHeight, fs_uber.vignetteScaleOffset, fs_uber.vignetteColor, falloffScale, falloffBias);
+        fillVignette(settings, fragmentViewport, targetHeight, fs_uber.vignetteScaleOffset, fs_uber.vignetteColor, falloffScale, falloffBias);
         // a scanline per source row once a row is two output pixels or more, else every three
         const float rowPixels = vh / sh;
         fs_uber.vignetteLutScan = Vector4(falloffScale, falloffBias, (float)postGradeLutSize, rowPixels >= 2.0f ? rowPixels : 3.0f);
@@ -6997,10 +7019,10 @@ void RenderSystem::renderUber(TextureRender* source, unsigned int sourceWidth, u
     // where a later pass into the same destination (a layer scene's) reads the blurred scene: the
     // UV the uber pass sampled its source at for that pixel. Viewports count from the bottom;
     // gl_FragCoord does on GL only (see fillVignette)
-    const float vx = viewport.getX();
-    const float vy = viewport.getY();
-    const float vw = std::max(viewport.getWidth(), 1.0f);
-    const float vh = std::max(viewport.getHeight(), 1.0f);
+    const float vx = fragmentViewport.getX();
+    const float vy = fragmentViewport.getY();
+    const float vw = std::max(fragmentViewport.getWidth(), 1.0f);
+    const float vh = std::max(fragmentViewport.getHeight(), 1.0f);
     Vector4& screenToUV = frameBlurredSceneBlock.screenToUV;
     if (!Engine::isOpenGL()){
         screenToUV = Vector4(1.0f / vw, 1.0f / vh, -vx / vw, -(targetHeight - vy - vh) / vh);
@@ -21119,6 +21141,12 @@ Rect RenderSystem::targetViewRect() const{
     return Engine::getViewRect();
 }
 
+Rect RenderSystem::windowViewport(const Rect& viewport, bool window){
+    // (rects count from the bottom, SokolCamera::applyViewport)
+    const int shift = window ? SystemRender::getWindowShift() : 0;
+    return Rect(viewport.getX(), viewport.getY() + (float)shift, viewport.getWidth(), viewport.getHeight());
+}
+
 bool RenderSystem::isBaseLayer() const{
 #ifdef JASPERENGINE_EDITOR
     if (rv().secondary)
@@ -21372,7 +21400,7 @@ bool RenderSystem::isFixedResolutionActive() const{
         return drive->renderTexture;
     unsigned int width = 0, height = 0;
     TextureFilter filter = TextureFilter::NEAREST;
-    if (!scene->resolveFixedResolution(width, height, filter))
+    if (!scene->resolveFixedResolution(targetViewRect(), width, height, filter))
         return false;
 #ifdef JASPERENGINE_EDITOR
     // a secondary view asks for it (a preview of the game), the editor's own views never do
@@ -22630,11 +22658,13 @@ void RenderSystem::update(double dt){
     if (!directionalLightsOnlyKnown){
         directionalLightsOnlyKnown = true;
         loadedDirectionalLightsOnly = directionalLightsOnly;
+        loadedSeveralLights = severalLightsSeen;
         loadedAreaLights = areaLightSeen;
         loadedIesProfiles = iesProfileSeen;
     }else{
-        if (directionalLightsOnly != loadedDirectionalLightsOnly){
+        if (directionalLightsOnly != loadedDirectionalLightsOnly || severalLightsSeen != loadedSeveralLights){
             loadedDirectionalLightsOnly = directionalLightsOnly;
+            loadedSeveralLights = severalLightsSeen;
             needReloadMeshVariants();
         }
         // and whether the scene has an Area Light or an IES Profile (USE_AREA_LIGHTS, USE_IES)
@@ -24391,7 +24421,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         if (sceneInputTargetWidth){
             sceneInputViewport = Rect(0, 0, (float)sceneInputTargetWidth, (float)sceneInputTargetHeight);
         }else{
-            sceneInputViewport = viewRect;
+            sceneInputViewport = windowViewport(viewRect, !target);
             sceneInputTargetWidth = target ? (unsigned int)target->getWidth() : (unsigned int)System::instance().getScreenWidth();
             sceneInputTargetHeight = target ? (unsigned int)target->getHeight() : (unsigned int)System::instance().getScreenHeight();
         }
@@ -24831,7 +24861,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // fog's says so), with the distance its volumetric fog marched (the composite replaces that
     // part of the analytic fog)
     const bool passFlipped = isRenderingFlipped(camera);
-    atmosphere.fillHeightFog(passHeightFog, camera, cameraTransform, colorPassViewport, sceneInputTargetHeight, passFlipped, atmosphereMarched);
+    const Rect fragmentViewport = windowViewport(colorPassViewport, !colorTarget);
+    atmosphere.fillHeightFog(passHeightFog, camera, cameraTransform, fragmentViewport, sceneInputTargetHeight, passFlipped, atmosphereMarched);
     // the opaque surfaces leave the sun's light in the near fog to the volumetric composite
     passHeightFog.horizonRing[1].w = fogReadsColor ? 1.0f : 0.0f;
 
@@ -24843,7 +24874,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         // (an engine target is covered whole; the view's target or the swapchain may letterbox)
         const float targetHeight = (target && (!colorTarget || colorTarget == &target->getRender())) ? (float)target->getHeight()
                                  : (colorTarget ? colorPassViewport.getY() + colorPassViewport.getHeight() : (float)System::instance().getScreenHeight());
-        fillPassPostColor(true, colorPassViewport, targetHeight);
+        fillPassPostColor(true, fragmentViewport, targetHeight);
         passPostColorActive = postTailLut.isCreated();
     }
 
@@ -24855,7 +24886,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         const bool fullCopy = scene->getSceneColorScale() == SceneColorScale::FULL;
         const unsigned int copyWidth = fullCopy ? (unsigned int)colorPassViewport.getWidth() : std::max(1u, (unsigned int)colorPassViewport.getWidth() / 2);
         const unsigned int copyHeight = fullCopy ? (unsigned int)colorPassViewport.getHeight() : std::max(1u, (unsigned int)colorPassViewport.getHeight() / 2);
-        fillSceneInputs(camera, colorPassViewport, sceneInputTargetHeight, passFlipped, copyWidth, copyHeight);
+        fillSceneInputs(camera, fragmentViewport, sceneInputTargetHeight, passFlipped, copyWidth, copyHeight);
     }
     // the frame's draw calls when the copy was last taken
     uint32_t drawsAtCopy = 0;
@@ -25209,7 +25240,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
                     camera.render.applyViewport(colorPassViewport);
                 }
             }
-            atmosphere.drawVolumetricComposite(atmospherePlan, colorPip, passMsaa, colorPassViewport, sceneInputTargetHeight, passFlipped, camera, fogBehind);
+            atmosphere.drawVolumetricComposite(atmospherePlan, colorPip, passMsaa, fragmentViewport, sceneInputTargetHeight, passFlipped, camera, fogBehind);
             // what is drawn from here on takes the whole analytic fog
             passHeightFog.horizonRing[1].w = 0.0f;
             // (with the volumetric one of its slices where the variant reads them)

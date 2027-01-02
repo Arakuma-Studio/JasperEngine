@@ -18,6 +18,11 @@ function), alone or in a container (std::array<FunctionSubscribe<...>, N>, an ar
   (Engine.cpp): Engine's own by name, any other class's as Class::member;
 - an event at namespace scope fails: no clear walks it (make it a static member of a class).
 
+A function posted to the main thread is such a callback too: every jobs::postToMain call of engine/
+and editor/ (not their libraries and tests) names its kind, jobs::MainPost::Game or ::Engine. Without
+one it is a script's post, which Stop drops: right for a C++ game's own call, silent loss for the
+engine's and the editor's.
+
 Declarations are read as C++ statements (type arguments across lines, `jasperengine::`
 qualification, JASPERENGINE_API, alignas and attributes, several names, `= ...` and `{...}`
 initialisers). Locals, parameters, references, pointers, functions and getters are not events.
@@ -64,7 +69,8 @@ TRANSIENT = {
 STATIC_CLEARS = ("Engine::clearAllSubscriptions", "Engine::removeSubscriptionsByTag")
 SOURCE_EXTENSIONS = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".mm", ".m")
 # not engine code: vendored libraries, tests, the IDE projects
-SKIPPED_DIRS = ("engine/libs", "engine/tests", "engine/workspaces")
+SKIPPED_DIRS = ("engine/libs", "engine/tests", "engine/workspaces", "editor/tests", "editor/libs")
+POST = re.compile(r"\bpostToMain\s*\(")
 COMPONENT_DIR = "engine/core/component/"
 BASE_TYPE = "FunctionSubscribe"
 
@@ -320,13 +326,26 @@ def read(path: str) -> str:
         return f.read()
 
 
-def sources(root: str) -> list[str]:
+def sources(root: str, top: str = "engine") -> list[str]:
     found = []
-    for directory, subdirs, files in os.walk(os.path.join(root, "engine")):
+    for directory, subdirs, files in os.walk(os.path.join(root, top)):
         rel_dir = os.path.relpath(directory, root).replace(os.sep, "/")
         subdirs[:] = sorted(d for d in subdirs if f"{rel_dir}/{d}" not in SKIPPED_DIRS)
         found.extend(f"{rel_dir}/{f}" for f in sorted(files) if f.endswith(SOURCE_EXTENSIONS))
     return found
+
+
+def unmarked_posts(text: str) -> list[int]:
+    """The lines of the postToMain calls of `text` (strip_code'd) whose last argument is no MainPost."""
+    lines = []
+    for match in POST.finditer(text):
+        # the declaration and the definition
+        if re.search(r"\bvoid\s+(?:\w+\s*::\s*)*$", text[:match.start()]):
+            continue
+        call = text[match.start():matching(text, match.end() - 1, "(", ")")]
+        if not re.search(r",\s*(?:\w+\s*::\s*)*MainPost\s*::\s*(?:Game|Engine)\s*\)$", call):
+            lines.append(text.count("\n", 0, match.start()) + 1)
+    return lines
 
 
 def check(root: str, walks: dict = WALKS, transient: dict = TRANSIENT) -> list[str]:
@@ -341,6 +360,9 @@ def check(root: str, walks: dict = WALKS, transient: dict = TRANSIENT) -> list[s
     engine_source = strip_code(read(engine_cpp)) if os.path.exists(engine_cpp) else ""
     static_bodies = {function: function_body(engine_source, function) for function in STATIC_CLEARS}
     texts = {rel: strip_code(read(os.path.join(root, rel))) for rel in sources(root)}
+    for rel, text in {**texts, **{rel: strip_code(read(os.path.join(root, rel))) for rel in sources(root, "editor")}}.items():
+        problems.extend(f"{rel}:{line}: postToMain: names no jobs::MainPost kind (without one Stop drops it as a script's)"
+                        for line in unmarked_posts(text))
     types = event_types({rel: PREPROCESSOR.sub(blank, text) for rel, text in texts.items()})
     walked = set()
     for rel, text in texts.items():
@@ -446,6 +468,13 @@ def self_test() -> int:
               "    onLowMemory.removeByTagSubstring(s);\n    Device::onLowMemory.removeByTagSubstring(s);\n}\n")
         # vendored code is not the engine's
         write(root, "engine/libs/thing/Thing.h", "struct Thing{\n    FunctionSubscribe<void()> onIgnored;\n};\n")
+        # posts that name their kind, a declaration, a definition, and a test's
+        write(root, "engine/core/jobs/JobSystem.h", "    JASPERENGINE_API void postToMain(std::function<void()> fn, MainPost kind = MainPost::Game);\n")
+        write(root, "engine/core/jobs/JobSystem.cpp", "void postToMain(std::function<void()> fn, MainPost kind){\n}\n")
+        write(root, "engine/core/save/Store.cpp",
+              "void a(){\n    jobs::postToMain([self, job]{\n        self->land(job, \")\");\n    }, jobs::MainPost::Engine);\n}\n")
+        write(root, "editor/Window.cpp", "void b(){ jobs::postToMain(std::move(fn), jobs::MainPost::Engine); }\n")
+        write(root, "editor/tests/WindowTest.cpp", "void c(){ jobs::postToMain(fn); }\n")
         if check(root, walks, transient):
             print(f"self-test: a clean tree has problems: {check(root, walks, transient)}", file=sys.stderr)
             return 1
@@ -483,8 +512,11 @@ def self_test() -> int:
               "namespace jasperengine {\n    FunctionSubscribe<void()> gOnSomething;\n    namespace {\n"
               "        static FunctionSubscribe<void(int)> sOnOther;\n    }\n}\n"
               "#define DECLARE_EVENT(name) FunctionSubscribe<void()> name;\n")
+        write(root, "engine/core/save/Store.cpp", "void d(){\n    jobs::postToMain([]{\n        use(MainPost::Engine);\n    });\n}\n", "a")
+        write(root, "editor/Window.cpp", "void e(){ jobs::postToMain(fn); }\n", "a")
         found = check(root, walks, transient)
-        expected = ["Bad.h:3: BadComponent.onY", "BadComponent: has events", "Extra.onLost", "Extra: has events but no clear",
+        expected = ["Store.cpp:7: postToMain: names no", "editor/Window.cpp:2: postToMain: names no",
+                    "Bad.h:3: BadComponent.onY", "BadComponent: has events", "Extra.onLost", "Extra: has events but no clear",
                     "Engine2.onForgotten: not in Engine::clearAllSubscriptions",
                     "Engine2.onForgotten: not in Engine::removeSubscriptionsByTag",
                     "Music.h:4: Music.onBeat: not in Engine::clearAllSubscriptions",
