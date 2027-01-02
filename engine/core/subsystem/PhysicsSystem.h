@@ -302,6 +302,8 @@ namespace jasperengine{
 		std::vector<std::pair<size_t, Entity>> writeOrderScratch;
 		std::vector<Entity> ancestorScratch;
 		EntityMarkSet writtenThisPass;
+		// the GameObjects' names warnDiscardedTransformWrites said
+		std::unordered_set<std::string> reportedDiscardedWrites;
 
 		// the runtime collider and joint lines (Physics.debugDraw): a LineRenderer on a system
 		// entity of the scene, made when first needed
@@ -1035,6 +1037,13 @@ namespace jasperengine{
 		// are drawn alpha (Engine::getInterpolationAlpha) of the way from their pose before
 		// the last step
 		void interpolate(double alpha);
+		// Before a fixed step and its onFixedUpdate: what was written to the Transforms of bodies
+		// since the last transform pass is taken as a write from onUpdate is, whose world pose that
+		// pass makes
+		void takeTransformWrites();
+		// Development builds, after onFixedUpdate: a warning, once per name, for what it wrote to the
+		// Transform of a body (a dynamic one, a static 3D one): the step writes the body's pose over it
+		void warnDiscardedTransformWrites();
 		// The same for what the last step moved on the Character Controllers, but in their
 		// Transforms only while the frame's cameras, late scripts and draw read them:
 		// CameraControlSystem draws them in its update and puts the real poses back at the start of

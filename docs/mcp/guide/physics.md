@@ -87,14 +87,14 @@ any field.
 There is NO `applyForceToCenter` on the 3D `Rigidbody`. `wake` defaults to true (a sleeping body
 wakes, as Unity's `AddForce`); pass `false` to leave a sleeping body asleep.
 
-- Never move a dynamic or static body by writing its GameObject's transform from `onFixedUpdate`
-  (`object.position = ...`, `setPosition`): the body is synced from the transform before the
-  step and written back after it, so the write is silently discarded. Teleport through the body.
-  A kinematic body follows its transform written from any callback, `onFixedUpdate` and
-  coroutines included. GameObjects without a body have no such restriction.
-- A transform moved outside the fixed step (`onUpdate`, an animation, a Tween, the editor)
-  moves its body at the next step by as much as it was moved, position and rotation each on
-  its own: setting only the rotation leaves the body's motion alone. A dynamic or static body
+- A transform written anywhere but `onFixedUpdate` moves the body (`start`, input and contact
+  callbacks too). In `onFixedUpdate` the step discards it (`object.position = ...`, `setPosition`)
+  for a dynamic body and a static 3D one: teleport through the body. The Console warns once per
+  name in the editor's Play and development builds. Kinematic and static 2D bodies, and
+  GameObjects without a body, take a write there too.
+- The write (an animation's, a Tween's, the editor's too) moves the body at the next step by
+  as much as the transform was moved, position and rotation each on its own: setting only the
+  rotation leaves the body's motion alone. A dynamic or static body
   jumps; a **kinematic** body is moved with a velocity spread over the fixed steps of the
   frame, so it pushes and carries the bodies it touches (a platform carries what stands on
   it), and a part not animated keeps the velocity a script gave it. A kinematic body that a

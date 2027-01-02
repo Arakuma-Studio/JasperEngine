@@ -27,6 +27,7 @@
 #endif
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
+#include "subsystem/TransformPropagation.h"
 #include "subsystem/WaterSystem.h"
 #include "object/environment/Water.h"
 #include "util/Angle.h"
@@ -128,15 +129,20 @@ namespace {
     // The world pose of a Transform that it or an ancestor was moved to since the last transform
     // pass (a script's onFixedUpdate, a coroutine after the update, a parent's move), parents
     // first; true when one was. needUpdate stays set: the pass still does its whole work for them.
-    bool resolveMovedWorldPose(Scene* scene, Transform& transform, Entity entity, int depth = 0){
+    // `changed` takes those whose world matrix is another one now.
+    bool resolveMovedWorldPose(Scene* scene, Transform& transform, Entity entity, int depth = 0, EntityMarkSet* changed = nullptr){
         bool moved = transform.needUpdate;
         if (transform.parent != NULL_ENTITY && depth < 64){
             if (Transform* parent = scene->findComponent<Transform>(transform.parent)){
-                moved = resolveMovedWorldPose(scene, *parent, transform.parent, depth + 1) || moved;
+                moved = resolveMovedWorldPose(scene, *parent, transform.parent, depth + 1, changed) || moved;
             }
         }
         if (moved){
+            const Matrix4 before = transform.modelMatrix;
             scene->getSystem<RenderSystem>()->updateTransform(transform, entity);
+            if (changed && transform.modelMatrix != before){
+                changed->insert(entity);
+            }
         }
         return moved;
     }
@@ -198,6 +204,30 @@ namespace {
             parent = ancestor->parent;
         }
         return true;
+    }
+
+    // The Transform of a body was written since the last transform pass, by something else than
+    // physics. A body at rest costs the first test.
+    template<typename T>
+    bool isWrittenByOthers(const Transform& transform, const T& body){
+        return transform.needUpdate && !body.newBody && body.hasSyncedPose &&
+               (transform.position != body.syncedLocalPosition || transform.rotation != body.syncedLocalRotation);
+    }
+
+    // The step that comes writes the body's pose over what was written. Not when that is the pose
+    // the body has: nothing is lost.
+    [[maybe_unused]] bool isWriteDiscarded(Scene* scene, Entity entity, const Transform& transform,
+                          const Vector3& bodyPosition, const Quaternion& bodyRotation){
+        // (a body's pose comes back from its library rounded)
+        const auto moved = [](const Vector3& a, const Vector3& b){
+            return (a - b).length() > 1e-4f * (1.0f + b.length());
+        };
+        const auto turned = [](const Quaternion& a, const Quaternion& b){
+            return std::fabs(a.dot(b)) < 0.99999f;
+        };
+        const TransformPose written = computeWorldPose(*scene, entity);
+        return (moved(written.position, transform.worldPosition) && moved(written.position, bodyPosition)) ||
+               (turned(written.rotation, transform.worldRotation) && turned(written.rotation, bodyRotation));
     }
 
     // A kinematic body moved by its Transform further than its own size in a frame, or turned
@@ -4769,6 +4799,7 @@ void PhysicsSystem::loadForScripts(){
 }
 
 void PhysicsSystem::restartWorlds(bool keepContactPairs){
+    reportedDiscardedWrites.clear();
 #ifdef JASPERENGINE_PHYSICS_2D
     if (!steppingWorld2D && b2World_IsValid(world2D)){
         // the controllers hold the bodies they stand on
@@ -5326,6 +5357,117 @@ void PhysicsSystem::interpolate(double alpha){
 #endif
 #ifdef JASPERENGINE_PHYSICS_3D
     writeBackBodies3D((float)alpha, true);
+#endif
+}
+
+void PhysicsSystem::takeTransformWrites(){
+    if (paused){
+        return;
+    }
+    writtenThisPass.clear();
+    auto transforms = scene->getComponentArray<Transform>();
+    [[maybe_unused]] const auto takeWritten = [&](auto& bodies){
+        for (size_t i = 0; i < bodies.size(); i++){
+            const Entity entity = bodies.getEntity(i);
+            Transform* transform = transforms->findComponent(entity);
+            // (most bodies at rest stop here)
+            if (!transform || (!transform->needUpdate && transform->parent == NULL_ENTITY)){
+                continue;
+            }
+            const auto& body = bodies.getComponentFromIndex(i);
+            if (body.newBody){
+                continue;
+            }
+            bool take = isWrittenByOthers(*transform, body);
+            if (!take && body.type == BodyType::KINEMATIC && transform->parent != NULL_ENTITY){
+                // its step resolves the GameObjects above it
+                const Transform* parent = transforms->findComponent(transform->parent);
+                take = parent && isWorldPoseStale(scene, *parent);
+            }
+            if (take){
+                resolveMovedWorldPose(scene, *transform, entity, 0, &writtenThisPass);
+            }
+        }
+    };
+    // A body below one of those moves with it, as in a transform pass: the write-back would place it
+    // where it was, from the new pose above it
+    [[maybe_unused]] const auto takeBelow = [this](auto& bodies){
+        for (size_t i = 0; i < bodies.size(); i++){
+            const Entity entity = bodies.getEntity(i);
+            if (!bodies.getComponentFromIndex(i).newBody && hasWrittenAncestor(entity)){
+                resolveMovedWorldPose(scene, scene->getComponent<Transform>(entity), entity);
+            }
+        }
+    };
+#ifdef JASPERENGINE_PHYSICS_2D
+    auto bodies2d = scene->getComponentArray<Rigidbody2DComponent>();
+    takeWritten(*bodies2d);
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+    auto bodies3d = scene->getComponentArray<RigidbodyComponent>();
+    takeWritten(*bodies3d);
+#endif
+    if (writtenThisPass.empty()){
+        return;
+    }
+#ifdef JASPERENGINE_PHYSICS_2D
+    takeBelow(*bodies2d);
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+    takeBelow(*bodies3d);
+#endif
+    writtenThisPass.clear();
+}
+
+void PhysicsSystem::warnDiscardedTransformWrites(){
+    if (paused){
+        return;
+    }
+    [[maybe_unused]] const auto warn = [this](Entity entity, const char* body, const char* rotate){
+        const std::string name = scene->getEntityName(entity);
+        if (reportedDiscardedWrites.insert(name).second){
+            Log::warn("Physics: \"%s\" was moved or turned by its Transform in onFixedUpdate: the step discards that and "
+                      "puts the GameObject back where its body is. Teleport the body there (%s:setPosition, %s:%s), or "
+                      "write the Transform in onUpdate. Logged once per name",
+                      name.c_str(), body, body, rotate);
+        }
+    };
+#ifdef JASPERENGINE_PHYSICS_2D
+    // (a static or sleeping one keeps it: Box2D reports no move for it, so nothing is written back)
+    auto bodies2d = scene->getComponentArray<Rigidbody2DComponent>();
+    for (size_t i = 0; i < bodies2d->size(); i++){
+        const Rigidbody2DComponent& body = bodies2d->getComponentFromIndex(i);
+        const Entity entity = bodies2d->getEntity(i);
+        const Transform* transform = body.type == BodyType::DYNAMIC ? scene->findComponent<Transform>(entity) : nullptr;
+        if (!transform || !isWrittenByOthers(*transform, body) || !b2Body_IsValid(body.body) || !b2Body_IsEnabled(body.body) ||
+                !b2Body_IsAwake(body.body)){
+            continue;
+        }
+        const b2Transform pose = b2Body_GetTransform(body.body);
+        if (isWriteDiscarded(scene, entity, *transform,
+                             Vector3(pose.p.x * pointsToMeterScale2D, pose.p.y * pointsToMeterScale2D, transform->worldPosition.z),
+                             rotationOfRoll(b2Rot_GetAngle(pose.q)))){
+            warn(entity, "Rigidbody2D", "setAngle");
+        }
+    }
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+    auto bodies3d = scene->getComponentArray<RigidbodyComponent>();
+    for (size_t i = 0; i < bodies3d->size(); i++){
+        const RigidbodyComponent& body = bodies3d->getComponentFromIndex(i);
+        const Entity entity = bodies3d->getEntity(i);
+        const Transform* transform = body.type != BodyType::KINEMATIC ? scene->findComponent<Transform>(entity) : nullptr;
+        if (!transform || !isWrittenByOthers(*transform, body) || body.body.IsInvalid() || !getBodyInterface3D().IsAdded(body.body)){
+            continue;
+        }
+        JPH::RVec3 position;
+        JPH::Quat rotation;
+        getBodyInterface3D().GetPositionAndRotation(body.body, position, rotation);
+        if (isWriteDiscarded(scene, entity, *transform, Vector3((float)position.GetX(), (float)position.GetY(), (float)position.GetZ()),
+                             Quaternion(rotation.GetW(), rotation.GetX(), rotation.GetY(), rotation.GetZ()))){
+            warn(entity, "Rigidbody", "setRotation");
+        }
+    }
 #endif
 }
 
