@@ -10,13 +10,13 @@
 
 #if defined(__linux__) && defined(JASPER_TEST_HAS_GPU)
 
-// gtest first: Xlib defines None, Bool and Status as macros, which break its declarations
+// these first: Xlib defines None, Bool and Status as macros, which break their declarations
 #include <gtest/gtest.h>
-
 #include "Engine.h"
 #include "Input.h"
-#include "LinuxInputRouter.h"
 #include "TestSystem.h"
+
+#include "LinuxInputRouter.h"
 #include "WindowLinux.h"
 #include "X11Pen.h"
 #include "X11Visibility.h"
