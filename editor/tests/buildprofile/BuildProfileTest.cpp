@@ -286,6 +286,13 @@ namespace {
         return folderContents(dir);
     }
 
+    // the same page as a prebuilt build has it (a Custom HTML Shell it cannot read is a difference too)
+    Plan prebuiltPagePlan(Project& project, Project& settings, BuildPlatform, const fs::path& dir) {
+        std::string error;
+        if (!ExporterTestAccess::finalizeWeb(&project, &settings, dir, error)) return {{"error", error}};
+        return folderContents(dir);
+    }
+
     Plan windowsPlan(Project& project, Project& settings, BuildPlatform, const fs::path&) {
         Exporter exporter;
         const platform::WindowsVersionInfo info = ExporterTestAccess::windowsVersionInfo(exporter, &project, &settings);
@@ -361,6 +368,7 @@ namespace {
             {"version resource", windowsPlan, false, {BuildPlatform::Windows}},
             {"iOS settings", iosPlan, false, {BuildPlatform::IOS}},
             {"page and desktop entry", pagePlan, false, {BuildPlatform::Web, BuildPlatform::Linux}},
+            {"prebuilt page", prebuiltPagePlan, false, {BuildPlatform::Web}},
             {"macOS bundle", macOSPlan, false, {BuildPlatform::MacOS}},
             {"content", contentPlan, true},
             {"Gradle project", gradlePlan, false, {BuildPlatform::Android}},
@@ -1132,6 +1140,12 @@ TEST(BuildProfileCompile, EveryOverridableRowReachesTheBuild) {
                                                                  << buildPlatformName(platform) << " build still reads the open project's";
                     }
                     break;
+                }
+                // a web row reaches the page of both routes: compiled (CMake writes it) and prebuilt
+                if (!found.shownBy.empty() && key.rfind("web.", 0) == 0) {
+                    const PlanPart& page = *std::find_if(planParts().begin(), planParts().end(), [](const PlanPart& part) { return part.make == prebuiltPagePlan; });
+                    EXPECT_NE(changedFiles(ownPlan(page, platform), planOf(page, project, *settings, platform)), "")
+                        << key << " = " << value.dump() << ": a prebuilt web build leaves it out";
                 }
                 // (a named row is asked once: it is expected to show nowhere)
                 if (!found.shownBy.empty() || named) break;
