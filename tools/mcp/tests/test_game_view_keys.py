@@ -350,6 +350,20 @@ async def test_a_click_after_a_long_turn_is_the_games(ed: Editor):
         await ed.call("eval_lua", code="Engine.mouseMode = MouseMode.CAPTURED")
         await ed.call("wait", frames=4)
         ed.check_eq(await click_outside(), (0, "Hierarchy"), "the Scene tab in front: the mouse is the editor's")
+
+        # Escape with a button held: the pointer is the editor's, the game still gets the button's release
+        await look_around(ed)
+        await ed.call("eval_lua", code="look.down, look.up = {}, {}")
+        xdo(ed, "mousedown", "1")
+        await look()
+        await press(ed, "Escape")
+        await ed.call("eval_lua", code="look.x, look.y = 0, 0")
+        xdo(ed, "mousemove_relative", "--", "-300", "0")
+        moved = await look()
+        xdo(ed, "mouseup", "1")
+        released = await look()
+        ed.check_eq((moved["down"], len(moved["up"]), released["up"], released["x"], released["y"]), ([0], 0, [0], 0, 0),
+                    "(down, up while held, up, look) for a button held during Escape")
     finally:
         await ed.call("play", action="stop")
 

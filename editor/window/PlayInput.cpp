@@ -60,8 +60,10 @@ bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale
     } else if (hadFocus && !cursorReleased && escapeWentDown()) {
         releaseCursor();
     } else if (cursorReleased) {
-        downSinceRelease = downSinceRelease && ImGui::IsAnyMouseDown();
-        if (hovered && focused && !downSinceRelease && ImGui::IsAnyMouseDown()) cursorReleased = false;
+        // (a click in a view without the focus gives it the focus only after this frame, and a quick one is over then)
+        const bool clicked = hovered && std::any_of(std::begin(io.MouseClicked), std::end(io.MouseClicked), [](bool down) { return down; });
+        if (focused && (clicked || clickedBefore)) cursorReleased = false;
+        clickedBefore = clicked;
     }
 
     // A captured mouse follows the window focus like the keyboard below.
@@ -85,6 +87,10 @@ bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale
             forwardMouse = false;
         }
     }
+
+    // (a button still held after Escape below brings the game its release, but the pointer is the editor's)
+    const bool looks = capturedMouse && forwardMouse;
+    if (!looks) lookKnown = false;
 
     // A drag that leaves the view keeps being forwarded until its button comes up
     if (mouseSceneId == sceneId) {
@@ -121,7 +127,6 @@ bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale
         }
     }
 
-    if (!forwardMouse || !capturedMouse) lookKnown = false;
     if (forwardMouse) {
         float x = (io.MousePos.x - canvasMin.x) * scale.x;
         float y = (io.MousePos.y - canvasMin.y) * scale.y;
@@ -135,7 +140,7 @@ bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale
                 x = mousePos.x + step.x;
                 y = mousePos.y + step.y;
             }
-            lookKnown = true;
+            lookKnown = looks;
         }
 
         // Engine::transformCoordPos maps the view rect onto the canvas and drops what
@@ -245,7 +250,7 @@ void editor::PlayInput::releaseCursor() {
         return;
     }
     cursorReleased = true;
-    downSinceRelease = ImGui::IsAnyMouseDown();
+    clickedBefore = false;
     if (mouseMode == MouseMode::CAPTURED) {
         Engine::systemPointerLockChanged(false);
     }

@@ -49,8 +49,8 @@ namespace jasperengine::editor {
         // a game holding the cursor (captured, confined) gave it back to the editor: Escape, or
         // Release Game Cursor; a click on the game image takes it again
         bool cursorReleased = false;
-        // a button was down then, and still is: not that click
-        bool downSinceRelease = false;
+        // the game image was clicked the frame before
+        bool clickedBefore = false;
         // the last ImGui frame the Game view had the focus
         int gameViewFocusFrame = -1;
 
