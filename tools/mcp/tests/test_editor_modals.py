@@ -956,7 +956,8 @@ def tells(r) -> bool:
 
 async def test_the_users_alert_stays_for_the_user(_: Editor):
     """An info alert no tool raised is closed by the user only: not by the end of a call that was open when it
-    came up, nor by the next edit, which is made and names it once. OK, Enter's and Escape's keys close it."""
+    came up, nor by the next edit, which is made and names it once, beside what else its result has to say. OK,
+    Enter's and Escape's keys close it."""
     async with alert_editor() as ed:
         helper = ui(ed)
         await users_cut_alert(ed, helper)
@@ -973,6 +974,13 @@ async def test_the_users_alert_stays_for_the_user(_: Editor):
         await helper.frames()
         ed.check_eq(await dialog(ed), None, "Escape closes it")
         await users_cut_alert(ed, helper)
+        # the scene's file changed on the disk meanwhile: one result says both, neither in place of the other
+        level = ed.project / "Main Scene.scene"
+        level.write_bytes(level.read_bytes() + b"# another program's\n")
+        both = await ed.call_raw("set_transform", {"entity": "UnderAlert", "position": [3, 2, 1]})
+        ed.check(not both.is_error and tells(both), f"the edit is made and names the alert: {both.text[:600]}")
+        for hint in ("Main Scene.scene is newer than the copy", "The editor shows the user an alert"):
+            ed.check_eq((both.text.count(hint), both.structured["next"].count(hint)), (1, 1), f"{hint!r} in the text and in next: {both.text[:900]}")
         # (Enter presses the focused button once a key has shown the keyboard's cursor)
         await helper.key("Tab", "Return")
         await helper.frames()
