@@ -111,11 +111,11 @@ std::string editor::TerrainWorldImportCmd::tileNames(const std::vector<size_t>& 
 std::string editor::TerrainWorldImportCmd::leftText(const std::vector<size_t>& left) const {
     std::vector<size_t> old, made;
     for (const size_t i : left) (existed[i] ? old : made).push_back(i);
-    const std::string where = FileUtils::pathToUtf8(folder / "tiles");
+    const std::string where = FileUtils::pathToShownUtf8(folder / "tiles");
     std::string text;
     if (!old.empty()) {
         text += " These tiles are the import's and could not be put back: " + tileNames(old) + ". Their old files are kept in " +
-                FileUtils::pathToUtf8(stash / "before" / "tiles") + ": copy them over those in " + where + ".";
+                FileUtils::pathToShownUtf8(stash / "before" / "tiles") + ": copy them over those in " + where + ".";
     }
     if (!made.empty()) text += " These new tiles could not be removed: " + tileNames(made) + ". Delete them in " + where + ".";
     return text;
@@ -197,7 +197,7 @@ void editor::TerrainWorldImportCmd::undo() {
     undoProblem += " Redo, then Undo, tries again.";
     // the history counts the step undone: the next step made drops it, and with it its files but these
     keepOld = std::find(existed.begin(), existed.end(), 1) != existed.end();
-    if (keepOld) undoProblem += " The tiles from before the import are kept in " + FileUtils::pathToUtf8(stash / "before" / "tiles") + ".";
+    if (keepOld) undoProblem += " The tiles from before the import are kept in " + FileUtils::pathToShownUtf8(stash / "before" / "tiles") + ".";
 }
 
 std::vector<editor::Command::Touched> editor::TerrainWorldImportCmd::touchedPaths(bool) const {

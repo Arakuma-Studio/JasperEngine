@@ -192,11 +192,11 @@ std::string editor::RevertBackup::names(const std::vector<size_t>& which) const 
 std::string editor::RevertBackup::leftText(const std::vector<size_t>& left) const {
     std::vector<size_t> old, made;
     for (const size_t i : left) (files[i].before ? old : made).push_back(i);
-    const std::string where = FileUtils::pathToUtf8(root);
+    const std::string where = FileUtils::pathToShownUtf8(root);
     std::string text;
     if (!old.empty()) {
         text += " These files were changed by the revert and could not be put back: " + names(old) + ". Their old files are kept in " +
-                FileUtils::pathToUtf8(dir / "before") + ": copy them over those in " + where + ".";
+                FileUtils::pathToShownUtf8(dir / "before") + ": copy them over those in " + where + ".";
     }
     if (!made.empty()) text += " These files came with the revert and could not be removed: " + names(made) + ". Delete them in " + where + ".";
     return text;
@@ -208,8 +208,8 @@ std::string editor::RevertBackup::keptText() const {
         if (files[i].before) old.push_back(i);
     }
     if (old.empty()) return std::string();
-    return " These files were changed by the revert: " + names(old) + ". Their old files are kept in " + FileUtils::pathToUtf8(dir / "before") +
-           ": copy them over those in " + FileUtils::pathToUtf8(root) + " to get them back.";
+    return " These files were changed by the revert: " + names(old) + ". Their old files are kept in " + FileUtils::pathToShownUtf8(dir / "before") +
+           ": copy them over those in " + FileUtils::pathToShownUtf8(root) + " to get them back.";
 }
 
 editor::RevertFilesCmd::RevertFilesCmd(Project* project, RevertBackup backup, size_t reverted)
