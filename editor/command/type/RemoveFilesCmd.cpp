@@ -14,14 +14,10 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// the removed file (or link) back, a file written the atomic way (S03)
-bool putBack(const fs::path& path, const std::string& content, const fs::path& link) {
+// the removed file back, written the atomic way (S03)
+bool writeWhole(const fs::path& path, const std::string& content) {
     std::error_code ec;
     editor::FileUtils::createDirectories(path.parent_path(), ec);
-    if (!link.empty()) {
-        fs::create_symlink(link, path, ec);
-        return !ec;
-    }
     return editor::FileUtils::writeFileReplacing(path, content);
 }
 
@@ -35,24 +31,16 @@ editor::RemoveFilesCmd::RemoveFilesCmd(std::vector<fs::path> files, std::functio
 bool editor::RemoveFilesCmd::execute() {
     // read everything first: a missing or unreadable file removes nothing
     contents.clear();
-    links.clear();
     for (const fs::path& file : files) {
         std::error_code ec;
-        std::string& content = contents.emplace_back();
-        fs::path& link = links.emplace_back();
-        if (fs::is_symlink(file, ec) && fs::status(file, ec).type() == fs::file_type::not_found) {
-            link = fs::read_symlink(file, ec);
-            if (link.empty()) return false;
-            continue;
-        }
         if (!fs::is_regular_file(file, ec)) return false;
-        if (!SharedFileReader::readAll(file, content)) return false;
+        if (!SharedFileReader::readAll(file, contents.emplace_back())) return false;
     }
     for (size_t i = 0; i < files.size(); i++) {
         std::error_code ec;
         if (!editor::FileUtils::removePath(files[i], ec) || ec) {
             // all or nothing: the files already removed come back
-            for (size_t j = 0; j < i; j++) putBack(files[j], contents[j], links[j]);
+            for (size_t j = 0; j < i; j++) writeWhole(files[j], contents[j]);
             if (afterChange && i > 0) afterChange(files);
             return false;
         }
@@ -64,7 +52,7 @@ bool editor::RemoveFilesCmd::execute() {
 void editor::RemoveFilesCmd::undo() {
     bool failed = false;
     for (size_t i = 0; i < files.size() && i < contents.size(); i++) {
-        if (!putBack(files[i], contents[i], links[i])) {
+        if (!writeWhole(files[i], contents[i])) {
             failed = true;
             undoProblem += (undoProblem.empty() ? "" : "; ") + std::string("could not put back ") + editor::FileUtils::pathToGenericUtf8(files[i]);
         }
@@ -86,6 +74,6 @@ std::vector<editor::Command::Touched> editor::RemoveFilesCmd::touchedPaths(bool 
 std::vector<editor::StepFile> editor::RemoveFilesCmd::stepFiles(bool undo) const {
     // (a redo reads each file again before it removes it, so its undo gives that version back)
     std::vector<StepFile> out;
-    for (size_t i = 0; undo && i < files.size() && i < contents.size(); i++) out.push_back({files[i], std::nullopt, stepText(contents[i], links[i].empty())});
+    for (size_t i = 0; undo && i < files.size() && i < contents.size(); i++) out.push_back({files[i], std::nullopt, stepText(contents[i])});
     return out;
 }

@@ -15,8 +15,7 @@ namespace jasperengine::editor{
 
     // Deletes files as one step of the project command history, the counterpart of
     // WriteFilesCmd: execute reads each file's contents into memory, then removes it; undo writes
-    // them back (recreating missing parent directories). A link whose target is gone has no contents:
-    // it is removed, and undo makes the link again. After execute and undo it runs
+    // them back (recreating missing parent directories). After execute and undo it runs
     // `afterChange` with the paths. Used for user pose templates (PoseTemplates::remove).
     class RemoveFilesCmd: public Command{
     public:
@@ -40,7 +39,6 @@ namespace jasperengine::editor{
             size_t bytes = sizeof(*this);
             for (const std::filesystem::path& file : files) bytes += file.native().size();
             for (const std::string& content : contents) bytes += content.capacity();
-            for (const std::filesystem::path& link : links) bytes += link.native().size();
             return bytes;
         }
         // the destructor only frees paths, contents and the callback (S24 R8)
@@ -49,7 +47,6 @@ namespace jasperengine::editor{
     private:
         std::vector<std::filesystem::path> files;
         std::vector<std::string> contents;
-        std::vector<std::filesystem::path> links;     // with each of the contents: where a link without a target pointed
         std::function<void(const std::vector<std::filesystem::path>&)> afterChange;
     };
 

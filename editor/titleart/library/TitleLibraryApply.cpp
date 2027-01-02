@@ -1077,11 +1077,6 @@ namespace {
         const fs::path files = item->file.parent_path() / (item->file.stem().string() + ".files");
         std::error_code ec;
         if (fs::is_directory(files, ec)) for (const auto& e : fs::directory_iterator(files, ec)) if (e.is_regular_file(ec)) paths.push_back(e.path());
-        // what something else deleted since the list was read is deleted already
-        std::erase_if(paths, [](const fs::path& p) {
-            std::error_code error;
-            return fs::symlink_status(p, error).type() == fs::file_type::not_found;
-        });
         if (item->scope == LibraryScope::Project) {
             if (!libraryOnlyBatch) {
                 return ctx.fail("bad_op", "deleting a project library item is its own undo step: send it in a batch of library ops only (no document `path`)", "op");
@@ -1093,8 +1088,6 @@ namespace {
             const fs::path trash = TitleLibrary::get().userDir() / ".trash" / std::to_string((long long)now);
             for (const fs::path& p : paths) {
                 std::string bytes;
-                // (a link whose target is gone: nothing to keep)
-                if (fs::status(p, ec).type() == fs::file_type::not_found) continue;
                 if (!readItemFile(ctx, p, bytes)) return false;
                 ctx.result.files.push_back({trash / p.lexically_relative(TitleLibrary::get().userDir()), bytes, false, false});
             }

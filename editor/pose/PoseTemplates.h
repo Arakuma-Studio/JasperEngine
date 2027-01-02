@@ -115,13 +115,12 @@ namespace jasperengine::editor{
                                       std::filesystem::path* file = nullptr);
 
         // Runs the command through `history` (one undo step): false with `error` when it could
-        // not be created or executed. `listed`: the file the caller's list has for the template;
-        // when something else deleted it since, the template is deleted already (true, no step)
+        // not be created or executed
         static bool save(CommandHistory& history, const std::filesystem::path& projectPath, const std::string& name,
                          const std::string& description, const std::string& category,
                          const pose::PoseAnimationData& data, std::string* error, std::filesystem::path* file = nullptr);
         static bool remove(CommandHistory& history, const std::filesystem::path& projectPath, const std::string& name,
-                           std::string* error, const std::filesystem::path& listed = {});
+                           std::string* error);
 
         // The data-only checks of every template (`check --pose-templates`, #118): the built-ins
         // embedded in this editor and the files in <project>/pose-templates. Errors: a file that
