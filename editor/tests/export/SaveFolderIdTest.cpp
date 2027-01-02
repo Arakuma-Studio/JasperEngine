@@ -21,6 +21,7 @@
 #include "player/PlayerConfig.h"
 #include "project/ProjectSettings.h"
 #include "settings/SettingsRegistry.h"
+#include "support/ExporterTestAccess.h"
 #include "util/CppIdentifier.h"
 
 #include <filesystem>
@@ -40,6 +41,7 @@ namespace {
 
     const std::string FOLDER_LINE = "saveFolder: \"com.studio.game\"\n";
     const std::string COMPILED_LINE = "compiledGameBuilt: true\n";
+    const std::string PROFILE = "Steam";
 
     class SaveFolderId : public FileOpsProjectTest {
     protected:
@@ -48,7 +50,11 @@ namespace {
         // Returns the warnings about the folder
         std::vector<std::string> build(ExportMode mode = ExportMode::Desktop, BuildPlatform platform = hostBuildPlatform()) {
             Exporter exporter;
+            return build(exporter, mode, platform);
+        }
+        std::vector<std::string> build(Exporter& exporter, ExportMode mode, BuildPlatform platform = hostBuildPlatform(), const std::string& profile = "") {
             ExportConfig config;
+            config.buildProfile = profile;
             config.mode = mode;
             config.platform = platform;
             config.targetDir = config.destinationDir = mode == ExportMode::Player ? outside.path() / "build" : project->getProjectPath() / "assets";
@@ -61,6 +67,14 @@ namespace {
                 if (warning.code == "W-SAVE-LOCATION") reminder = warning.message;
             }
             return warnings;
+        }
+        // A Build Profile for this computer's desktop, whose one setting is its Build Method
+        void storeProfile(const std::string& buildMethod) {
+            BuildProfile profile;
+            profile.name = PROFILE;
+            profile.platform = hostBuildPlatform();
+            profile.overrides["player.build_method"] = buildMethod;
+            ASSERT_TRUE(BuildProfileFile::write(BuildProfileFile::pathOf(project->getProjectPath(), PROFILE), profile).ok());
         }
         jasperengine::test::TempDir outside;
         std::string reminder;   // the last build's W-SAVE-LOCATION
@@ -555,6 +569,54 @@ TEST_F(SaveFolderId, APrebuiltBuildAfterACompiledOneSaysWhoseSavesItHides) {
     EXPECT_EQ(other.read("Copy/project.yaml").find("compiledGameBuilt"), std::string::npos);
     build(ExportMode::Player);
     EXPECT_EQ(reminder, general);
+}
+
+// Whether a build compiles is what its own settings say: a Build Profile's Build Method, not the open project's. The
+// folder the build stores reaches the profile's settings, which are made from the project's
+TEST_F(SaveFolderId, ABuildProfilesBuildMethodSaysWhetherACompiledGameWasBuilt) {
+    const std::string head = "name: Game\napplication:\n  identifier: com.studio.game\n";
+    const std::string ownFile = "ProjectBuild.cmake";   // what makes Auto compile
+    struct Case { const char* project; const char* profile; bool nativeCode, compiled; };
+    for (const Case& c : {Case{"prebuilt", "compile", false, true}, Case{"compile", "prebuilt", false, false}, Case{"auto", "compile", false, true},
+                          Case{"auto", "prebuilt", true, false}, Case{"prebuilt", "auto", true, true}, Case{"compile", "auto", false, false},
+                          Case{"prebuilt", "", false, false}, Case{"compile", "", false, true}, Case{"auto", "", true, true}}) {
+        SCOPED_TRACE(std::string("project ") + c.project + ", profile " + (*c.profile ? c.profile : "none") + (c.nativeCode ? ", native code" : ""));
+        open(head);
+        std::filesystem::remove(dir.path() / ownFile);
+        if (c.nativeCode) dir.write(ownFile, "# the game's own\n");
+        project->settings().setBuildMethod(c.project);
+        if (*c.profile) storeProfile(c.profile);
+        Exporter exporter;
+        build(exporter, ExportMode::Player, hostBuildPlatform(), *c.profile ? PROFILE : "");
+        EXPECT_EQ(text("project.yaml"), head + FOLDER_LINE + (c.compiled ? COMPILED_LINE : ""));
+        const Project* settings = ExporterTestAccess::buildSettings(exporter);
+        ASSERT_NE(settings, nullptr);
+        EXPECT_EQ(settings != project.get(), *c.profile != 0);
+        EXPECT_EQ(settings->settings().getSaveFolderId(), "com.studio.game");
+    }
+}
+
+// The next build of one Exporter asks its own settings, and a build that could not read its profile leaves none
+TEST_F(SaveFolderId, ABuildAfterAProfilesReadsItsOwnSettings) {
+    const std::string head = "name: Game\napplication:\n  identifier: com.studio.game\n";
+    open(head);
+    storeProfile("prebuilt");
+    project->settings().setBuildMethod("compile");
+    Exporter exporter;
+    build(exporter, ExportMode::Player, hostBuildPlatform(), PROFILE);
+    EXPECT_EQ(text("project.yaml"), head + FOLDER_LINE);
+    EXPECT_NE(ExporterTestAccess::buildSettings(exporter), project.get());
+    build(exporter, ExportMode::Player);
+    EXPECT_EQ(text("project.yaml"), head + FOLDER_LINE + COMPILED_LINE);
+    EXPECT_EQ(ExporterTestAccess::buildSettings(exporter), project.get());
+
+    open(head);
+    project->settings().setBuildMethod("prebuilt");
+    storeProfile("compile");
+    build(exporter, ExportMode::Player, hostBuildPlatform(), "Missing");
+    EXPECT_EQ(text("project.yaml"), head + FOLDER_LINE) << "no build was made";
+    build(exporter, ExportMode::Player, hostBuildPlatform(), PROFILE);
+    EXPECT_EQ(text("project.yaml"), head + FOLDER_LINE + COMPILED_LINE);
 }
 
 // No build fails, nor says it twice, when that cannot be written: the reminder is the general one then

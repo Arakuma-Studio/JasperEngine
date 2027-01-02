@@ -2020,6 +2020,29 @@ std::vector<Setting> mcpSettingsTable() {
                             [](Project& p) -> std::vector<std::string>& { return p.settings().getWebProjectSettings().scriptUrls; },
                             [](const std::string& v) { return v.find_first_of("<>\"") != std::string::npos ? std::string("is not a URL") : std::string(); }));
         add(boolField("web.viewport_fit_cover", "Page viewport-fit=cover: canvas under the notch, safe area from env().", [](Project& p) -> bool& { return p.settings().getWebProjectSettings().viewportFitCover; }));
+        add(boolSetting("web.transparent_canvas", "The page shows through a background colour whose alpha is below 1 (web only).",
+                        [](Project& p) { return p.settings().getWebProjectSettings().transparentCanvas.value_or(false); },
+                        [](Project& p, bool v) { p.settings().getWebProjectSettings().transparentCanvas = v; }));
+        add(boolSetting("web.one_step_per_wheel_notch", "One notch of the mouse wheel is 1 in web builds, as on desktop; false (older projects): 4.",
+                        [](Project& p) { return p.settings().getWebProjectSettings().oneStepPerWheelNotch.value_or(false); },
+                        [](Project& p, bool v) { p.settings().getWebProjectSettings().oneStepPerWheelNotch = v; }));
+        add(boolSetting("web.canvas_antialiasing", "The browser smooths the edges of scenes without post-processing in web builds; false: the scene's MSAA decides, as everywhere else. Older projects: true.",
+                        [](Project& p) { return p.settings().getWebProjectSettings().canvasAntialiasing.value_or(true); },
+                        [](Project& p, bool v) { p.settings().getWebProjectSettings().canvasAntialiasing = v; }));
+        {
+            Setting s;
+            s.key = "web.max_pixel_ratio";
+            s.type = "number";
+            s.description = "Web builds draw at the screen's own pixels, up to this many a side per CSS pixel (1-4). 1 (older projects): the browser enlarges the picture on phones and dense screens.";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->settings().getWebProjectSettings().maxPixelRatio.value_or(1.0f)); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                double v;
+                if (!readNumber(value, 1.0, WebProjectSettings::PIXEL_RATIO_LIMIT, v, error)) return false;
+                if (apply) ctx.project()->settings().getWebProjectSettings().maxPixelRatio = static_cast<float>(v);
+                return true;
+            };
+            add(s);
+        }
         add(stringSetting("linux.application_name", "Linux .desktop name override.", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().applicationName; }));
         add(stringSetting("linux.comment", "Linux .desktop comment.", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().comment; }));
         add(stringSetting("linux.categories", "Linux .desktop categories (e.g. Game;).", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().categories; }));
@@ -5806,6 +5829,10 @@ const Placement placements[] = {
     {"web.resize_canvas_to_window", "Player", "Web", "Resize Canvas To Window", "web"},
     {"web.hide_emscripten_ui", "Player", "Web", "Hide Emscripten UI", "web"},
     {"web.viewport_fit_cover", "Player", "Web", "Viewport Fit Cover", "web safe area notch viewport-fit env safe-area-inset"},
+    {"web.transparent_canvas", "Player", "Web", "Transparent Canvas", "web alpha see-through background page overlay"},
+    {"web.one_step_per_wheel_notch", "Player", "Web", "One Step Per Wheel Notch", "web mouse wheel scroll speed zoom"},
+    {"web.max_pixel_ratio", "Player", "Web", "Max Pixel Ratio", "web resolution blurry sharp devicePixelRatio retina phone high dpi"},
+    {"web.canvas_antialiasing", "Player", "Web", "Canvas Antialiasing", "web smooth edges msaa jagged"},
     {"linux.application_name", "Player", "Linux", "App Name", "linux desktop"},
     {"linux.comment", "Player", "Linux", "Comment", "linux desktop"},
     {"linux.categories", "Player", "Linux", "Categories", "linux desktop"},

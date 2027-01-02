@@ -229,6 +229,10 @@ namespace jasperengine::editor {
         char m_webHeadIncludeBuffer[2048] = {0};
         bool m_webResizeCanvasToWindow = true;
         bool m_webViewportFitCover = true;
+        bool m_webTransparentCanvas = false;
+        bool m_webOneStepPerWheelNotch = true;
+        float m_webMaxPixelRatio = 1.0f;
+        bool m_webCanvasAntialiasing = false;
         bool m_webHideEmscriptenUI = false;
         char m_linuxApplicationNameBuffer[256] = {0};
         char m_linuxCommentBuffer[512] = {0};

@@ -194,6 +194,7 @@
 #include "net/Network.h"
 #include "media/MediaCache.h"
 #include "util/NativePlugins.h"
+#include "thread/GameCallbacks.h"
 #include "thread/MainThreadQueue.h"
 #include "command/CommandHandle.h"
 #include "command/PlayChangeReview.h"
@@ -1742,10 +1743,8 @@ bool editor::Project::Impl::reloadModelFile(const fs::path& fbxPath, bool synchr
     MeshSystem::invalidateModelFile(filename);
     // its sub-clips (AnimationClipPool "<model>#*"), their documents and the players using them
     AnimationClipDocument::filesChanged({fbxPath.lexically_normal()}, &facade());
-    const bool wasAsync = Engine::isAsyncLoading();
-    if (synchronous) {
-        Engine::setAsyncLoading(false);
-    }
+    std::optional<Engine::LoadInCallScope> inCall;
+    if (synchronous) inCall.emplace();
     std::shared_ptr<ModelImportNodes> importNodes = std::make_shared<ModelImportNodes>();
     if (!FbxImporter::readNodes(glbPath, *importNodes)) {
         importNodes.reset();
@@ -1768,7 +1767,7 @@ bool editor::Project::Impl::reloadModelFile(const fs::path& fbxPath, bool synchr
             CommandHandle::get(sceneProject->id)->insertCommand(load);
         }
     }
-    Engine::setAsyncLoading(wasAsync);
+    inCall.reset();
     // a reimport that moved the nodes (Collapse Single Root, spec S94 F51) says once what that
     // means for the project: what stands elsewhere now and which paths no longer resolve
     FbxImporter::Result::Relayout relayout;
@@ -2612,22 +2611,35 @@ terraincore::TerrainQuality editor::ProjectSettings::getTerrainQualityTier(int p
     return impl->terrainQualityTiers[platform];
 }
 
-void editor::ProjectCook::beginTerrainExport(const std::vector<int>& platforms, uint32_t prefabTiers){
+namespace {
+    // the terrain tiers a build of these settings ships for the platforms (empty: all of them)
+    uint32_t settingsTerrainTiers(const editor::ProjectSettings& settings, const std::vector<int>& platforms){
+        if (settings.isShipAllTerrainTiers()) return terraincore::TERRAIN_ALL_TIERS;
+        uint32_t mask = 0;
+        for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++){
+            if (platforms.empty() || std::find(platforms.begin(), platforms.end(), platform) != platforms.end())
+                mask |= terraincore::terrainQualityBit(settings.getTerrainQualityTier(platform));
+        }
+        return mask;
+    }
+}
+
+void editor::ProjectCook::beginTerrainExport(const std::vector<int>& platforms, uint32_t prefabTiers, const Project* build){
+    const ProjectSettings& settings = (build ? *build : facade()).settings();
+    const uint32_t tiers = prefabTiers | settingsTerrainTiers(settings, platforms);
     std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
-    impl->terrainExportPlatforms = platforms;
-    impl->terrainExportPrefabTiers = prefabTiers;
+    impl->terrainExportTiers = tiers;
 }
 
 void editor::ProjectCook::endTerrainExport(){
     std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
-    impl->terrainExportPlatforms.reset();
-    impl->terrainExportPrefabTiers = 0;
+    impl->terrainExportTiers.reset();
 }
 
 uint32_t editor::ProjectCook::getGeneratedTerrainTiers() const{
     {
         std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
-        if (!impl->terrainExportPlatforms) return terraincore::TERRAIN_ALL_TIERS;
+        if (!impl->terrainExportTiers) return terraincore::TERRAIN_ALL_TIERS;
     }
     return getShippedTerrainTiers();
 }
@@ -2647,25 +2659,15 @@ uint32_t editor::ProjectCook::getTerrainTiersOf(const EntityRegistry& registry){
 }
 
 uint32_t editor::ProjectCook::getShippedTerrainTiers() const{
-    if (impl->shipAllTerrainTiers || facade().shaders().scriptsMention("setTerrainQuality") || facade().shaders().scriptsMention("terrainQuality")){
+    if (facade().shaders().scriptsMention("setTerrainQuality") || facade().shaders().scriptsMention("terrainQuality")){
         return terraincore::TERRAIN_ALL_TIERS;
     }
-    std::vector<int> platforms;
-    uint32_t mask = 0;
+    std::optional<uint32_t> running;
     {
         std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
-        if (impl->terrainExportPlatforms) platforms = *impl->terrainExportPlatforms;
-        mask = impl->terrainExportPrefabTiers;
+        running = impl->terrainExportTiers;
     }
-    if (platforms.empty()){
-        for (terraincore::TerrainQuality tier : impl->terrainQualityTiers){
-            mask |= terraincore::terrainQualityBit(tier);
-        }
-    }else{
-        for (int platform : platforms){
-            mask |= terraincore::terrainQualityBit(facade().settings().getTerrainQualityTier(platform));
-        }
-    }
+    uint32_t mask = running ? *running : settingsTerrainTiers(facade().settings(), {});
     for (const SceneProject& sceneProject : impl->scenes){
         mask |= sceneProject.scene ? getTerrainTiersOf(*sceneProject.scene) : sceneProject.terrainTiers;
     }
@@ -8968,6 +8970,12 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
         facade().settings().getApplicationSettings().identifierOnApple = true;
         // and keeps its scenes' script property values when a default changes (old files follow)
         changedPropertyDefaults = ProjectSettings::newProjectChangedPropertyDefaults;
+        // and how its web build behaves: without the keys the canvas was see-through once, a notch of
+        // the wheel is 4, dense screens get a picture the browser enlarges and edges its antialiasing
+        webProjectSettings.transparentCanvas = false;
+        webProjectSettings.oneStepPerWheelNotch = true;
+        webProjectSettings.maxPixelRatio = WebProjectSettings::NEW_PROJECT_MAX_PIXEL_RATIO;
+        webProjectSettings.canvasAntialiasing = false;
         // Clear the last project path in settings when creating a new temp project (a
         // project elsewhere becomes it when saved below); a tool's process leaves the user's alone
         if (editor::getEditorHost().recordsRecentProjects()) {
@@ -9157,8 +9165,10 @@ bool editor::Project::isProjectFileReplaced() const {
     if (impl->projectFileSha1.empty()) {
         return false;
     }
-    const std::string onDisk = projectYamlFileSha1(impl->projectPath / "project.yaml");
-    return !onDisk.empty() && onDisk != impl->projectFileSha1;
+    // (one that is gone is written again; one that is there and cannot be read may hold anything)
+    const fs::path file = impl->projectPath / "project.yaml";
+    std::error_code ec;
+    return fs::is_regular_file(file, ec) && projectYamlFileSha1(file) != impl->projectFileSha1;
 }
 
 bool editor::Project::saveProjectAfterScene() {
@@ -9244,7 +9254,7 @@ bool editor::Project::Impl::refuseReplacedProjectFile() {
     }
     refusedProjectFileSaves++;
     HotReloadService::get().noteProjectFileChange();
-    Out::warning("project.yaml not saved: another program changed it since it was read. Choose Reload or Keep Mine in the "
+    Out::warning("project.yaml not saved: another program changed it since it was read, or it cannot be read now. Choose Reload or Keep Mine in the "
                  "Scene view (over MCP: open_project reads it again, save_project allow_data_loss writes over it).");
     return true;
 }
@@ -14930,6 +14940,9 @@ void editor::Project::stop(uint32_t sceneId) {
         Engine::clearAllSubscriptions(true);
         // the play's timers and coroutines (Lua's Timer): none runs after Stop
         Scheduler::game().clear();
+        // nor a save's, a report's or a posted callback
+        jasperengine::GameCallbacks::endAll();
+        jasperengine::jobs::dropGamePosts();
     }
 
     // Clear crash handler when stopping
@@ -15042,6 +15055,13 @@ void editor::Project::stop(uint32_t sceneId) {
                 if (impl->runtimeSceneOf(entry)) Engine::clearComponentSubscriptions(impl->runtimeSceneOf(entry));
             }
 
+            // the saves of the Play (its onDestroy's too) are written; then what they, its reports and its
+            // posts would call goes without being called, as MainThreadQueue's tasks: a save's completion
+            // came a frame later, into the unloaded library or into Edit mode
+            savegame::flushForLifecycle("Play stopped", savegame::PastLimit::LeaveTheRest);
+            jasperengine::GameCallbacks::endAll();
+            jasperengine::jobs::dropGamePosts();
+
             if (libraryConnected) {
                 impl->conector.disconnect();
             }
@@ -15102,7 +15122,7 @@ void editor::Project::stop(uint32_t sceneId) {
 
             // what the game queued in SaveGame and stored in UserSettings / PlayerPrefs is on disk
             // when Play has stopped; the Saved Data window's marks of this Play end
-            savegame::flushForLifecycle("Play stopped");
+            savegame::flushForLifecycle("Play stopped", savegame::PastLimit::LeaveTheRest);
             // (and the images go: the next Play may have another SaveGame.version and migrations)
             if (savegame::SaveGameStore* saves = savegame::SaveGameStore::existing()){
                 saves->clearSessionMarks();

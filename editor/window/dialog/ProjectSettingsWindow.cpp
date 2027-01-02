@@ -1432,6 +1432,10 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_webResizeCanvasToWindow = web.resizeCanvasToWindow;
     m_webHideEmscriptenUI = web.hideEmscriptenUI;
     m_webViewportFitCover = web.viewportFitCover;
+    m_webTransparentCanvas = web.transparentCanvas.value_or(false);
+    m_webOneStepPerWheelNotch = web.oneStepPerWheelNotch.value_or(false);
+    m_webMaxPixelRatio = web.maxPixelRatio.value_or(1.0f);
+    m_webCanvasAntialiasing = web.canvasAntialiasing.value_or(true);
 
     const LinuxProjectSettings& linuxSettings = project->settings().getLinuxProjectSettings();
     snprintf(m_linuxApplicationNameBuffer, sizeof(m_linuxApplicationNameBuffer), "%s", linuxSettings.applicationName.c_str());
@@ -6352,6 +6356,46 @@ void ProjectSettingsWindow::drawWebSettings() {
         endSettingsRow("Adds viewport-fit=cover to the page's viewport: on phones the page reaches under the notch and the "
                        "safe area comes from env(safe-area-inset-*) (Screen.safeArea, the Safe Area component).");
     }
+
+    if (settingsui::beginRow("web.transparent_canvas")) {
+        if (projectBeginSettingsRow("Transparent Canvas", m_webTransparentCanvas)) {
+            m_webTransparentCanvas = false;
+        }
+        ImGui::Checkbox("##WebTransparentCanvas", &m_webTransparentCanvas);
+        endSettingsRow("The web page shows through where the scene's background colour has an alpha below 1. Off: the game is "
+                       "solid, as in the editor and on every other platform.");
+    }
+
+    if (settingsui::beginRow("web.one_step_per_wheel_notch")) {
+        if (projectBeginSettingsRow("One Step Per Wheel Notch", !m_webOneStepPerWheelNotch)) {
+            m_webOneStepPerWheelNotch = true;
+        }
+        ImGui::Checkbox("##WebOneStepPerWheelNotch", &m_webOneStepPerWheelNotch);
+        endSettingsRow("One notch of the mouse wheel scrolls and zooms as far as on desktop and in Play. Off: four times as far, "
+                       "what web builds of older projects did. HTML UI scrolls the same either way.");
+    }
+
+    if (settingsui::beginRow("web.max_pixel_ratio")) {
+        if (projectBeginSettingsRow("Max Pixel Ratio", m_webMaxPixelRatio != WebProjectSettings::NEW_PROJECT_MAX_PIXEL_RATIO)) {
+            m_webMaxPixelRatio = WebProjectSettings::NEW_PROJECT_MAX_PIXEL_RATIO;
+        }
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        ImGui::SliderFloat("##WebMaxPixelRatio", &m_webMaxPixelRatio, 1.0f, WebProjectSettings::PIXEL_RATIO_LIMIT, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        endSettingsRow("The game draws at the screen's own pixels, up to this many a side for one of the page's: phones have 2 to 3.5, "
+                       "Retina Macs 2. Each step is sharper and costs the GPU: 2 is up to four times the pixels of 1. At 1, what web builds of older "
+                       "projects did, the browser enlarges the picture. Pixel art always draws at the screen's pixels. The Game view shows it on a "
+                       "device whose platform is Web.");
+    }
+
+    if (settingsui::beginRow("web.canvas_antialiasing")) {
+        if (projectBeginSettingsRow("Canvas Antialiasing", m_webCanvasAntialiasing)) {
+            m_webCanvasAntialiasing = false;
+        }
+        ImGui::Checkbox("##WebCanvasAntialiasing", &m_webCanvasAntialiasing);
+        endSettingsRow("The browser smooths the edges of a scene without post-processing, which Play and the other platforms do not. "
+                       "Off: the scene's MSAA setting decides everywhere. On, what web builds of older projects did, costs memory and "
+                       "GPU time, also in scenes that do not show it.");
+    }
 }
 
 void ProjectSettingsWindow::drawLinuxSettings() {
@@ -8309,6 +8353,10 @@ bool ProjectSettingsWindow::applySettings() {
     web.hideEmscriptenUI = m_webHideEmscriptenUI;
     web.scriptUrls = nonEmpty(m_webScriptUrls);
     web.viewportFitCover = m_webViewportFitCover;
+    if (m_webTransparentCanvas != web.transparentCanvas.value_or(false)) web.transparentCanvas = m_webTransparentCanvas;
+    if (m_webOneStepPerWheelNotch != web.oneStepPerWheelNotch.value_or(false)) web.oneStepPerWheelNotch = m_webOneStepPerWheelNotch;
+    if (m_webMaxPixelRatio != web.maxPixelRatio.value_or(1.0f)) web.maxPixelRatio = m_webMaxPixelRatio;
+    if (m_webCanvasAntialiasing != web.canvasAntialiasing.value_or(true)) web.canvasAntialiasing = m_webCanvasAntialiasing;
 
     LinuxProjectSettings& linuxSettings = m_project->settings().getLinuxProjectSettings();
     applyOverride(linuxSettings.applicationName, m_linuxApplicationNameBuffer, inheritedName);

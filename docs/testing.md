@@ -221,7 +221,9 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
 - `GATE=web-pointer` (after `WEB_PROJECT=web-pointer tools/build.sh web`) drags mouse presses off a
   canvas smaller than the window (`drags`: trusted CDP mouse events): each release reaches the game
   once, clamped to the canvas (S93 R2). `GATE=web-no-webgl2` runs the same build in a browser that
-  gives no WebGL 2 context: the page says why the game does not start.
+  gives no WebGL 2 context: the page says why the game does not start. `GATE=web-pixel-ratio` runs it at a
+  device scale factor of 3 with Max Pixel Ratio 2: two canvas pixels a side for a CSS pixel, the same CSS size
+  and the same pointer positions.
 - `GATE=pixel-perfect` (after
   `WEB_PROJECT=pixel-perfect tools/build.sh web`) runs at a device scale factor of 3 and checks that
   a Pixel Perfect Camera sizes the canvas backing store at its CSS size times `devicePixelRatio` and
@@ -659,8 +661,8 @@ tools/build.sh exec linux tools/check-changed # inside the Linux image (no web o
 - The area lints run first, each when a path it reads changes: what it scans (editor and engine
   C++ outside tests and vendored libraries, the decoders and reflection tables for
   `check_stream_keys.py`) or its allow-list. A change of the lint, or of its self-test's fixtures,
-  also runs its `--self-test`. `tools/check_event_clears.py` runs for any engine source outside
-  `engine/libs`, `engine/tests` and `engine/workspaces`: every `FunctionSubscribe` member is in its
+  also runs its `--self-test`. `tools/check_event_clears.py` runs for any engine or editor source outside
+  their libraries, tests and `engine/workspaces`: every `jobs::postToMain` call names its `MainPost` kind, every `FunctionSubscribe` member is in its
   holder's `forEachEvent`, every component holder in `ComponentEvents.h`, every other holder in the
   lint's `WALKS` or `TRANSIENT`, and every static event in Engine's clears, so the clears at Stop
   reach it; `Ease` members count; `tools/build.sh linux` runs it too.

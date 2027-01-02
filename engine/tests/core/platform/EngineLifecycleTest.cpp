@@ -11,30 +11,45 @@
 #include "TestSystem.h"
 #include "audio/AudioMixer.h"
 #include "component/ScriptComponent.h"
+#include "io/AtomicFile.h"
 #include "io/UserSettings.h"
 #include "io/UserSettingsStore.h"
+#include "diag/UserReport.h"
+#include "jobs/JobChannel.h"
 #include "jobs/JobSystem.h"
+#include "jobs/Primitives.h"
 #include "log/Logger.h"
 #include "object/ui/Image.h"
+#include "save/SaveFormat.h"
+#include "save/SaveGameStore.h"
+#include "save/SaveValue.h"
 #include "script/LuaBinding.h"
 #include "script/LuaReload.h"
 #include "script/ScriptBase.h"
 #include "script/ScriptMessages.h"
 #include "script/ScriptRuntime.h"
+#include "support/AsyncReceipts.h"
 #include "support/JobsTestSystem.h"
 #include "support/JobsTestUtil.h"
 #include "support/TestTempDir.h"
 
+#include "json.hpp"
 #include "lua.hpp"
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <memory>
+#include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -465,6 +480,147 @@ namespace {
         jobs::parallelFor(1, [&jobRan](size_t){ jobRan = true; });
         exitWith(starts == 1 && jobRan && UserSettings::getIntegerForKey("level", 0) == 7 ? 0 : 6);
     }
+
+    // A game saves, asks for a report and posts to the main thread, and quits before the next frame; the next
+    // run in the same process (Android) hears nothing of it. The save and the report are on disk, although
+    // the report's write had not started. The exit code is a sum: 1: the main queue is not empty after the
+    // run or something still holds the script; 2: a callback ran; 4: the save is lost; 8: the report is lost;
+    // 16: the second run's own callback did not run once; 64: not set up.
+    void runThatEndsWithCallbacksQueued(){
+        static int calls = 0;
+        static std::shared_ptr<int> script = std::make_shared<int>(0);
+        test::TestTempDir directory("callbacks-at-quit");
+        const auto start = [&directory](){
+            char name[] = "core-tests";
+            char* argv[] = {name, nullptr};
+            Engine::systemInit(1, argv, new GameDirSystem(directory.path().string()), false);
+        };
+        start();
+        savegame::SaveGameStore& store = savegame::SaveGameStore::instance();
+        store.setFolder(directory / "saves");
+        std::string payload;
+        savegame::SaveError error;
+        int code = savegame::fromJson(nlohmann::json{{"gold", 7}}, payload, error) ? 0 : 64;
+        // the channel of the reports' writes is busy when the shutdown starts
+        jobs::JobSystem& system = jobs::system();
+        jobs::Event busy;
+        system.ioWriteChannel().submit([&system, &busy]{
+            busy.set();
+            // (by the clock: a sleep of 1 ms can take 15 ms on Windows)
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+            while (!system.isShuttingDown() && std::chrono::steady_clock::now() < end)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        });
+        if (!busy.waitFor(10000.0))
+            code |= 64;
+        if (!store.write("slot1", "main", payload, {}, [held = script](const savegame::SaveError&){ calls++; }).ok())
+            code |= 64;
+        diag::userreport::Options report;
+        report.note = "sent at the quit";
+        diag::userreport::createAsync(report, [held = script](const std::optional<diag::crash::ReportInfo>&, const std::string&){ calls++; });
+        jobs::postToMain([held = script]{ calls++; });
+
+        Engine::systemShutdown();
+        if (jobs::mainQueueSize() != 0 || script.use_count() != 1)
+            code |= 1;
+        start();
+        jobs::drainMainQueue();
+        jobs::drainMainQueue();
+        if (calls != 0)
+            code |= 2;
+        // the second run's own save is called back, once
+        store.setFolder(directory / "saves");
+        if (!store.write("slot2", "main", payload, {}, [](const savegame::SaveError&){ calls += 100; }).ok() || !store.flush().ok())
+            code |= 64;
+        jobs::drainMainQueue();
+        jobs::drainMainQueue();
+        if (calls % 100 != 0 || calls != 100)
+            code |= 16;
+        if (!std::filesystem::exists(directory / "saves" / "slot1.g1.jsave"))
+            code |= 4;
+        bool reported = false;
+        std::error_code failed;
+        for (std::filesystem::recursive_directory_iterator it(directory / "crash", failed), end; !failed && it != end; it.increment(failed))
+            if (it->is_regular_file() && test::TestTempDir::read(it->path()).find("sent at the quit") != std::string::npos)
+                reported = true;
+        if (!reported)
+            code |= 8;
+        std::filesystem::remove_all(directory.path(), failed);
+        std::_Exit(code);
+    }
+
+    // The disk is slow when the game quits: a worker has one save of slot1 in hand, a newer one and one of
+    // slot2 wait, and a report is stuck. The shutdown gives up waiting for each, says so, and ends; the saves
+    // are written once the jobs have ended, slot2 too, though the one before it took longer than that flush's
+    // 1 s. The exit code is a sum: 1: the newer save is lost; 2: a file is not whole; 4: the jobs were let go
+    // by their own time and not by the shutdown; 8: slot2's save is lost; 64: not set up.
+    void runThatEndsWithASlowDisk(){
+        test::TestTempDir directory("slow-disk-at-quit");
+        char name[] = "core-tests";
+        char* argv[] = {name, nullptr};
+        Engine::systemInit(1, argv, new GameDirSystem(directory.path().string()), false);
+        savegame::SaveGameStore& store = savegame::SaveGameStore::instance();
+        store.setFolder(directory / "saves");
+        jobs::JobSystem& system = jobs::system();
+        static std::atomic<bool> outlasted{false};
+        const auto stuck = [&system]{
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            while (!system.isShuttingDown()){
+                if (std::chrono::steady_clock::now() >= end){
+                    outlasted = true;
+                    return;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        };
+        static jobs::Event inHand;
+        savegame::setAfterWorkerWriteForTesting([stuck]{ inHand.set(); stuck(); });
+        system.ioWriteChannel().submit(stuck);
+        io::setAtomicFileFaultInjector([](std::string_view step, const std::filesystem::path& path) -> std::error_code {
+            if (step == "write" && path.string().find("slot1.g2.") != std::string::npos)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+            return {};
+        });
+        int code = 0;
+        savegame::SaveError error;
+        for (const char* slot : {"slot1", "slot1", "slot2"}){
+            std::string payload;
+            if (!savegame::fromJson(nlohmann::json{{"gold", 1}}, payload, error) || !store.write(slot, "main", payload, {}, nullptr).ok())
+                code |= 64;
+            if (!inHand.waitFor(10000.0))
+                code |= 64;
+        }
+        diag::userreport::Options report;
+        report.note = "stuck";
+        diag::userreport::createAsync(report, nullptr);
+
+        Engine::systemShutdown();
+        if (!std::filesystem::exists(directory / "saves" / "slot1.g2.jsave"))
+            code |= 1;
+        if (!std::filesystem::exists(directory / "saves" / "slot2.g1.jsave"))
+            code |= 8;
+        std::error_code failed;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(directory.path(), failed))
+            if (io::isTemporarySiblingName(entry.path().filename().string()))
+                code |= 2;
+        if (outlasted)
+            code |= 4;
+        std::filesystem::remove_all(directory.path(), failed);
+        std::_Exit(code);
+    }
+}
+
+// (4 s: the time the shutdown waits for a save and a report, and the slow write)
+TEST(EngineLifecycleSlow, AShutdownWithASlowDiskEndsAndNamesTheSlot){
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(runThatEndsWithASlowDisk(), ::testing::ExitedWithCode(0),
+                ::testing::AllOf(::testing::HasSubstr("SaveGame: \"slot1\", \"slot2\" were not written before the app quit"),
+                                 ::testing::HasSubstr("User report: 1 not written before the app quit")));
+}
+
+TEST(EngineLifecycle, CallbacksOfAnEndedRunNeverReachTheNext){
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(runThatEndsWithCallbacksQueued(), ::testing::ExitedWithCode(0), "");
 }
 
 // Android: an activity destroyed before its project started leaves the player's settings alone, is no

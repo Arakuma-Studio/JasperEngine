@@ -137,6 +137,7 @@
 
 #include "stb_image.h"
 #include "util/AssetDatabase.h"
+#include "util/TerrainMapUtils.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
 #include "asset/AssetTypes.h"
@@ -1249,7 +1250,7 @@ void editTerrainDetailsTool(const CallPtr& call) {
     for (size_t i = 0; i < layers.size(); i++) {
         Json layer = detailLayerJson(project, layers[i]);
         layer["index"] = i;
-        if (layers[i].densityMap.empty()) {
+        if (!TerrainMapUtils::hasMap(layers[i].densityMap)) {
             notes.push_back("Layer " + std::to_string(i) + " has no density map, so it draws nothing: density_map {fill: 1} "
                             "makes a uniform one, or paint it with sculpt_terrain paint_density.");
         }

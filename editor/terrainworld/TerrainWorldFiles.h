@@ -62,6 +62,7 @@ namespace jasperengine::editor {
         bool begin(const std::filesystem::path& folder, std::string& error);
         // Before each file is written: its name in the folder
         void writes(const std::string& name) { files.insert(name); }
+        const std::filesystem::path& path() const { return folder; }
         // Once nothing uses the world. Returns `error`, and with it the folder to delete by hand when it stays
         std::string takeBack(std::string error);
 

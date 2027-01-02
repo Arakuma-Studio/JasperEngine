@@ -1,6 +1,6 @@
 formatVersion: 14
-guid: 815331c19fdf0968ec68587193b717a0
-id: 3912148704
+guid: 132454b2a7c862a5d1963579668fb07e
+id: 390229858
 name: Main
 scene:
   backgroundColor: [0.25, 0.45, 0.65, 1]
@@ -276,7 +276,7 @@ entities:
               emissiveTexCoord: 0
               normalTexCoord: 0
               name: assets/materials/Ground.material
-              nameGuid: a5a49ae7105c726657874780e09d7a98
+              nameGuid: 2771955be8997da3e87fd7184781344e
             textureRect: [0, 0, 1, 1]
             primitiveType: triangles
             vertexCount: 6

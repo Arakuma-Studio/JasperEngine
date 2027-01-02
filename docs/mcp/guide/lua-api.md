@@ -1092,7 +1092,9 @@ for _, s in ipairs(SaveGame.list()) do Log.print(s.slot .. " " .. s.status) end
 ```
 
 - `write` encodes the value at once (later changes to the table are not saved) and a `read`
-  right after returns it, before it reaches the disk; `onComplete` runs in a later frame.
+  right after returns it, before it reaches the disk; `onComplete` runs in a later frame, and not at
+  all once the game has quit or Play has stopped (the save is written all the same). For a step that must
+  follow the last save, call `SaveGame.flush()` in `onApplicationQuit`: it returns when the save is written.
 - Many writes to one slot coalesce (one file write in flight, one waiting): saving every frame
   is safe, but save at checkpoints. App pause, quit and Play stop flush what is queued.
 - Big data: split it into namespaces (a write re-encodes only its namespace) or slots.
@@ -1483,7 +1485,7 @@ Entities are plain integers (`0` = none).
 | `getEntityList()`, `getLastEntity()`, `isParentOf(a, b)`, `findOldestParent(e)` | |
 | `createEntity()`, `destroyEntity(e)` | low level; prefer `GameObject(self.scene)` / `GameObject.destroy` |
 | `camera` | rw property, Entity of the active camera (also when it is disabled: `Camera(scene, scene.camera).rendering` says whether it renders); `setCamera(cameraWrapperOrEntity)` |
-| `backgroundColor` (Vector4, rw); `setBackgroundColor(r,g,b[,a])` | |
+| `backgroundColor` (Vector4, rw); `setBackgroundColor(r,g,b[,a])` | the alpha only counts on the web with Project Settings > Web > Transparent Canvas (`web.transparent_canvas`): the page shows through |
 | `gravity2D` (Vector2, rw); `setGravity2D(x, y)` | |
 | `gravity3D` (Vector3, rw); `setGravity3D(x, y, z)` | |
 | `physicsInterpolation` (bool, rw) | bodies drawn between their last two fixed steps (default true); the scene setting `physics_interpolation` |

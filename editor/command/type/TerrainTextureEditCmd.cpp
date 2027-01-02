@@ -38,7 +38,13 @@ editor::TerrainMapSnapshot editor::TerrainTextureEditCmd::unpack(const PackedSna
 editor::TerrainTextureEditCmd::TerrainTextureEditCmd(Project* project, uint32_t sceneId, Entity entity, const TerrainMapRef& ref,
                                                      TerrainMapSnapshot before, TerrainMapSnapshot after, std::string verb):
     project(project), sceneId(sceneId), entity(entity), ref(ref), beforePacked(pack(std::move(before))), afterPacked(pack(std::move(after))),
-    verbOverride(std::move(verb)){}
+    verbOverride(std::move(verb)){
+    for (const PackedSnapshot* snapshot : {&beforePacked, &afterPacked}){
+        if (snapshot->rawBytes == 0 && TerrainMapUtils::isEditableTexturePath(snapshot->head.path)){
+            holds.push_back(std::make_unique<TerrainMapFileHold>(snapshot->head.path));
+        }
+    }
+}
 
 void editor::TerrainTextureEditCmd::apply(const PackedSnapshot& snapshot, bool restoreModifiedState){
     SceneProject* sceneProject = project->getScene(sceneId);

@@ -46,6 +46,10 @@
 #include <utility>
 #include <vector>
 
+#ifndef _WIN32
+    #include <unistd.h>
+#endif
+
 namespace prefab_upgrade_save_test {
 
 using namespace jasperengine;
@@ -602,6 +606,23 @@ TEST_F(EditedPrefabFileChanged, ReloadAsksBeforeTheEditGoes) {
     EXPECT_TRUE(shows("Torso"));
 }
 
+#ifndef _WIN32
+// Not taken for one that is gone, which a save writes again
+TEST_F(EditedPrefabFileChanged, ASaveLeavesAFileThatCannotBeRead) {
+    if (::geteuid() == 0) GTEST_SKIP() << "root reads every file";
+    fs::permissions(abs(ENEMY), fs::perms::owner_write);
+    ASSERT_TRUE(save()) << "the scene is written";
+    EXPECT_TRUE(asks());
+    EXPECT_TRUE(enemy().isModified);
+    fs::permissions(abs(ENEMY), fs::perms::owner_read | fs::perms::owner_write);
+    EXPECT_EQ(text(ENEMY), theirs);
+
+    fs::remove(abs(ENEMY));
+    ASSERT_TRUE(save());
+    EXPECT_NE(text(ENEMY).find("scale: [3, 3, 3]"), std::string::npos) << "one that is gone is written again";
+}
+#endif
+
 // The same prefab open in Prefab Mode with an edit there, and maybe one of a scene too (the parameter):
 // one question, whose answer is the stage's and its asset's
 class PrefabStageFileChanged : public PrefabFileBeingWritten, public ::testing::WithParamInterface<bool> {
@@ -733,6 +754,17 @@ TEST_P(PrefabStageFileChanged, AFileThatCannotBeReadStillAsks) {
     project->prefabs().updatePrefabStages(false);
     EXPECT_TRUE(bar.hasExternalChange(id()));
 }
+
+#ifndef _WIN32
+TEST_P(PrefabStageFileChanged, ASaveLeavesAFileThatCannotBeRead) {
+    if (::geteuid() == 0) GTEST_SKIP() << "root reads every file";
+    fs::permissions(abs(ENEMY), fs::perms::owner_write);
+    EXPECT_FALSE(project->prefabs().savePrefabStage(id()));
+    EXPECT_TRUE(bar.hasExternalChange(id()));
+    fs::permissions(abs(ENEMY), fs::perms::owner_read | fs::perms::owner_write);
+    EXPECT_EQ(text(ENEMY), theirs);
+}
+#endif
 
 TEST_P(PrefabStageFileChanged, AutoSaveWaitsForTheAnswer) {
     project->prefabs().setPrefabAutoSave(true);

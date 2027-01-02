@@ -2360,6 +2360,7 @@
 		48544D4C00000000000001D5 /* Variant.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 48544D4C00000000000001D4 /* Variant.cpp */; };
 		48544D4C00000000000001D6 /* Variant.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 48544D4C00000000000001D4 /* Variant.cpp */; };
 		524D4C55BBE965B42D392B17 /* GlyphFilters.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 524D4C55509E6D68603EFF2C /* GlyphFilters.cpp */; };
+		4A534E4731EBD22145E91AB7 /* GameCallbacks.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4713763A3223E7A42D /* GameCallbacks.cpp */; };
 		524D4C55D4A5C8F87C782C31 /* GlyphFilters.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 524D4C55509E6D68603EFF2C /* GlyphFilters.cpp */; };
 		524D4C55B75762B8FB50E4A0 /* ContextPointer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 524D4C55BEB7B48B2B1B00F3 /* ContextPointer.cpp */; };
 		524D4C55BAE4061CA1A51C86 /* ContextPointer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 524D4C55BEB7B48B2B1B00F3 /* ContextPointer.cpp */; };
@@ -3996,6 +3997,7 @@
 		5649444553C334A8EA466571 /* ipred16_sse.asm in Sources */ = {isa = PBXBuildFile; fileRef = 56494445F1AD7C0DA11FCB97 /* ipred16_sse.asm */; };
 		564944454A62426A3F1C2546 /* itx16_sse.asm in Sources */ = {isa = PBXBuildFile; fileRef = 56494445D100792E4590A364 /* itx16_sse.asm */; };
 		564944455DB009B63B74F936 /* loopfilter16_sse.asm in Sources */ = {isa = PBXBuildFile; fileRef = 56494445510B4F7F7CC70869 /* loopfilter16_sse.asm */; };
+		4A534E4770E3F1B09E33AE7A /* GameCallbacks.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4713763A3223E7A42D /* GameCallbacks.cpp */; };
 		56494445772C1363CE27A8BD /* looprestoration16_sse.asm in Sources */ = {isa = PBXBuildFile; fileRef = 5649444590A96BA2FDF7923E /* looprestoration16_sse.asm */; };
 		56494445FFA36BAE684D5CC3 /* mc16_sse.asm in Sources */ = {isa = PBXBuildFile; fileRef = 564944451D86439B773050CE /* mc16_sse.asm */; };
 		A5E05A7C0000000000000007 /* ExpectedWriteLedger.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A5E05A7C0000000000000006 /* ExpectedWriteLedger.cpp */; };
@@ -4931,6 +4933,7 @@
 		4A534E476331F66392997C5A /* BitmapFont.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E471309A8A34E90D9DF /* BitmapFont.cpp */; };
 		4A534E477AA096E109CBF233 /* BitmapFontParsers.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E473B877CAEDF642E38 /* BitmapFontParsers.cpp */; };
 		4A534E47812BF9BAD720C516 /* BitmapFontParsers.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E473B877CAEDF642E38 /* BitmapFontParsers.cpp */; };
+		4A534E473F96C84E7A0441B8 /* GameCallbacks.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47CA217404F8BECBC6 /* GameCallbacks.h */; };
 		4A534E4737CCC3C0DAB106D9 /* BitmapFontPool.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47AC2146EFC218EEDC /* BitmapFontPool.cpp */; };
 		4A534E4779DB724F90EC3F9C /* BitmapFontPool.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47AC2146EFC218EEDC /* BitmapFontPool.cpp */; };
 		4A534E47C8526864405C6DC9 /* BitmapText.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E474B8B1082F2DDC7F5 /* BitmapText.cpp */; };
@@ -9884,6 +9887,7 @@
 		4A534E47E0260560EBB7D200 /* AnimatorSystem.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = AnimatorSystem.cpp; sourceTree = "<group>"; };
 		4A534E473601F0BEFEDBB05E /* AnimatorAssetIO.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AnimatorAssetIO.h; sourceTree = "<group>"; };
 		4A534E472E406E1C9F3B5596 /* AnimatorIK.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AnimatorIK.h; sourceTree = "<group>"; };
+		4A534E47CA217404F8BECBC6 /* GameCallbacks.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = GameCallbacks.h; sourceTree = "<group>"; };
 		4A534E475A06DAA2833CE302 /* AnimatorInstance.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AnimatorInstance.h; sourceTree = "<group>"; };
 		4A534E471DB6C088FD499E72 /* AnimatorPose.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AnimatorPose.h; sourceTree = "<group>"; };
 		4A534E475254B917C543D2C2 /* AnimatorRetarget.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AnimatorRetarget.h; sourceTree = "<group>"; };
@@ -10640,6 +10644,7 @@
 		4A534E471AA33BC0716152CC /* VfxSystem.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = VfxSystem.h; sourceTree = "<group>"; };
 		4A534E5370E5B2A0BA98921A /* ParticlePath.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ParticlePath.cpp; sourceTree = "<group>"; };
 		4A534E534874242A13549B17 /* VfxSystem.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxSystem.cpp; sourceTree = "<group>"; };
+		4A534E4713763A3223E7A42D /* GameCallbacks.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = GameCallbacks.cpp; sourceTree = "<group>"; };
 		4A534E5350C51743C3CF4A12 /* VfxBaked.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxBaked.cpp; sourceTree = "<group>"; };
 		4A534E531D7B3AFE32303A9D /* VfxCodec.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxCodec.cpp; sourceTree = "<group>"; };
 		4A534E532DDE0F9456B9C046 /* VfxCompiled.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxCompiled.cpp; sourceTree = "<group>"; };
@@ -14188,6 +14193,7 @@
 				7A7B7B9DEED078A3960E3190 /* SerialQueue.cpp */,
 				39F32A1FDBC0F27F60910903 /* SlabPool.cpp */,
 				E52B978D56059FC0DE55A300 /* BackgroundGate.h */,
+				4A534E4713763A3223E7A42D /* GameCallbacks.cpp */,
 				A6A6BB1A0E7BCD20AD80F284 /* JobChannel.h */,
 				8F3E182ADF5193AFA1C6BA1D /* JobCounter.h */,
 				31901A938D42819A492DB542 /* JobStats.h */,
@@ -14209,6 +14215,7 @@
 				49262177987C766B66F58CE0 /* RangeAllocator.cpp */,
 				67B05B493A6825E8727A3EEB /* RangeAllocator.h */,
 				173FC152830948AB621DDCA3 /* ScratchScope.cpp */,
+				4A534E47CA217404F8BECBC6 /* GameCallbacks.h */,
 				2CCD8E1FB15ADCA9E2AA83C5 /* ScratchScope.h */,
 				EA199B0F796D9E777176C601 /* MemoryDebug.h */,
 				716803CC2DF75EA200ED71BE /* ThreadPoolManager.h */,
@@ -18660,6 +18667,7 @@
 				4A534E47077E8C74ABA80A71 /* ViewDrawMode.h in Headers */,
 				4A534E4798C6BB69B8F4CB9F /* CookedModels.h in Headers */,
 				4A534E473B73F5CF696B8061 /* LinkedFolders.h in Headers */,
+				4A534E473F96C84E7A0441B8 /* GameCallbacks.h in Headers */,
 				4A534E4727D811DBFC972943 /* ModelCpuData.h in Headers */,
 				4A534E4752B4468DE06775EE /* ClipAudio.h in Headers */,
 				4A534E475ED7F8380EA7B62F /* AudioCapture.h in Headers */,
@@ -21566,6 +21574,7 @@
 				4A534E472F6DCAAEF95B0339 /* LodFade.cpp in Sources */,
 				4A534E474522911DC0F0BCB9 /* CookedModels.cpp in Sources */,
 				4A534E474B0005987EBB5BD7 /* LinkedFolders.cpp in Sources */,
+				4A534E4731EBD22145E91AB7 /* GameCallbacks.cpp in Sources */,
 				4A534E4714F124B7093B7DFD /* ModelCpuData.cpp in Sources */,
 				4A534E47C51C368A5C99A423 /* AudioCapture.cpp in Sources */,
 				4A534E478FAA9EE506FB4F58 /* AudioClock.cpp in Sources */,
@@ -22693,6 +22702,7 @@
 				4A534E479173156330A35D24 /* AnimatorAssetPool.cpp in Sources */,
 				4A534E475068D6F918B554F4 /* AnimatorSystem.cpp in Sources */,
 				4A534E47EDF76759E42FAB79 /* CurveJson.cpp in Sources */,
+				4A534E4770E3F1B09E33AE7A /* GameCallbacks.cpp in Sources */,
 				4A534E479F7DEE51D4BFF327 /* AudioEffects.cpp in Sources */,
 				4A534E4774A236D755C99296 /* AudioMixer.cpp in Sources */,
 				4A534E4746A10C8588F77C4D /* AudioMixerIO.cpp in Sources */,

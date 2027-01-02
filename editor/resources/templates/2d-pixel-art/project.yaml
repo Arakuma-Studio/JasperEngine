@@ -15,7 +15,6 @@ pixelArt:
   enabled: true
 dragThreshold: 1.3
 linuxTouch: touches
-mouseDelta: raw
 htmlUiMsaaSamples: 0
 device:
   tiers:
@@ -62,7 +61,12 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 483261645
+web:
+  transparentCanvas: false
+  oneStepPerWheelNotch: true
+  maxPixelRatio: 2
+  canvasAntialiasing: false
+startSceneId: 2722866007
 loading:
   asyncLoading: true
 saveLocation: user_folder
@@ -81,4 +85,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 16ff9e35d8640d468d98f598331e86c1
+    filepathGuid: 1b52f8d00f05bf9f819cce1f15fce53a

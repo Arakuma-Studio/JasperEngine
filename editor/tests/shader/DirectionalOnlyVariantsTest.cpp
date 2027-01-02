@@ -149,6 +149,71 @@ TEST_F(DirectionalOnlyVariantKeys, PointOrSpotLightShipsNone){
     }
 }
 
+// a scene of one light without shadows ships the lit variants of one light ('Lim'), each with the ones a
+// light added at run time needs; one of two lights, or whose light casts shadows, keeps the keys it had. A
+// prefab that brings a second light ships the variants of a scene that has it
+TEST_F(DirectionalOnlyVariantKeys, OneLightShipsItsVariantsWithTheirTwins){
+    const uint64_t one = ShaderPool::getSingleLightProperty();
+    const auto collect = [](Scene& scene, const std::vector<Scene*>& prefabs){
+        const auto contentOf = [](Scene& of){
+            ShaderVariantContent content;
+            content.registry = &of;
+            content.entities = of.getEntityList();
+            return content;
+        };
+        std::vector<ShaderVariantContent> spawned;
+        for (Scene* prefab : prefabs)
+            spawned.push_back(contentOf(*prefab));
+        std::set<ShaderKey> keys;
+        ShaderVariantCollector::collectScene(&scene, contentOf(scene), spawned, keys);
+        return keys;
+    };
+    const auto singles = [](const std::set<ShaderKey>& keys){
+        return std::count_if(keys.begin(), keys.end(), [](const ShaderKey& key){
+            return ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && ShaderPool::isSingleLight(key.properties); });
+    };
+    for (LightType type : {LightType::DIRECTIONAL, LightType::POINT}){
+        Scene scene;
+        Light light(&scene);
+        light.setType(type);
+        light.setShadows(false);
+        Primitive box(&scene);
+        box.createBox(1.0f, 1.0f, 1.0f);
+        const std::set<ShaderKey> keys = collect(scene, {});
+        EXPECT_GT(singles(keys), 0) << "no variant of one light, light type " << (int)type;
+        for (ShaderKey key : keys){
+            if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || !ShaderPool::isSingleLight(key.properties))
+                continue;
+            ShaderKey twin = key;
+            twin.properties &= ~one;
+            EXPECT_TRUE(keys.count(twin)) << ShaderPool::getShaderStr(ShaderType::MESH, twin.properties, 0) << " (a second light of its kind)";
+            twin.properties &= ~DIRECTIONAL_ONLY_BIT;
+            EXPECT_TRUE(keys.count(twin)) << ShaderPool::getShaderStr(ShaderType::MESH, twin.properties, 0) << " (a point light)";
+        }
+
+        Scene lamp;
+        Light bulb(&lamp);
+        bulb.setType(LightType::POINT);
+        bulb.setShadows(false);
+        const std::set<ShaderKey> withPrefab = collect(scene, {&lamp});
+        Light second(&scene);
+        second.setType(LightType::POINT);
+        second.setShadows(false);
+        const std::set<ShaderKey> two = collect(scene, {});
+        EXPECT_EQ(singles(two), 0) << "a scene of two lights gets other keys than before";
+        for (const ShaderKey& key : two)
+            EXPECT_TRUE(withPrefab.count(key)) << ShaderPool::getShaderStr(ShaderPool::getShaderTypeFromKey(key), key.properties, 0)
+                                               << " is not shipped for the prefab's light";
+    }
+    Scene shadowed;
+    Light sun(&shadowed);
+    sun.setType(LightType::DIRECTIONAL);
+    sun.setShadows(true);
+    Primitive box(&shadowed);
+    box.createBox(1.0f, 1.0f, 1.0f);
+    EXPECT_EQ(singles(collect(shadowed, {})), 0) << "a shadowed scene's objects get more keys";
+}
+
 namespace {
 
     // shaders/newLit: a fork of today's Lit as fork_shader copies it; shaders/oldLit: the same made
@@ -281,6 +346,9 @@ TEST_F(DirectionalOnlyVariantKeys, TwinsCoverLightModeTiled){
             directional++;
             ShaderKey twin = key;
             twin.properties = (twin.properties & ~DIRECTIONAL_ONLY_BIT) | tiledBit;
+            // (a light that arrives is the second: the tiled twin is the one for several)
+            if (ShaderPool::isSingleLight(key.properties))
+                twin.properties &= ~ShaderPool::getSingleLightProperty();
             if (!keys.count(twin))
                 withoutTiledTwin++;
         }

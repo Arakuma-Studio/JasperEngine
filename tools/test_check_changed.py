@@ -175,7 +175,7 @@ class Builds(unittest.TestCase):
             self.assertIn("tools/check_event_clears.py", self.plan(f).lints, f)
             self.assertEqual(self.plan(f).self_tests, ["tools/check_apple_privacy.py"], f)
         for f in ("engine/libs/jolt/Jolt/Core/Core.h", "engine/tests/core/registry/ComponentEventsTest.cpp",
-                  "engine/shaderlib/includes/lights.glsl", "editor/App.cpp"):
+                  "engine/shaderlib/includes/lights.glsl", "editor/tests/HttpTest.cpp"):
             self.assertNotIn("tools/check_event_clears.py", self.plan(f).lints, f)
         for trigger in ("CMakeLists.txt", "docker/linux.Dockerfile", "tools/build.sh", "engine/cmake/JasperPch.cmake",
                         "tools/mcp/requirements.txt"):
@@ -190,8 +190,8 @@ class Builds(unittest.TestCase):
         reads = "tools/check_content_reads.py"
         jobs = "tools/check_job_names.py"
         cases = {
-            "editor/window/Foo.cpp": [raw, jobs, text, keys_lint],
-            "editor/StreamComponents.cpp": [raw, keys, jobs, text, keys_lint],
+            "editor/window/Foo.cpp": [raw, events, jobs, text, keys_lint],
+            "editor/StreamComponents.cpp": [raw, keys, events, jobs, text, keys_lint],
             "editor/reflect/components/Light.yaml": [keys],
             "engine/core/io/File.cpp": [raw, reads, events, jobs, text],
             "engine/renders/Render.cpp": [events, jobs, text],
@@ -1614,7 +1614,7 @@ exit 0
         (self.root / "editor/App.cpp").write_text("int app = 9;\n")
         code, out = self.run_main("--no-mcp")
         self.assertEqual(code, 1, out)
-        self.assertIn("lints: tools/check_raw_writes.py, tools/check_job_names.py, tools/check_text_encoding.py, "
+        self.assertIn("lints: tools/check_raw_writes.py, tools/check_event_clears.py, tools/check_job_names.py, tools/check_text_encoding.py, "
                       "tools/ci/check-hardcoded-shortcuts.py", out)
         calls = self.calls()
         self.assertEqual(calls[:2], ["lint ", "lint "], calls)            # first, and only those the checkout has

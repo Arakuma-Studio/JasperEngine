@@ -838,6 +838,15 @@ void main() {
 
         // Apply light sources: the object's pixel lights
         #ifdef USE_PUNCTUAL
+            // One running sum where nothing after the loop takes the diffuse light alone: a second
+            // one stays alive across every light, and a Mali GPU then moves values to memory.
+            #if defined(USE_SHADOWS) || defined(USE_AREA_LIGHTS) || defined(PBR_EXT_LOBES)
+                #define LIGHT_LOOP_SPECULAR f_specular
+            #else
+                #define LIGHT_LOOP_SPECULAR f_diffuse
+                f_diffuse += f_specular;
+                f_specular = vec3(0.0);
+            #endif
             #if defined(USE_SHADOWS) && !defined(LIT_SHADOWS_FIRST)
                 // the receiver plane's derivatives in uniform control flow: the shadow lookup
                 // below runs in a per-fragment branch, where they are undefined
@@ -912,10 +921,10 @@ void main() {
                             pbrExtDirect(materialInfo, shadow * intensity, pointToLight, n, v, l, h, NdotL, NdotV, NdotH, VdotH, f_diffuse, f_specular);
                         #elif defined(USE_LIT_QUALITY)
                             f_diffuse += shadow * intensity * NdotL *  BRDF_lambertian(materialInfo.f0, materialInfo.f90, materialInfo.albedoColor, VdotH);
-                            f_specular += shadow * intensity * NdotL * BRDF_specularGGX(materialInfo.f0, materialInfo.f90, materialInfo.alphaRoughness, VdotH, NdotL, NdotV, NdotH) * litEnergyCompensation;
+                            LIGHT_LOOP_SPECULAR += shadow * intensity * NdotL * BRDF_specularGGX(materialInfo.f0, materialInfo.f90, materialInfo.alphaRoughness, VdotH, NdotL, NdotV, NdotH) * litEnergyCompensation;
                         #else
                         f_diffuse += shadow * intensity * NdotL *  BRDF_lambertian(materialInfo.f0, materialInfo.f90, materialInfo.albedoColor, VdotH);
-                        f_specular += shadow * intensity * NdotL * BRDF_specularGGX(materialInfo.f0, materialInfo.f90, materialInfo.alphaRoughness, VdotH, NdotL, NdotV, NdotH);
+                        LIGHT_LOOP_SPECULAR += shadow * intensity * NdotL * BRDF_specularGGX(materialInfo.f0, materialInfo.f90, materialInfo.alphaRoughness, VdotH, NdotL, NdotV, NdotH);
                         #endif
                     }
                 }
