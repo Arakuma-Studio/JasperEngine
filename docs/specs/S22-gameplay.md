@@ -176,7 +176,9 @@ Out of scope:
   Mouse-as-touch emulation (`callTouchInMouseEvent`) feeds the same records.
 - **R6** Pointer lock. `Input::getPointerLockState()` returns UNLOCKED, PENDING or LOCKED.
   Desktop goes straight to LOCKED on `MouseMode::CAPTURED`. Web stays PENDING until
-  `pointerlockchange` reports active, through a new `Engine::systemPointerLockChanged(bool)`. In
+  `pointerlockchange` reports active, through a new `Engine::systemPointerLockChanged(bool)`. While it is
+  PENDING there the mouse's movement does not count, unless the page cannot lock: no Pointer Lock API, or a
+  `pointerlockerror` before any lock. In
   the editor the state is LOCKED while CAPTURED and the Game view has focus (`PlayInput`'s rule).
 - **R7** `Input::resetFrameState()` clears levels, windows, deltas and touches. It runs when Play
   starts and stops in the editor (static state survives sessions), and on focus loss on every

@@ -95,6 +95,10 @@ namespace {
         jasperengine::Screen::setPlatformKeyboardArea(jasperengine::Rect(0.0f, height - covered, width, covered));
     }
 
+    // what the browser said to the page's requests for the pointer lock (canLockPointer)
+    bool pointerLockGranted = false;
+    bool pointerLockRefused = false;
+
     bool pixelArtView(){
         const jasperengine::Scaling scaling = jasperengine::Engine::getScalingMode();
         return jasperengine::Engine::getPixelPerfectView().active || scaling == jasperengine::Scaling::INTEGER ||
@@ -838,6 +842,7 @@ int JasperEngineWeb::init(int argc, char **argv){
     emscripten_set_webglcontextlost_callback(canvas.c_str(), 0, true, webgl_context_callback);
     emscripten_set_webglcontextrestored_callback(canvas.c_str(), 0, true, webgl_context_callback);
     emscripten_set_pointerlockchange_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, 0, true, pointerlock_callback);
+    emscripten_set_pointerlockerror_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, 0, true, pointerlock_error_callback);
     // Unity's OnApplicationFocus / OnApplicationPause: the window's focus and the page's visibility.
     // Not in the capture phase: the IME textarea's own focus and blur (which do not bubble) stay out
     emscripten_set_visibilitychange_callback(0, true, visibility_callback);
@@ -986,6 +991,7 @@ void JasperEngineWeb::unregisterCallbacks(){
     emscripten_set_webglcontextlost_callback(canvas.c_str(), 0, true, NULL);
     emscripten_set_webglcontextrestored_callback(canvas.c_str(), 0, true, NULL);
     emscripten_set_pointerlockchange_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, 0, true, NULL);
+    emscripten_set_pointerlockerror_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, 0, true, NULL);
     emscripten_set_visibilitychange_callback(0, true, NULL);
     emscripten_set_focus_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, 0, false, NULL);
     emscripten_set_blur_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, 0, false, NULL);
@@ -1161,21 +1167,38 @@ void JasperEngineWeb::setMouseCursor(jasperengine::CursorType type){
 }
 
 // Emscripten asks the canvas for the lock, now or at the next gesture: with Mouse Delta = Raw the request
-// also asks for the movement without the system's acceleration, and again without where that is refused
+// also asks for the movement without the system's acceleration, and again without where that is refused.
+// A refused lock is the pointerlockerror event's to tell, no uncaught error of the page
 EM_JS(void, jasper_pointer_lock_unadjusted, (int raw), {
     const canvas = Module.canvas;
     if (!canvas || !canvas.requestPointerLock) return;
     delete canvas.requestPointerLock;
-    if (!raw) return;
     const request = canvas.requestPointerLock;
     canvas.requestPointerLock = function() {
+        const plain = function() {
+            const asked = request.call(canvas);
+            return asked && asked.catch ? asked.catch(function() {}) : asked;
+        };
+        if (!raw) return plain();
         const asked = request.call(canvas, { unadjustedMovement: true });
         if (!asked || !asked.catch) return asked;
         return asked.catch(function(error) {
-            if (error.name === "NotSupportedError") return request.call(canvas);
+            if (error.name === "NotSupportedError") return plain();
         });
     };
 });
+
+EM_JS(int, jasper_pointer_lock_exists, (), {
+    return Module.canvas && Module.canvas.requestPointerLock ? 1 : 0;
+});
+
+// Whether a captured mouse of this page is locked sooner or later. A phone's browser may have no lock, and an
+// iframe of a page that does not allow it (sandbox without allow-pointer-lock) only learns so when it asks.
+// A browser that locked once does it again: what it refuses then is a click too soon after Esc
+static bool canLockPointer(){
+    static const bool exists = jasper_pointer_lock_exists() != 0;
+    return exists && (pointerLockGranted || !pointerLockRefused);
+}
 
 void JasperEngineWeb::setMouseMode(jasperengine::MouseMode mode){
     if (mode == jasperengine::MouseMode::CAPTURED){
@@ -1702,6 +1725,10 @@ EM_BOOL JasperEngineWeb::mouse_callback(int eventType, const EmscriptenMouseEven
 
     const int modifiers = webMouseModifiers(e);
 
+    // a captured mouse looks around once it is locked: the free pointer before the first click and after Esc
+    // points at things, and where it comes back is no movement. Without a lock to come it is the only look there is
+    if (!mouseLocked && jasperengine::Engine::getMouseMode() == jasperengine::MouseMode::CAPTURED && canLockPointer())
+        jasperengine::Input::resetMouseMovement();
     jasperengine::Engine::systemMouseMove((float)mousePosX, (float)mousePosY, modifiers);
     // a capture the browser ended (Esc, the tab hidden) locks again at the next click
     if (eventType == EMSCRIPTEN_EVENT_MOUSEDOWN && !mouseLocked &&
@@ -1752,7 +1779,13 @@ EM_BOOL JasperEngineWeb::window_mouseup_callback(int eventType, const Emscripten
 
 // Input::getPointerLockState: PENDING from setMouseMode(CAPTURED) until the browser locks
 EM_BOOL JasperEngineWeb::pointerlock_callback(int eventType, const EmscriptenPointerlockChangeEvent* e, void* userData) {
+    if (e->isActive) pointerLockGranted = true;
     jasperengine::Engine::systemPointerLockChanged(e->isActive);
+    return 0;
+}
+
+EM_BOOL JasperEngineWeb::pointerlock_error_callback(int eventType, const void* reserved, void* userData) {
+    pointerLockRefused = true;
     return 0;
 }
 

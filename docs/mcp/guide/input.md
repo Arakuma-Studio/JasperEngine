@@ -124,14 +124,16 @@ end
 
 ## Pointer lock
 
-`Engine.mouseMode = MouseMode.CAPTURED` locks the pointer for mouse-look. Desktop players lock
-at once (`POINTER_LOCKED`). A browser locks only after a click or key press: the state is
-`POINTER_PENDING` until then (and again after Esc, until the next click). In the editor the
-pointer is locked while the Game view has the focus. Esc in the focused Game view during Play is
-the game's key (`Input.getKeyDown(Input.KEY_ESCAPE)`, a pause menu) and the view keeps the focus, as
-in Unity. Losing the window focus (or an app pause)
-releases every held key, button and gamepad button (their `getKeyUp` fires), cancels the fingers
-and makes a lock `POINTER_PENDING`.
+`Engine.mouseMode = MouseMode.CAPTURED` locks the pointer for mouse-look. Desktop players lock at
+once (`POINTER_LOCKED`). A browser locks only after a click or key press: the state is
+`POINTER_PENDING` until then (and again after Esc, until the next click), and `getMouseDelta()` is
+0 while it is pending. A browser that cannot lock (no Pointer Lock API, or an iframe without
+`allow-pointer-lock`) stays pending, and the free pointer's movement over the canvas counts there.
+In the editor the pointer is locked while the Game view has the focus. Esc in the focused Game
+view during Play is the game's key (`Input.getKeyDown(Input.KEY_ESCAPE)`, a pause menu) and the
+view keeps the focus, as in Unity. Losing the window focus (or an app pause) releases every held
+key, button and gamepad button (their `getKeyUp` fires), cancels the fingers and makes a lock
+`POINTER_PENDING`.
 
 `MouseMode.CONFINED` keeps the pointer visible and inside the window on Windows, Linux and macOS
 (edge scrolling). A browser cannot: there it moves freely and the Console warns once. For the web use

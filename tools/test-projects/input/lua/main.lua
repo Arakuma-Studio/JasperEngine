@@ -29,6 +29,20 @@ Engine.onUpdate:add("gate", function()
     if Input.getTouchCount() >= 2 then once("[gate] two touches in a frame") end
 end)
 
+-- how far the mouse turned a look since the last L, each count with its number (the web-mouse-look gates);
+-- R switches Mouse Delta to Raw
+local look = 0
+local looks = 0
+Engine.onUpdate:add("look", function()
+    look = look + Input.getMouseDelta().x
+    if Input.getKeyDown(Input.KEY_L) then
+        looks = looks + 1
+        Log.print("[gate] look " .. looks .. ": " .. math.floor(look + 0.5))
+        look = 0
+    end
+    if Input.getKeyDown(Input.KEY_R) then Input.rawMouseDelta = true end
+end)
+
 -- the app's lifecycle as the game hears it (the emulator's --notify-leave counts these)
 Engine.onPause:add("gate", function() Log.print("[gate] app paused") end)
 Engine.onResume:add("gate", function() Log.print("[gate] app resumed") end)

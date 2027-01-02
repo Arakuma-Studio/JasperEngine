@@ -1,0 +1,34 @@
+{
+  "description": "tools/test-projects/input (WEB_PROJECT=input tools/build.sh web): a captured mouse turns the look only while the browser has it locked. Moves of the free pointer over the canvas count nothing before the first click (look 1) and after the browser ended the lock, as Esc does (looks 4 and 5); ten moves of 100 CSS pixels count in full while it is locked, before and after that (looks 3 and 7), by the canvas's scale with Canvas Units and as they are with Raw (look 8). Looks 2 and 6 hold what Chrome's synthetic click itself moves and are not checked. No pixel check: the scene is empty.",
+  "project": "input",
+  "isolated": true,
+  "keys": [
+    {"run": "(() => { const c = document.querySelector('canvas'), r = c.getBoundingClientRect(); for (const x of [50, 150, 250]) c.dispatchEvent(new MouseEvent('mousemove', {clientX: r.left + x, clientY: r.top + 50, bubbles: true})); })()"},
+    {"code": "KeyL", "key": "l", "key_code": 76},
+    {"click": true},
+    {"code": "KeyL", "key": "l", "key_code": 76},
+    {"run": "(() => { const c = document.querySelector('canvas'); for (let i = 0; i < 10; i++) c.dispatchEvent(new MouseEvent('mousemove', {clientX: 300, clientY: 50, movementX: 100, bubbles: true})); })()"},
+    {"code": "KeyL", "key": "l", "key_code": 76},
+    {"run": "document.exitPointerLock()"},
+    {"code": "KeyL", "key": "l", "key_code": 76},
+    {"run": "(() => { const c = document.querySelector('canvas'), r = c.getBoundingClientRect(); for (const x of [50, 150, 250]) c.dispatchEvent(new MouseEvent('mousemove', {clientX: r.left + x, clientY: r.top + 50, bubbles: true})); })()"},
+    {"code": "KeyL", "key": "l", "key_code": 76},
+    {"click": true},
+    {"code": "KeyL", "key": "l", "key_code": 76},
+    {"run": "(() => { const c = document.querySelector('canvas'); for (let i = 0; i < 10; i++) c.dispatchEvent(new MouseEvent('mousemove', {clientX: 300, clientY: 50, movementX: 100, bubbles: true})); })()"},
+    {"code": "KeyL", "key": "l", "key_code": 76},
+    {"code": "KeyR", "key": "r", "key_code": 82},
+    {"run": "(() => { const c = document.querySelector('canvas'); for (let i = 0; i < 10; i++) c.dispatchEvent(new MouseEvent('mousemove', {clientX: 300, clientY: 50, movementX: 100, bubbles: true})); })()"},
+    {"code": "KeyL", "key": "l", "key_code": 76}
+  ],
+  "console": [
+    {"text": "[gate] look 1: 0", "level": "log"},
+    {"text": "[gate] pointer locked", "level": "log"},
+    {"text": "[gate] look 3: 1042", "level": "log"},
+    {"text": "[gate] look 4: 0", "level": "log"},
+    {"text": "[gate] look 5: 0", "level": "log"},
+    {"text": "[gate] look 7: 1042", "level": "log"},
+    {"text": "[gate] look 8: 1000", "level": "log"}
+  ],
+  "ordered": true
+}
