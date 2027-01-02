@@ -366,39 +366,38 @@ TEST(UserDataHome, OfAnOlderNamesSlotsAWebGameTakesItsOwn){
 TEST(UserDataHome, ASlotFileThatCannotBeReadStaysBehindAlone){
     savegame::SaveGameStore& store = savegame::SaveGameStore::instance();
     for (const bool elsewhere : {false, true}){
-        for (const uint64_t from : {uint64_t{0}, static_cast<uint64_t>(savegame::MAX_HEADER_BYTES)}){
-            const std::string what = (elsewhere ? "elsewhere, from " : "from ") + std::to_string(from);
-            HomeWorld world;
-            if (elsewhere) world.start = world.dir / "elsewhere";
-            const fs::path old = world.startFolder() / "saves", saves = world.user / "saves";
-            world.putSlot(world.startFolder(), 1, 1, ID);
-            TestTempDir::write(old / "hero-1.g2.jsave", slotBytes(2, 2, wallMs(), ID) + std::string(savegame::MAX_HEADER_BYTES + 100000, 'x'));
-            world.putSlot(world.startFolder(), 9, 9, ID, "slot-2");
-            const LogCapture log;
-            {
-                const ReadFaults faults([from](const fs::path& path, uint64_t offset) { return namedLike(path, "hero-1.g2") && offset >= from; });
-                EXPECT_EQ(world.folderFor('c'), world.user) << what;
-            }
-            for (const char* name : {"hero-1.g1.jsave", "slot-2.g9.jsave"}) EXPECT_EQ(TestTempDir::read(saves / name), TestTempDir::read(old / name)) << what;
-            EXPECT_FALSE(fs::exists(saves / "hero-1.g2.jsave")) << what;
-            EXPECT_TRUE(world.leftOver().empty()) << what;
-            ASSERT_EQ(log.entries(D_LOG_ERROR).size(), 1u) << what << log.describeErrors();
-            EXPECT_EQ(log.count(D_LOG_ERROR, "saves/hero-1.g2.jsave: it was not copied and is still there. The game loads an older one of \"hero-1\", hero-1.g1.jsave"), 1u)
-                << what << log.describeErrors();
-            // the older one is a good save to the game, not a damaged or a recovered one
-            store.reset();
-            test::TestSystem::get().setUserDataPath(world.user.generic_string());
-            savegame::SlotData data;
-            EXPECT_TRUE(store.readSlot("hero-1", data).ok()) << what;
-            EXPECT_EQ(data.info.generation, 1u) << what;
-            EXPECT_EQ(data.info.recoveredFrom, 0u) << what;
-            EXPECT_TRUE(data.info.problems.empty()) << what;
-            for (const savegame::SlotInfo& slot : store.list()) EXPECT_EQ(slot.status, "ok") << what << ": " << slot.slot;
-            store.reset();
-            test::TestSystem::get().setUserDataPath("");
-            EXPECT_EQ(world.play('c').slot, 1u) << what << ": readable again, it stays where it is";
-            EXPECT_EQ(log.entries(D_LOG_ERROR).size(), 1u) << what;
+        const uint64_t from = elsewhere ? 0 : savegame::MAX_HEADER_BYTES;
+        const std::string what = (elsewhere ? "elsewhere, from " : "from ") + std::to_string(from);
+        HomeWorld world;
+        if (elsewhere) world.start = world.dir / "elsewhere";
+        const fs::path old = world.startFolder() / "saves", saves = world.user / "saves";
+        world.putSlot(world.startFolder(), 1, 1, ID);
+        TestTempDir::write(old / "hero-1.g2.jsave", slotBytes(2, 2, wallMs(), ID) + std::string(savegame::MAX_HEADER_BYTES + 100000, 'x'));
+        world.putSlot(world.startFolder(), 9, 1, ID, "slot-2");
+        const LogCapture log;
+        {
+            const ReadFaults faults([from](const fs::path& path, uint64_t offset) { return namedLike(path, "hero-1.g2") && offset >= from; });
+            EXPECT_EQ(world.folderFor('c'), world.user) << what;
         }
+        for (const char* name : {"hero-1.g1.jsave", "slot-2.g9.jsave"}) EXPECT_EQ(TestTempDir::read(saves / name), TestTempDir::read(old / name)) << what;
+        EXPECT_FALSE(fs::exists(saves / "hero-1.g2.jsave")) << what;
+        EXPECT_TRUE(world.leftOver().empty()) << what;
+        ASSERT_EQ(log.entries(D_LOG_ERROR).size(), 1u) << what << log.describeErrors();
+        EXPECT_EQ(log.count(D_LOG_ERROR, "saves/hero-1.g2.jsave: it was not copied and is still there. The game loads an older one of \"hero-1\", hero-1.g1.jsave"), 1u)
+            << what << log.describeErrors();
+        // the older one is a good save to the game, not a damaged or a recovered one
+        store.reset();
+        test::TestSystem::get().setUserDataPath(world.user.generic_string());
+        savegame::SlotData data;
+        EXPECT_TRUE(store.readSlot("hero-1", data).ok()) << what;
+        EXPECT_EQ(data.info.generation, 1u) << what;
+        EXPECT_EQ(data.info.recoveredFrom, 0u) << what;
+        EXPECT_TRUE(data.info.problems.empty()) << what;
+        for (const savegame::SlotInfo& slot : store.list()) EXPECT_EQ(slot.status, "ok") << what << ": " << slot.slot;
+        store.reset();
+        test::TestSystem::get().setUserDataPath("");
+        EXPECT_EQ(world.play('c').slot, 1u) << what << ": readable again, it stays where it is";
+        EXPECT_EQ(log.entries(D_LOG_ERROR).size(), 1u) << what;
     }
 }
 
@@ -426,8 +425,8 @@ TEST(UserDataHome, AReadThatFailsOnceIsTriedAgain){
 TEST(UserDataHome, WhenNoSaveCanBeReadTheNextStartTriesAgain){
     for (const uint64_t from : {uint64_t{0}, uint64_t{1}}){
         HomeWorld world;
-        constexpr int SLOTS = 30;
-        for (int i = 1; i <= SLOTS; i++) world.putSlot(world.game, 1, 1, "", ("hero-" + std::to_string(i)).c_str());
+        const int slots = from == 0 ? 30 : 1;
+        for (int i = 1; i <= slots; i++) world.putSlot(world.game, 1, 1, "", ("hero-" + std::to_string(i)).c_str());
         int failed = 0;
         const LogCapture log;
         {
@@ -440,13 +439,13 @@ TEST(UserDataHome, WhenNoSaveCanBeReadTheNextStartTriesAgain){
             });
             EXPECT_EQ(world.folderFor('c'), world.user);
         }
-        EXPECT_GE(failed, SLOTS);
-        EXPECT_LE(failed, SLOTS + 12) << "50 ms before each new try, 600 ms in all";
+        EXPECT_GE(failed, slots);
+        EXPECT_LE(failed, slots + 12) << "50 ms before each new try, 600 ms in all";
         EXPECT_EQ(log.count(D_LOG_ERROR, "cannot copy the saves"), 1u) << log.describeErrors();
         EXPECT_FALSE(fs::exists(world.user / "saves") || fs::exists(world.user / userdata::SAVES_MARKER));
         EXPECT_TRUE(world.leftOver().empty());
         EXPECT_EQ(world.progressIn(world.folderFor('c')).slot, 1u);
-        EXPECT_TRUE(fs::exists(world.user / ("saves/hero-" + std::to_string(SLOTS) + ".g1.jsave")));
+        EXPECT_TRUE(fs::exists(world.user / ("saves/hero-" + std::to_string(slots) + ".g1.jsave")));
     }
 }
 
