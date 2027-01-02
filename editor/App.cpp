@@ -4877,8 +4877,20 @@ void editor::App::beforeFrame() {
         return;
     }
     processProjectChange();
+    attachImportQueues();
     // a layout applies between frames: a preset picked, or a project that opened (S25 R17)
     layouts.beforeFrame();
+}
+
+// Before the frame that runs a call and draws the scene it opens: without its queue a model loads at its
+// source's size (MeshSystem::setModelCookGate), and an imported sprite or a cooked texture does not resolve
+void editor::App::attachImportQueues() {
+    if (projectLoading || project.getProjectPath().empty()) return;
+    // texture cooks (S14 R8), model cooks (S53 R13), .aseprite imports (S44) and Sprite Atlas builds (S45)
+    TextureCookQueue::get().attach(&project);
+    ModelCookQueue::get().attach(&project);
+    pixelart::aseprite::AsepriteImporter::get().attach(&project);
+    sprite::SpriteAtlasBuilder::get().attach(&project);
 }
 
 void editor::App::processProjectChange() {
@@ -4925,23 +4937,14 @@ void editor::App::pollExternalChanges(){
     wake = htmlui::HtmlUiAutoImport::get().update(&project) || wake;
     // the asset database's walk a watcher batch started (S04 refresh, no poll)
     project.updateAssetScan();
-    // texture cooks (S14 R8): planned and cooked on the Background lane, swapped in here
-    if (!projectLoading && !project.getProjectPath().empty()) {
-        TextureCookQueue& cooks = TextureCookQueue::get();
-        if (cooks.getProject() != &project) cooks.attach(&project);
-        wake = cooks.update() || wake;
-        // and model cooks (S53 R13): cooked on the Background lane, the models showing them reloaded here
-        ModelCookQueue& models = ModelCookQueue::get();
-        if (models.getProject() != &project) models.attach(&project);
-        wake = models.update() || wake;
-        // .aseprite imports (S44): run on the Background lane, swapped in here
-        pixelart::aseprite::AsepriteImporter& imports = pixelart::aseprite::AsepriteImporter::get();
-        if (imports.getProject() != &project) imports.attach(&project);
-        wake = imports.update() || wake;
-        // Sprite Atlas builds (S45): packed on the Background lane, swapped in here
-        sprite::SpriteAtlasBuilder& atlases = sprite::SpriteAtlasBuilder::get();
-        if (atlases.getProject() != &project) atlases.attach(&project);
-        wake = atlases.update() || wake;
+    // what the import queues (attachImportQueues) cook and build on the Background lane starts and is swapped in here.
+    // Not in the frame that applies a layout: the calls held back in it (processMainThreadTasks) run before this work
+    // starts, as without a layout (the models of a scene one opens import as one batch)
+    if (!projectLoading && !layouts.isApplying() && !project.getProjectPath().empty()) {
+        wake = TextureCookQueue::get().update() || wake;
+        wake = ModelCookQueue::get().update() || wake;
+        wake = pixelart::aseprite::AsepriteImporter::get().update() || wake;
+        wake = sprite::SpriteAtlasBuilder::get().update() || wake;
     }
 
     const auto now = std::chrono::steady_clock::now();
@@ -7704,6 +7707,12 @@ void editor::App::cancelSaveDialogs() {
 
 void editor::App::processMainThreadTasks() {
     if (projectLoading) return;
+    // a layout (a project's as it opens) is applied later in this frame: a call that opens a panel waits for it.
+    // One frame, not until it is applied: a frame that shows no panels (the Project Hub) never holds them back
+    if (layouts.takeFrameBeforeApply()) {
+        requestRedraw();
+        return;
+    }
     // the assets that arrived while the editor was closed are imported first, a few per frame with
     // the bar saying so: what runs here next (an MCP call too) sees them imported, as after a load
     if (!project.applyOpenAssetChanges(OPEN_IMPORT_FRAME_MS)) {

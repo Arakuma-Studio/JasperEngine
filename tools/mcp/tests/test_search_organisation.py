@@ -175,6 +175,14 @@ async def test_palette_lists_every_window(ed: Editor):
     ed.check_in("panel:Recorder", keys, "the Recorder's command opens and focuses it, as every window's")
 
 
+async def test_the_first_call_keeps_the_panel_it_opens(ed: Editor):
+    """The project's layout is applied as it opens: before the first call, not after it. An editor of its own, as
+    any call before it (a status too) hides the order"""
+    async with Editor(create=True) as fresh:
+        await fresh.call("run_command", id="window.audioMixer")
+        fresh.check_eq((await wait_frames(fresh, 3))["windows"]["open"].get("Audio Mixer"), True, "the Audio Mixer stays open")
+
+
 async def test_layout_presets_record_the_audio_mixer(ed: Editor):
     """BF23 F20: the Audio Mixer's visibility is in a preset like any other panel's"""
     await ed.call("run_command", id="window.audioMixer")

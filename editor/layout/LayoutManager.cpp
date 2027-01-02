@@ -246,19 +246,25 @@ void LayoutManager::beforeFrame() {
     ImGuiContext* context = ImGui::GetCurrentContext();
     if (!context) return;
     if (pendingBuiltin) {
-        postApply = true;
+        postApply = frameBeforeApply = true;
         postBuiltin = pendingName;
         active = pendingName;
         return;
     }
     ImGui::ClearIniSettings();
     ImGui::LoadIniSettingsFromMemory(pendingPreset.ini.data(), pendingPreset.ini.size());
-    postApply = true;
+    postApply = frameBeforeApply = true;
     postBuiltin.clear();
     postSeed = pendingSeed;
     pendingSeed = false;
     postPreset = pendingPreset;
     active = pendingName;
+}
+
+bool LayoutManager::takeFrameBeforeApply() {
+    const bool take = postApply && frameBeforeApply;
+    frameBeforeApply = false;
+    return take;
 }
 
 void LayoutManager::inFrame() {
