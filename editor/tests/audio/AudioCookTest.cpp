@@ -19,6 +19,7 @@
 #include "Stream.h"
 #include "Workspace.h"
 #include "htmlui/compat/Hash.h"
+#include "io/watch/SharedFileReader.h"
 #include "model/ModelCookCache.h"
 #include "settings/SettingsRegistry.h"
 #include "support/TestTempDir.h"
@@ -595,6 +596,39 @@ TEST(AudioCook, TheSecondExportEncodesNothing) {
     // The first clip was already encoding when cancelled. Later clips never started.
     for (const AudioCookItem& item : after) EXPECT_FALSE(item.cacheHit) << item.clip;
     EXPECT_GE(AudioCookBatch::encodeCount() - encodesNow, 1u);
+}
+
+// A disk error while a clip is read for its cook: its first part is not cooked, and the cache holds nothing of it
+TEST(AudioCook, AClipThatIsNotReadWholeIsNotCooked) {
+    jasperengine::test::TestTempDir temp("audio-cook-unreadable");
+    const std::string bytes = wavOf(effect(1, 22050, 20000, 1u), 22050);
+    jasperengine::test::TestTempDir::write(temp / "clip.wav", bytes);
+    AudioCookItem item;
+    item.clip = "clip.wav";
+    item.source = temp / "clip.wav";
+    item.baseline = bytes;
+    item.options = vorbis(40);
+    item.options.baselineBytes = bytes.size();
+    ModelCookCache cache;
+    cache.open(temp / "cache", 1ull << 30);
+
+    // the hash for the cache's key reads it first, and well
+    int reads = 0;
+    setReadFaultInjector([&reads](const std::filesystem::path& path, uint64_t offset) {
+        if (path.filename() != "clip.wav") return false;
+        if (offset == 0) reads++;
+        return reads > 1;
+    });
+    std::vector<AudioCookItem> first = {item};
+    AudioCookBatch::run(cache, first, 1, {}, {});
+    setReadFaultInjector(nullptr);
+    EXPECT_FALSE(first[0].result.cooked);
+    EXPECT_EQ(first[0].result.kept, "cannot be read whole");
+
+    std::vector<AudioCookItem> second = {item};
+    AudioCookBatch::run(cache, second, 1, {}, {});
+    EXPECT_FALSE(second[0].cacheHit);
+    EXPECT_TRUE(second[0].result.cooked) << second[0].result.kept;
 }
 
 // ---- settings: the clip's keys, the project's defaults

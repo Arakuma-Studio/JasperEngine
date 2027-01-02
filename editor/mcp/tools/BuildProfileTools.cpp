@@ -18,10 +18,10 @@
 #include "util/FileUtils.h"
 #include "util/AssetDatabase.h"
 #include "command/CommandHistory.h"
+#include "command/StepFiles.h"
 
 #include <cctype>
 #include <filesystem>
-#include <fstream>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -34,15 +34,6 @@ namespace {
 
 namespace fs = std::filesystem;
 using namespace schema;
-
-std::optional<std::string> profileFileText(const fs::path& file) {
-    std::error_code ec;
-    if (!fs::is_regular_file(file, ec)) return std::nullopt;
-    std::ifstream stream(file, std::ios::binary);
-    std::ostringstream text;
-    text << stream.rdbuf();
-    return text.str();
-}
 
 bool isGuidText(const std::string& text) {
     if (text.size() != 32) return false;
@@ -333,7 +324,12 @@ void editBuildProfileTool(const CallPtr& call) {
     }
 
     if (action == "delete") {
-        std::vector<EditBuildProfileCmd::FileChange> changes = {{entry->file, profileFileText(entry->file), std::nullopt}};
+        std::optional<std::string> text;
+        if (!readStepText(entry->file, text, error)) {
+            call->fail(error + ".");
+            return;
+        }
+        std::vector<EditBuildProfileCmd::FileChange> changes = {{entry->file, text, std::nullopt}};
         Json files;
         if (dryRun) {
             call->ok("Would delete Build Profile '" + entry->name + "'.", Json{{"dry_run", true}});
@@ -361,7 +357,11 @@ void editBuildProfileTool(const CallPtr& call) {
         }
         const fs::path target = BuildProfileFile::pathOf(projectPath, newName);
         std::vector<EditBuildProfileCmd::FileChange> changes;
-        const std::optional<std::string> text = profileFileText(entry->file);
+        std::optional<std::string> text;
+        if (!readStepText(entry->file, text, error)) {
+            call->fail(error + ".");
+            return;
+        }
         if (action == "rename") {
             changes.push_back({entry->file, text, std::nullopt});
             changes.push_back({target, std::nullopt, text});
@@ -377,7 +377,14 @@ void editBuildProfileTool(const CallPtr& call) {
                         renamed = true;
                     }
                 }
-                if (renamed) changes.push_back({publishingFile, profileFileText(publishingFile), publishing.toJson()});
+                if (renamed) {
+                    std::optional<std::string> before;
+                    if (!readStepText(publishingFile, before, error)) {
+                        call->fail(error + ".");
+                        return;
+                    }
+                    changes.push_back({publishingFile, before, publishing.toJson()});
+                }
             }
         } else {
             changes.push_back({target, std::nullopt, text});
@@ -426,9 +433,14 @@ void editBuildProfileTool(const CallPtr& call) {
         call->fail("Build Profile '" + profile.name + "' not saved: " + findingsText(findings) + ".", Json{{"findings", findings}});
         return;
     }
+    std::optional<std::string> before;
+    if (entry && !readStepText(file, before, error)) {
+        call->fail(error + ".");
+        return;
+    }
     Json files;
     const std::string step = std::string(entry ? "Edit" : "Create") + " Build Profile '" + profile.name + "'";
-    if (!commit(project, step, {{file, entry ? profileFileText(file) : std::nullopt, text}}, files, error)) {
+    if (!commit(project, step, {{file, before, text}}, files, error)) {
         call->fail(error + ".");
         return;
     }

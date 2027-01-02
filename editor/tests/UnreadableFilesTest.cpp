@@ -12,8 +12,11 @@
 #include "command/type/SaveSlotCmd.h"
 #include "command/type/WriteFilesCmd.h"
 #include "cook/JPakWriter.h"
+#include "htmlui/HtmlUiImportMaintenance.h"
+#include "htmlui/ImportManifestWriter.h"
 #include "io/watch/SharedFileReader.h"
 #include "jobs/JobSystem.h"
+#include "mcp/tools/SpriteNormalsSheetWrite.h"
 #include "save/SaveGameStore.h"
 #include "util/SafeWrite.h"
 #include "util/ZipArchive.h"
@@ -62,6 +65,14 @@ namespace {
         const std::string chunks = littleEndian(static_cast<uint32_t>(json.size())) + "JSON" + json +
                                    littleEndian(static_cast<uint32_t>(LENGTH)) + std::string("BIN\0", 4) + std::string(LENGTH, '\x07');
         return "glTF" + littleEndian(2) + littleEndian(static_cast<uint32_t>(12 + chunks.size())) + chunks;
+    }
+
+    jasperengine::htmlui::compat::ImportEntry htmluiImport(const std::string& name) {
+        jasperengine::htmlui::compat::ImportEntry entry;
+        entry.url = "https://images.example.com/" + name;
+        entry.kind = "image";
+        entry.path = "htmlui-imports/images/" + name;
+        return entry;
     }
 
     struct Row {
@@ -116,6 +127,16 @@ namespace {
                  return package.open(out / "game.apk", error) && package.addFile("lib/arm64-v8a/libgame.so", root / "lib/libgame.so", true, error) &&
                         package.finish(error);
              }},
+            {"a new contact sheet over the old one", "sheet.png", std::string(LENGTH, 'o'),
+             [](const fs::path& root) {
+                 mcp::SheetWrite sheet;
+                 std::string error;
+                 if (!sheet.write(root, root / "sheet.png", {1, 2, 3}, error)) return false;
+                 sheet.commit();
+                 return true;
+             }},
+            {"the HTML UI imports get another entry", "htmlui-imports/manifest.json", "{\"version\": 1, \"entries\": []}" + std::string(LENGTH, '\n'),
+             [](const fs::path& root) { return editor::htmlui::ImportManifestWriter(root).add({htmluiImport("b.png")}); }},
             // (cut at a line's end it still parses, as a shorter list)
             {"the public bundle keys", "EditorSettings/BundleSigning.yaml", "formatVersion: 1\n" + std::string(LENGTH, '\n') + "future: 1\n",
              [](const fs::path& root) {
@@ -152,6 +173,29 @@ TEST(UnreadableFiles, AFailedReadChangesNoFile) {
         EXPECT_FALSE(run(row, bad.path(), true)) << row.what;
         EXPECT_TRUE(filesIn(bad.path()) == before) << row.what;
     }
+}
+
+// A page that cannot be read whole may use any of the imports, and this deletion has no undo
+TEST(UnreadableFiles, RemoveUnusedDeletesNothingWhenAPageIsNotRead) {
+    const TestTempDir dir("unreadable-files");
+    editor::htmlui::ImportTarget target;
+    target.projectRoot = target.assetsDir = dir.path();
+    ASSERT_TRUE(editor::htmlui::ImportManifestWriter(dir.path()).add({htmluiImport("used.png"), htmluiImport("unused.png")}));
+    TestTempDir::write(dir / "htmlui-imports/images/used.png", "u");
+    TestTempDir::write(dir / "htmlui-imports/images/unused.png", "n");
+    TestTempDir::write(dir / "page.html", "<html><body>" + std::string(LENGTH, '\n') + "<img src=\"https://images.example.com/used.png\"></body></html>");
+    const auto before = filesIn(dir.path());
+
+    setReadFaultInjector([](const fs::path& path, uint64_t offset) { return path.filename() == "page.html" && offset == kFaultChunkSize; });
+    editor::htmlui::RemoveUnusedResult result = editor::htmlui::removeUnusedImports(target);
+    setReadFaultInjector(nullptr);
+    EXPECT_NE(result.error.find("page.html"), std::string::npos) << result.error;
+    EXPECT_TRUE(result.removedUrls.empty());
+    EXPECT_TRUE(filesIn(dir.path()) == before);
+
+    result = editor::htmlui::removeUnusedImports(target);
+    EXPECT_EQ(result.error, "");
+    EXPECT_EQ(result.deletedFiles, std::vector<std::string>{"htmlui-imports/images/unused.png"});
 }
 
 // The project's own lines below the editor's block of .gitignore are kept when the block is brought up to date

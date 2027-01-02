@@ -22,7 +22,8 @@ namespace jasperengine::editor::htmlui {
     std::vector<RemoteResourceState> remoteResourceStates(const ImportTarget& target, const std::string& documentPath);
 
     // Every .html/.htm/.css/.rml/.rcss file of the assets (hidden and build directories skipped), asset-relative
-    std::vector<std::string> findProjectDocuments(const ImportTarget& target);
+    // (`error`: a folder that could not be listed to its end)
+    std::vector<std::string> findProjectDocuments(const ImportTarget& target, std::string* error = nullptr);
 
     struct RemoveUnusedResult {
         std::vector<std::string> removedUrls;     // manifest entries removed
@@ -34,7 +35,8 @@ namespace jasperengine::editor::htmlui {
     // document references (directly, or through the files of an entry that is referenced, like
     // the Google Fonts CSS an imported stylesheet @imports) and deletes their files (a file
     // another kept entry lists stays). References are what compat collects plus, to never
-    // delete something a document still uses, the phase-1 scanner's remote references.
+    // delete something a document still uses, the phase-1 scanner's remote references. A document that
+    // can't be read whole may use any of them: nothing is removed, and `error` names it.
     RemoveUnusedResult removeUnusedImports(const ImportTarget& target);
 
 }
