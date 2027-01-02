@@ -327,6 +327,50 @@ TEST_F(UIDocumentReloadTest, SettleWindowReloadsABatchOfWritesOnce){
     EXPECT_EQ(errors(), 0u);
 }
 
+// What a reload restores sends events to the listeners it moved to the new document: one scroll event for both axes, and a
+// listener may destroy what it restores
+TEST_F(UIDocumentReloadTest, AListenerDestroysWhatTheReloadRestores){
+    const std::string wide = "    <div id=\"holder\"><div id=\"wide\" style=\"width: 100px; height: 50px; overflow: auto;\">"
+                             "<div style=\"width: 500px; height: 500px;\"></div></div></div>\n";
+    enum class Action { Nothing, Clear, Load };
+    for (const std::string event : {"scroll", "change", "focus"}){
+        for (const Action action : {Action::Nothing, Action::Clear, Action::Load}){
+            SCOPED_TRACE(event + ", action " + std::to_string((int)action));
+            write("reload.rml", reloadHtml(wide));
+            SceneFixture fixture;
+            Scene& scene = fixture.getScene();
+            UIDocument document = fixture.addDocument(path("reload.rml"));
+            updateDocuments(scene);
+            ASSERT_TRUE(document.isLoaded());
+            document.getElementById("wide").scrollTo(30, 40);
+            document.getElementById("agree").setChecked(true);
+            document.getElementById("name").focus();
+            updateDocuments(scene);
+
+            int calls = 0;
+            const char* const target = event == "scroll" ? "wide" : (event == "change" ? "agree" : "name");
+            document.getElementById(target).addEventListener(event, [&](UIEvent&){
+                if (++calls > 1)
+                    return;
+                if (action == Action::Clear)
+                    document.getBody().setInnerHTML("");
+                else if (action == Action::Load)
+                    document.load(path("reload.rml"));
+            });
+            document.reload(UIReloadMode::REBUILD);
+            EXPECT_EQ(calls, 1);
+            updateDocuments(scene);
+            EXPECT_TRUE(document.isLoaded());
+            EXPECT_EQ(document.getElementById(target).isValid(), action != Action::Clear);
+            if (action == Action::Nothing){
+                EXPECT_FLOAT_EQ(document.getElementById("wide").getScrollLeft(), 30.0f);
+                EXPECT_FLOAT_EQ(document.getElementById("wide").getScrollTop(), 40.0f);
+            }
+            updateDocuments(scene);
+        }
+    }
+}
+
 TEST_F(UIDocumentReloadTest, DocumentChangeKeepsScrollFocusAndValues){
     SceneFixture fixture;
     Scene& scene = fixture.getScene();

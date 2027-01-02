@@ -153,6 +153,7 @@ std::string editor::Project::Impl::shaderListContext() const {
     text += PlayerRuntimes::editorVersion() + '\n';
     addFileStamp(text, FileUtils::pathToGenericUtf8(FileUtils::getExecutablePath()), FileUtils::getExecutablePath());
     text += std::to_string(static_cast<int>(facade().settings().getMobilePbrTier())) + '\n';
+    text += std::to_string(static_cast<int>(facade().settings().getLightMode())) + '\n';
     // Closed scenes must be reconsidered when the project's tier caps, effect switches
     // or thermal response change, even if neither the scene nor a script was edited.
     text += facade().settings().getDeviceSettings().toJson() + '\n';
@@ -564,6 +565,15 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
     // (a scene saved while its lights were all directional holds the 'Dlo' variants alone)
     ShaderVariantCollector::addDirectionalOnlyTwins(keys);
     ShaderVariantCollector::addShadowTierTwins(keys);
+    // a scene of Quality Auto lists the High filters' variants for any platform of High: no backend's build
+    // has them when there is none (an export leaves them out per backend, Exporter::buildAndSaveShaders)
+    if (std::none_of(std::begin(impl->shadowTiers), std::end(impl->shadowTiers), ShadowTiers::usesHighFilters) && !buildAsksForHighShadows()) {
+        const auto isHigh = [](const ShaderKey& key) {
+            return ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && (key.properties & ShaderPool::getShadowsHQProperty());
+        };
+        std::erase_if(keys, isHigh);
+        if (onlyPlayed) std::erase_if(*onlyPlayed, isHigh);
+    }
     // a deleted fork's variants the additions or the warm-up list still name
     dropDeadForkKeys(keys, deadForks);
     if (onlyPlayed) dropDeadForkKeys(*onlyPlayed);

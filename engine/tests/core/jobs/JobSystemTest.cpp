@@ -741,6 +741,42 @@ TEST(JobsMain, PostToMainRunsOnDrain){
     EXPECT_EQ(ran.load(), 1);
 }
 
+// Play stop: a script's posts go without running, the engine's stay; also when a drained callback ends the game
+TEST(JobsMain, DropGamePostsKeepsTheEnginesOwn){
+    std::string ran;
+    auto owned = std::make_shared<int>(0);
+    postToMain([&ran, owned]{ ran += "game "; });
+    postToMain([&]{ ran += "engine "; }, MainPost::Engine);
+    dropGamePosts();
+    EXPECT_EQ(owned.use_count(), 1) << "what the function captured goes at once";
+    EXPECT_EQ(drainMainQueue(), 1u);
+    EXPECT_EQ(ran, "engine ");
+
+    ran.clear();
+    postToMain([&]{ ran += "stop "; dropGamePosts(); });
+    postToMain([&ran, owned]{ ran += "game "; });
+    postToMain([&]{ ran += "engine "; }, MainPost::Engine);
+    EXPECT_EQ(drainMainQueue(), 2u);
+    EXPECT_EQ(ran, "stop engine ");
+    EXPECT_EQ(owned.use_count(), 1);
+
+    // from a drain inside a callback: the posts the outer drain still holds go too
+    ran.clear();
+    postToMain([&]{
+        postToMain([&]{ ran += "stop "; dropGamePosts(); });
+        EXPECT_EQ(drainMainQueue(), 1u);
+        EXPECT_EQ(owned.use_count(), 1);
+    });
+    postToMain([&ran, owned]{ ran += "game "; });
+    postToMain([&]{ ran += "engine "; }, MainPost::Engine);
+    EXPECT_EQ(drainMainQueue(), 2u);
+    EXPECT_EQ(ran, "stop engine ");
+
+    postToMain([&]{ ran += "engine "; }, MainPost::Engine);
+    clearMainQueue();
+    EXPECT_EQ(mainQueueSize(), 0u);
+}
+
 TEST(JobsMain, IdentityQueries){
     JobSystem system(configFor(2));
     EXPECT_TRUE(isMainThread());

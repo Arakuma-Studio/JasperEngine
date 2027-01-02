@@ -199,10 +199,21 @@ and `-` as `_XX`), so a released game keeps its folder.
 ### The name of a web game's saves
 
 A browser keeps one storage per site, and a site may show several games. Slots are in `/datafs/<name>/saves/` and
-UserSettings in localStorage keys `<name>/<key>`. The first web build stores that name in `project.yaml`
-(`webSaveFolder`), and every later one uses it, prebuilt or compiled: a new project name, identifier, build method or
-desktop Save Folder never moves the players' saves. **Commit the file before you release.** A build machine that
-throws its copy away names it again each time, and after a rename the players start without their saves.
+UserSettings in localStorage keys `<name>/<key>`. `webSaveFolder` in `project.yaml` is that name, and every web build
+uses it, prebuilt or compiled: a new project name, identifier, build method or desktop Save Folder never moves the
+players' saves.
+
+**A project made now** has the name from the start: its own name, eight random digits and `._web`
+(`Box_Quest-1f0c9a7e._web`). By that ending the web game has a place of its own: the files it writes itself
+(`data://progress.json`, downloads, bundles) are in `/datafs/<name>/files/`, and it neither loads nor changes those of
+other games, which leave its place alone. Its scripts see no difference. So two games of one site, whatever they are
+called, never meet. Save Project As and a template give the new project another name. In a folder copied by hand for
+another game, change the digits before its first release, or the two games share everything.
+
+**A project from before that** keeps the places its players' files are in, and all that follows is about it. Its first web build
+stores the name. **Commit the file before you release.** A build machine that throws its copy away names it again each
+time, and after a rename the players start without their saves. If it has no web release yet, you can give it a place of
+its own: write `webSaveFolder: "<name>-<digits>._web"` yourself. After a release that leaves the players' files behind.
 
 - The stored name is the one that build had until then: a prebuilt build the project's name with other characters
   than letters and digits as `_` (`Box_Quest`), a compiled one the identifier, else the project's name with them
@@ -233,7 +244,7 @@ throws its copy away names it again each time, and after a rename the players st
 - A file the game writes itself (`data://progress.json`) is under no name: every version of the game finds it, and so do other games
   of the site. Put the game's name in the path.
 - A compiled web build of a Build Profile whose Save Folder or Identifier is its own (a demo) is another game, as it always was:
-  the name is the profile's Save Folder, else its Identifier, and it looks for no saves of the full game. A prebuilt one shares the full game's saves.
+  the name is the profile's Save Folder, else its Identifier (with `._web` when the project's ends so), and it looks for no saves of the full game. A prebuilt one shares the full game's saves.
 - A project saved with Save Project As, or made from a template of yours, starts without these keys. In a folder copied by hand
   for another game, delete both lines before its first release.
 

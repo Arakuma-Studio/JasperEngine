@@ -185,6 +185,34 @@ async def test_device_tier_settings_with_undo(ed: Editor):
     await ed.check_error("set_project_settings", values={hot[0]: 5}, contains="10 to 100")
     await ed.call("undo", scope="project")
 
+    # which devices get which tier: the project's rules, the first that holds, then the engine's list
+    rules_key = "quality.device_detection.rules"
+    out = await ed.call("get_device_info", test={"gpu": "Adreno (TM) 650", "memory_mb": 3600, "cores": 8})
+    ed.check_eq((out["detected_tier"], out["rule"]), ("medium", "name"), "no rules: the engine's list")
+    ed.check(rules_key in out.get("next", ""), f"where the rules are: {out}")
+    rules = [{"platform": "web", "tier": "medium"}, {"gpu": "adreno 6[0-5]\\d", "memory_to_mb": 4096, "tier": "low"},
+             {"gpu": "650", "tier": "ultra"}, {"platform": "web", "cores_to": 4, "tier": "low"}]
+    await ed.call("set_project_settings", values={rules_key: rules})
+    ed.check_eq((await settings_of(ed, rules_key))[rules_key], rules, "read back as written")
+    out = await ed.call("get_device_info", test={"gpu": "Adreno (TM) 650", "memory_mb": 3600, "cores": 8})
+    ed.check_eq((out["detected_tier"], out["rule"]), ("low", "project"), out["reason"])
+    ed.check("project rule 2" in out["reason"], out["reason"])
+    ed.check_eq([r["rule"] for r in out["rule_problems"]], [4], "rule 1 takes every browser")
+    out = await ed.call("get_device_info", test={"gpu": "Adreno (TM) 650", "memory_mb": 7000})
+    ed.check_eq(out["detected_tier"], "ultra", out["reason"])
+    await ed.check_error("set_project_settings", values={rules_key: [{"tier": "low"}]}, contains="Forced Tier")
+    await ed.check_error("set_project_settings", values={rules_key: [rules[0], {"gpu": "adreno [", "tier": "low"}]}, contains="rule 2")
+    await ed.check_error("set_project_settings", values={rules_key: [{"gpu": "adreno", "ram": 4, "tier": "low"}]}, contains="cannot read")
+    await ed.check_error("get_device_info", test={"gpu": "Adreno", "platform": "any"}, contains="platform")
+    await ed.check_error("get_device_info", test={"gpu": "Adreno", "ram": 4096}, contains="test.ram")
+    await ed.check_error("get_device_info", test={"gpu": "Adreno", "memory_mb": "4 GB"}, contains="whole number")
+    await ed.call("undo", scope="project")
+    ed.check("rules" not in yaml.read_text(), "undone on disk")
+    await ed.call("set_project_settings", values={"quality.device_detection.thresholds.mobile_low_mb": 5000})
+    out = await ed.call("get_device_info", test={"gpu": "Some GPU 9000", "memory_mb": 4096})
+    ed.check_eq((out["detected_tier"], out["rule"]), ("low", "heuristic"), out["reason"])
+    await ed.call("undo", scope="project")
+
     # one resolution on every device, off by default; a scene decides for itself
     fixed = ("quality.fixed_resolution.height", "quality.fixed_resolution.width", "quality.fixed_resolution.filter",
              "quality.thermal_min_render_scale")
@@ -320,6 +348,31 @@ async def test_device_simulation_in_play(ed: Editor):
         await ed.call("play", action="stop")
         await ed.call("set_scene_settings", scene=sid, settings={"fixed_resolution_enabled": False})
         await ed.call("set_project_settings", values={"quality.fixed_resolution.height": 0, "quality.fixed_resolution.filter": "linear"})
+
+
+async def test_platform_defaults(ed: Editor):
+    """get_device_info lists what a simulated platform changes; quality.platform_defaults equal leaves none of the
+    ones the player sees, in one undo step."""
+    key = "quality.platform_defaults"
+    ed.check_eq((await settings_of(ed, key))[key], "equal", "a new project")
+
+    async def differences() -> dict:
+        rows = (await ed.call("get_device_info"))["differences"]
+        return {row["id"]: row for row in rows if row["kind"] not in ("memory", "speed")}
+
+    await ed.call("set_device_simulation", tier="auto", platform="android", thermal_state="device")
+    try:
+        equal = await differences()
+        ed.check(not equal.keys() & {"shadow_quality", "foliage_quality", "particle_budget", "world_collision"}, f"equal: {sorted(equal)}")
+        await ed.call("set_project_settings", values={key: "per_platform"})
+        rows = await differences()
+        ed.check_eq(rows["shadow_quality"]["setting"], "graphics.shadow_tier.android")
+        ed.check("particle_budget" in rows and "world_collision" in rows, f"per platform: {sorted(rows)}")
+        await ed.call("undo", scope="project")
+        ed.check_eq((await settings_of(ed, key))[key], "equal", "one undo step")
+        ed.check_eq(sorted(await differences()), sorted(equal))
+    finally:
+        await ed.call("set_device_simulation", tier="auto", platform="auto", thermal_state="device")
 
 
 async def test_simulated_platform_quality(ed: Editor):

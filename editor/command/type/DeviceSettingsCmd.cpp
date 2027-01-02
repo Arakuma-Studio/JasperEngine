@@ -4,6 +4,7 @@
 #include "DeviceSettingsCmd.h"
 
 #include "Project.h"
+#include "project/PlatformDefaultValues.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
 
@@ -25,4 +26,26 @@ void editor::DeviceSettingsCmd::undo(){
     project->settings().setDeviceSettings(oldSettings);
     project->cook().markGeneratedSourcesDirty();
     project->saveProjectFile();
+}
+
+editor::PlatformDefaultsCmd::PlatformDefaultsCmd(Project* project, PlatformDefaultsMode mode):
+    project(project), oldValues(std::make_unique<PlatformDefaultValues>(PlatformDefaultValues::of(*project))),
+    newValues(std::make_unique<PlatformDefaultValues>(oldValues->withMode(mode))){
+}
+
+editor::PlatformDefaultsCmd::~PlatformDefaultsCmd() = default;
+
+void editor::PlatformDefaultsCmd::replace(const PlatformDefaultValues& from, const PlatformDefaultValues& to){
+    PlatformDefaultValues::of(*project).replaced(from, to).apply(*project);
+    project->cook().markGeneratedSourcesDirty();
+    project->saveProjectFile();
+}
+
+bool editor::PlatformDefaultsCmd::execute(){
+    replace(*oldValues, *newValues);
+    return true;
+}
+
+void editor::PlatformDefaultsCmd::undo(){
+    replace(*newValues, *oldValues);
 }

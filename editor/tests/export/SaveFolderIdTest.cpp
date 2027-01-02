@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -403,6 +404,52 @@ TEST_F(SaveFolderId, OnlyAWebBuildNamesTheWebGameAndACopyStartsWithoutIt) {
     EXPECT_EQ(project->settings().getWebSaveFolder() + project->settings().getWebSaveFolderBefore(), "");
     EXPECT_EQ(other.read("Copy/project.yaml").find("webSaveFolder"), std::string::npos);
     EXPECT_EQ(text("project.yaml"), original);
+}
+
+// A project made now: a name no other has from the start, and with it a place of its own on the site
+TEST_F(SaveFolderId, AProjectMadeNowHasAPlaceOfItsOwnOnTheWeb) {
+    EXPECT_EQ(project->settings().getWebSaveFolder(), "") << "one that is opened";
+    jasperengine::test::TempDir other;
+    std::set<std::string> names;
+    // (the last has no Latin letter, and a prebuilt build of a project from before would be "var")
+    for (const std::string& name : {std::string("Box Quest"), std::string("Box Quest"), std::string("\xE5\x86\x92\xE9\x99\xBA")}) {
+        const std::string folder = "made" + std::to_string(names.size());
+        closeProject(*project);
+        project = std::make_unique<Project>();
+        project->setSkipProjectLock(true);
+        std::string error;
+        ASSERT_TRUE(project->createProjectAt(other.path() / folder, name, &error)) << error;
+        const std::string place = project->settings().getWebSaveFolder(), yaml = other.read(folder + "/project.yaml");
+        EXPECT_TRUE(isWebOwnPlace(place) && isSaveFolderId(place)) << place;
+        EXPECT_EQ(place.size(), (toIdentifier(name) + "-01234567._web").size()) << place;
+        EXPECT_EQ(place.rfind(toIdentifier(name) + "-", 0), 0u) << place;
+        EXPECT_NE(yaml.find("\nwebSaveFolder: " + place + "\n"), std::string::npos) << yaml;
+        names.insert(place);
+
+        // no build and no new name changes it
+        project->setName("Other Name");
+        project->settings().getApplicationSettings().identifier = "com.studio.other";
+        for (const ExportMode mode : {ExportMode::Player, ExportMode::Web}) build(mode, BuildPlatform::Web);
+        for (const bool compiledBuild : {false, true}) EXPECT_EQ(web(compiledBuild), place + "<");
+
+        // a demo has a place of its own too
+        BuildProfile profile;
+        profile.name = "Demo";
+        profile.identifier = "com.studio.demo";
+        std::vector<BuildWarning> warnings;
+        std::shared_ptr<Project> settings = resolveBuildSettings(*project, &profile, warnings, error);
+        ASSERT_TRUE(settings) << error;
+        EXPECT_EQ(web(true, settings.get()), "com.studio.demo._web<");
+        EXPECT_EQ(web(false, settings.get()), place + "<");
+
+        // and a copy is another game
+        ASSERT_TRUE(project->saveProjectToPath(other.path() / (folder + "copy")));
+        const std::string copy = project->settings().getWebSaveFolder();
+        EXPECT_TRUE(isWebOwnPlace(copy)) << copy;
+        EXPECT_TRUE(names.insert(copy).second) << copy;
+        EXPECT_NE(other.read(folder + "copy/project.yaml").find("\nwebSaveFolder: " + copy + "\n"), std::string::npos);
+    }
+    EXPECT_EQ(names.size(), 6u);
 }
 
 // Save Location: a project from before it stays where it is and hears about it at each desktop build, whatever the

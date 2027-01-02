@@ -4,7 +4,10 @@
 #include "Screen.h"
 
 #include "Engine.h"
+#include "Input.h"
 #include "Log.h"
+#include "input/TextEntry.h"
+#include "render/SystemRender.h"
 #include "util/PlatformRules.h"
 
 #include <algorithm>
@@ -177,6 +180,12 @@ bool Screen::safeAreaEventPending = false;
 bool Screen::safeAreaHeld = false;
 bool Screen::warnedEmptySafeArea = false;
 bool Screen::warnedExtraInsets = false;
+Rect Screen::keyboardPixels = Rect(0, 0, 0, 0);
+Rect Screen::keyboardArea = Rect(0, 0, 0, 0);
+bool Screen::keyboardEventPending = false;
+bool Screen::keyboardAvoidance = false;
+float Screen::keyboardShift = 0.0f;
+int Screen::simulatedKeyboardHeight = 0;
 
 namespace {
 
@@ -381,6 +390,8 @@ const SafeAreaResult& Screen::currentSafeArea(){
 void Screen::updateSafeArea(){
     // (computed now with the latest insets: nothing is held any more)
     safeAreaHeld = false;
+    // the canvas's mapping may have changed: the keyboard's rect on it too
+    if (keyboardPixels.getHeight() > 0.0f) refreshKeyboardArea();
     SafeAreaResult result = computeSafeArea(currentSafeAreaInput());
     if (result.deviceRectEmpty && !warnedEmptySafeArea){
         warnedEmptySafeArea = true;
@@ -556,4 +567,116 @@ void Screen::resetSafeAreaState(){
     safeAreaHeld = false;
     // the next computation is where the game starts, not a change; the revision keeps counting
     safeAreaComputed = false;
+    keyboardPixels = keyboardArea = Rect(0, 0, 0, 0);
+    keyboardEventPending = false;
+    keyboardShift = 0.0f;
+}
+
+Rect Screen::computeKeyboardArea(){
+    if (keyboardPixels.getWidth() <= 0.0f || keyboardPixels.getHeight() <= 0.0f) return Rect(0, 0, 0, 0);
+    const SafeAreaInput input = currentSafeAreaInput();
+    const float viewWidth = input.viewRect.getWidth();
+    const float viewHeight = input.viewRect.getHeight();
+    if (viewWidth <= 0.0f || viewHeight <= 0.0f) return Rect(0, 0, 0, 0);
+    const float kx = input.canvasWidth / viewWidth;
+    const float ky = input.canvasHeight / viewHeight;
+    const float left = std::clamp((keyboardPixels.getX() - input.viewRect.getX()) * kx, 0.0f, input.canvasWidth);
+    const float top = std::clamp((keyboardPixels.getY() - input.viewRect.getY()) * ky, 0.0f, input.canvasHeight);
+    const float right = std::clamp((keyboardPixels.getX() + keyboardPixels.getWidth() - input.viewRect.getX()) * kx, 0.0f, input.canvasWidth);
+    const float bottom = std::clamp((keyboardPixels.getY() + keyboardPixels.getHeight() - input.viewRect.getY()) * ky, 0.0f, input.canvasHeight);
+    // (letterbox bars may take all of it)
+    if (right <= left || bottom <= top) return Rect(0, 0, 0, 0);
+    return roundedRect(Rect(left, top, right - left, bottom - top));
+}
+
+void Screen::refreshKeyboardArea(){
+    const Rect area = computeKeyboardArea();
+    if (keyboardArea == area) return;
+    keyboardArea = area;
+    keyboardEventPending = true;
+}
+
+void Screen::setPlatformKeyboardArea(const Rect& pixels){
+    keyboardPixels = (pixels.getWidth() > 0.0f && pixels.getHeight() > 0.0f) ? pixels : Rect(0, 0, 0, 0);
+    refreshKeyboardArea();
+}
+
+Rect Screen::getKeyboardArea(){
+    return keyboardArea;
+}
+
+Rect Screen::getKeyboardAreaPixels(){
+    return keyboardPixels;
+}
+
+void Screen::setKeyboardAvoidance(bool enabled){
+    keyboardAvoidance = enabled;
+}
+
+bool Screen::isKeyboardAvoidance(){
+    return keyboardAvoidance;
+}
+
+float Screen::getKeyboardShift(){
+    return std::round(keyboardShift);
+}
+
+void Screen::setSimulatedKeyboardHeight(int pixels){
+    pixels = std::max(pixels, 0);
+    if (pixels == simulatedKeyboardHeight) return;
+    simulatedKeyboardHeight = pixels;
+    if (pixels == 0) setPlatformKeyboardArea(Rect(0, 0, 0, 0));
+}
+
+float Screen::computeKeyboardShift(float fieldTop, float fieldBottom, float caretBottom, float keyboardTop, float screenHeight, float margin){
+    float shift = fieldBottom + margin - keyboardTop;
+    if (shift <= 0.0f) return 0.0f;
+    // taller than the room over the keyboard: from its top, or from the caret's line further down
+    if (fieldTop - shift < 0.0f)
+        shift = std::max({fieldTop, caretBottom + margin - keyboardTop, 0.0f});
+    // never more than the keyboard covers: what the image leaves empty stays behind it
+    return std::min(shift, std::max(0.0f, screenHeight - keyboardTop));
+}
+
+void Screen::updateKeyboard(double seconds){
+    if (simulatedKeyboardHeight > 0 && System::hasInstance()){
+        TextEntryTraits traits;
+        bool open = false;
+        const bool focused = Engine::getTextEntryFocus(traits, open);
+        const float width = (float)System::instance().getScreenWidth();
+        const float height = (float)System::instance().getScreenHeight();
+        const float covered = std::min((float)simulatedKeyboardHeight, height);
+        setPlatformKeyboardArea(focused && open ? Rect(0, height - covered, width, covered) : Rect(0, 0, 0, 0));
+    }
+    if (keyboardEventPending){
+        keyboardEventPending = false;
+        Engine::onKeyboardAreaChanged.call();
+    }
+    const bool covers = keyboardPixels.getHeight() > 0.0f;
+    if (!covers && keyboardShift == 0.0f) return;
+    // not under a finger or a pressed button: pressing a game's button takes the focus from the field, and
+    // with the image back already the release would miss the button
+    bool pressed = Input::numTouches() > 0;
+    for (int button = 0; button <= D_MOUSE_BUTTON_LAST && !pressed; button++) pressed = Input::getMouseButton(button);
+    if (pressed) return;
+
+    float target = 0.0f;
+    Rect field, caret;
+    const float canvasHeight = (float)Engine::getCanvasHeight();
+    if (covers && keyboardAvoidance && canvasHeight > 0.0f && System::hasInstance() && Engine::getTextEntryArea(field, caret)){
+        const Rect view = Engine::getViewRect();
+        const float scale = view.getHeight() / canvasHeight;
+        const float dpi = getDpi();
+        const float margin = 8.0f * (dpi > 160.0f ? dpi / 160.0f : 1.0f);
+        target = computeKeyboardShift(view.getY() + field.getY() * scale, view.getY() + (field.getY() + field.getHeight()) * scale,
+                                      view.getY() + (caret.getY() + caret.getHeight()) * scale, keyboardPixels.getY(),
+                                      (float)System::instance().getScreenHeight(), margin);
+    }
+    // with the keyboard's own slide, about a quarter of a second
+    const float left = target - keyboardShift;
+    keyboardShift = std::abs(left) < 1.0f ? target : keyboardShift + left * (1.0f - std::exp(-16.0f * (float)std::clamp(seconds, 0.0, 0.25)));
+#ifndef JASPERENGINE_EDITOR
+    // (the editor's window is the editor: its Game view draws the game's image higher)
+    SystemRender::setWindowShift((int)getKeyboardShift());
+#endif
 }

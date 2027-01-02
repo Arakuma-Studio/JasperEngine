@@ -13,7 +13,9 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
+#include <RmlUi/Core/Elements/ElementFormControlTextArea.h>
 #include <RmlUi/Core/Input.h>
 
 #include <functional>
@@ -418,6 +420,70 @@ TEST_F(ScriptEventTest, AScrollListenerDestroysTheScrolledElement){
         }
     }
     HtmlUIClock::setFixedTime(std::nullopt);
+}
+
+// ... and so did what scrolls an element by itself: into view through two scroll containers, a text field to its caret, and a
+// select's box while it is drawn (its event comes with the next update)
+TEST_F(ScriptEventTest, AScrollListenerDestroysWhatScrollsByItself){
+    const std::string tall = "<div style='display: block; height: 500px;'></div>";
+    // (a reload and the system's keyboard set the selection outside of any event)
+    auto select = [](UIElement& field, int start, int end){
+        Rml::Element* element = UIElementAccess::get(field);
+        if (auto* input = rmlui_dynamic_cast<Rml::ElementFormControlInput*>(element))
+            input->SetSelectionRange(start, end);
+        else if (auto* area = rmlui_dynamic_cast<Rml::ElementFormControlTextArea*>(element))
+            area->SetSelectionRange(start, end);
+    };
+    std::string options;
+    for (int i = 0; i < 60; i++)
+        options += "<option value='" + std::to_string(i) + "'" + (i == 30 ? " selected" : "") + ">option</option>";
+    int calls = 0, callsInRender = 0;
+    bool rendering = false;
+    const struct { const char* name; std::string html; std::function<void(UIElement&)> use; } cases[] = {
+        {"scrollIntoView", "<div style='display: block; height: 100px; overflow: auto;'><div style='display: block; height: 60px; overflow: auto;'>" + tall +
+         "<p id='c'>here</p></div>" + tall + "</div>", [](UIElement& c){ c.scrollIntoView(); }},
+        {"text", "<input id='c' type='text' style='width: 40px;' value='" + std::string(200, 'x') + "'/>",
+         [&](UIElement& c){ select(c, 0, 200); }},
+        {"textarea", "<textarea id='c' style='display: block; width: 40px; height: 30px; white-space: pre;'>" + std::string(200, 'x') + "</textarea>",
+         [&](UIElement& c){ select(c, 0, 200); }},
+        {"select", "<select id='c' style='display: block; width: 100px; height: 20px;'>" + options + "</select>",
+         [&](UIElement& c){
+            c.click();
+            // (the first frames of a process may draw nothing: its shaders are made)
+            for (int i = 0; i < 200 && calls == 0; i++){
+                update();
+                rendering = true;
+                GpuEnvironment::drawFrames(1);
+                rendering = false;
+            }
+        }},
+    };
+    for (const auto& test : cases){
+        SCOPED_TRACE(test.name);
+        UIElement list = document->getElementById("list");
+        list.setInnerHTML(test.html);
+        update();
+        UIElement c = document->getElementById("c");
+        if (test.name[0] == 't'){
+            c.focus();
+            select(c, 0, 0);
+            update();
+        }
+        calls = callsInRender = 0;
+        const uint64_t id = list.addEventListener("scroll", [&](UIEvent&){
+            calls++;
+            callsInRender += rendering;
+            list.setInnerHTML("");
+        });
+        test.use(c);
+        EXPECT_EQ(callsInRender, 0);
+        update();
+        EXPECT_EQ(calls, 1);
+        EXPECT_FALSE(c.isValid());
+        list.removeEventListener(id);
+        update();
+        GpuEnvironment::drawFrames(1);
+    }
 }
 
 // One scroll event, after both axes: a listener reads the new position, and what it scrolls to itself stays

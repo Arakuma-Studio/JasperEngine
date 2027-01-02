@@ -8,6 +8,8 @@
 // tile file changed since the job read it, keeps each replaced file in the stash (before/, a hard link
 // where the disk allows, else a copy) and writes the new ones over the world's tiles. Undo and redo
 // write one side back, so the files come back byte for byte, and no tile is held in memory for it.
+// The stash goes with the step, but for before/ while it holds the only copy of a tile the world's
+// folder should have and does not: a write failed and could not be taken back, or an undo failed.
 
 #include "command/Command.h"
 #include "ecs/Entity.h"
@@ -45,6 +47,8 @@ namespace jasperengine::editor{
 
         bool execute() override;
         void undo() override;
+        // a World that is not running keeps its step in the history, as its other steps do
+        std::string undoRefusal() const override;
 
         std::vector<Touched> touchedPaths(bool undo) const override;
         std::vector<StepFile> stepFiles(bool undo) const override;
@@ -56,9 +60,12 @@ namespace jasperengine::editor{
     private:
         TerrainWorldRuntime* runtime(std::string& error) const;
         bool apply();
-        // writes one side's files over the world's tiles and reloads them; false (with the tiles put
-        // back as they were) when a write fails
-        bool put(TerrainWorldRuntime& world, bool after, std::string& error);
+        // writes one side's files over the world's tiles and reloads them. False when a write fails, with the
+        // tiles put back as they were; `left` gets those that could not be
+        bool put(TerrainWorldRuntime& world, bool after, std::string& error, std::vector<size_t>& left);
+        // the sentences on an import (or its redo) that failed: what of it is left and where the old tiles are
+        std::string leftText(const std::vector<size_t>& left) const;
+        std::string tileNames(const std::vector<size_t>& which) const;
 
         Project* project;
         uint32_t sceneId;
@@ -70,6 +77,7 @@ namespace jasperengine::editor{
         std::vector<Stamp> stamps;
         std::vector<char> existed;
         bool done = false;
+        bool keepOld = false;   // before/ outlives the step
         std::string lastError;
         std::shared_ptr<std::string> reason;
     };

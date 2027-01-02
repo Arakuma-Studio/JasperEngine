@@ -4,6 +4,7 @@
 #include "window/vcs/VcsUi.h"
 
 #include "AppSettings.h"
+#include "EditorHost.h"
 #include "Out.h"
 #include "Project.h"
 #include "Theme.h"
@@ -394,7 +395,7 @@ void VcsUi::startRevert(const std::vector<fs::path>& files) {
     const std::vector<std::string> dirty = dirtyDocumentsAmong(*project, files);
     auto revert = [this, files]() {
         revertFiles(*project, files, [](const VcsResult& result, const std::string&) {
-            if (!result.ok) Out::error("Revert failed: %s", result.message.c_str());
+            if (!result.ok) getEditorHost().registerAlert("Revert", result.message);
         });
     };
     if (dirty.empty()) {

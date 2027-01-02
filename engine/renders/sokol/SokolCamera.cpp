@@ -239,7 +239,7 @@ void SokolCamera::applyViewport(Rect rect){
     // the draws held for the rect before: the batcher's, then the instancing batch's
     SokolSystem::flushDeferred();
     SokolDrawBatch::flush();
-    sg_apply_viewport(flooredX, flooredY, std::ceil(adjustedWidth), std::ceil(adjustedHeight), false);
+    SokolSystem::applyViewport((int)flooredX, (int)flooredY, (int)std::ceil(adjustedWidth), (int)std::ceil(adjustedHeight), false);
 }
 
 void SokolCamera::applyScissor(Rect rect){
@@ -262,7 +262,7 @@ void SokolCamera::applyViewportTopLeft(int x, int y, int width, int height){
     // the draws held for the rect before: the batcher's, then the instancing batch's
     SokolSystem::flushDeferred();
     SokolDrawBatch::flush();
-    sg_apply_viewport(x, y, width, height, SystemRender::getFeatures().originTopLeft);
+    SokolSystem::applyViewport(x, y, width, height, SystemRender::getFeatures().originTopLeft);
 }
 
 void SokolCamera::applyScissorTopLeft(int x, int y, int width, int height){

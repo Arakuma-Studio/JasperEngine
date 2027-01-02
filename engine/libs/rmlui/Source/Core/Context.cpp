@@ -196,6 +196,18 @@ void Context::SendScrollEventNextUpdate(Element* element)
 	RequestNextUpdate(0);
 }
 
+Context::ScrollEventHold::ScrollEventHold(Context* context) : context(context)
+{
+	if (context)
+		context->scroll_event_holds++;
+}
+
+Context::ScrollEventHold::~ScrollEventHold()
+{
+	if (context)
+		context->scroll_event_holds--;
+}
+
 void Context::SendDueScrollEvents()
 {
 	if (scroll_events_due.empty())
@@ -239,6 +251,7 @@ bool Context::Update()
 		// Fork (FX-REMOVE): the update sends the transition and animation events, whose listeners may destroy any element
 		// it is in the middle of: such elements live until it ends.
 		const ElementReleaseDeferral deferral(this);
+		const ScrollEventHold hold(this);
 		root->Update(density_independent_pixel_ratio, Vector2f(dimensions));
 	}
 
@@ -277,6 +290,7 @@ bool Context::Render()
 	RMLUI_ZoneScoped;
 
 	render_manager->PrepareRender(dimensions);
+	const ScrollEventHold hold(this);
 
 	root->Render();
 

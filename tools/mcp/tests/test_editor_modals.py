@@ -12,6 +12,7 @@ does not. test_sites_table_is_complete reads the sources, so a new modal must be
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import re
@@ -908,6 +909,150 @@ async def test_alert_keeps_its_kind(ed: Editor):
     ed.check(bad.is_error and "no fields" in bad.text, f"{bad.text[:300]}")
     await ed.call("respond_dialog", choice="no" if "no" in d["choices"] else d["choices"][0])
     await close_all(ed)
+
+
+def alert_editor(**options) -> Editor:
+    """a project with an assets folder, an editor with a window, and the harness's display for real keys"""
+    return Editor(project=REPO / "tools/fixtures/stencil", xvfb="harness", **{"headless": False, **options})
+
+
+async def press_cut(ed: Editor, helper: ui_input.Ui) -> dict | None:
+    """Ctrl+X on the assets folder, which moves only through Project Settings: the user's alert. No call of
+    this test is open from the key to the dialog."""
+    await ed.call("focus_window", window="project")
+    await select_entry(ed, helper, "assets")
+    await helper.frames()
+    helper.xdo("keydown", "ctrl")
+    try:
+        await helper.frames(2)
+        helper.xdo("key", "x")
+        for _ in range(200):
+            await asyncio.sleep(0.05)
+            if d := await dialog(ed):
+                return d
+    finally:
+        helper.xdo("keyup", "ctrl")
+    return None
+
+
+async def users_cut_alert(ed: Editor, helper: ui_input.Ui) -> None:
+    """The user's alert, come up while an agent's read-only call is open, and there after that call ended"""
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    waiting = asyncio.create_task(ed.call_raw("wait_for_log", {"since": cursor, "contains": "no such line", "timeout_ms": 4000}))
+    ed.check(await press_cut(ed, helper), "Ctrl+X on the assets folder shows an alert")
+    ed.check(not waiting.done(), "the call is still open")
+    r = await waiting
+    ed.check(not r.is_error, f"wait_for_log: {r.text[:300]}")
+    ed.check("Editor alert" not in r.text, f"a call does not take the user's alert: {r.text[:300]}")
+    await helper.frames()
+    d = await dialog(ed)
+    ed.check(d, "the alert stays when a call that was open ends")
+    ed.check_eq((d["kind"], d["title"], d["choices"], d.get("blocks_edits")), ("alert", "Cut", ["ok"], False), f"{d}")
+
+
+def tells(r) -> bool:
+    return "The editor shows the user an alert" in (r.structured or {}).get("next", "")
+
+
+async def test_the_users_alert_stays_for_the_user(_: Editor):
+    """An info alert no tool raised is closed by the user only: not by the end of a call that was open when it
+    came up, nor by the next edit, which is made and names it once, beside what else its result has to say. OK,
+    Enter's and Escape's keys close it."""
+    async with alert_editor() as ed:
+        helper = ui(ed)
+        await users_cut_alert(ed, helper)
+        made = await ed.call_raw("create_entity", {"name": "UnderAlert", "type": "cube"})
+        ed.check(not made.is_error and tells(made), f"the edit is made and names the alert: {made.text[:400]}")
+        again = await ed.call_raw("batch", {"calls": [{"tool": "set_transform", "arguments": {"entity": "UnderAlert", "position": [1, 2, 3]}}]})
+        ed.check(not again.is_error and not tells(again), f"named once: {again.text[:400]}")
+        got = await ed.call("get_entity", entity="UnderAlert", detail="summary")
+        ed.check(got, "the GameObject is there")
+        undone = await ed.call_raw("undo", {})
+        ed.check(not undone.is_error, f"undo runs under it too: {undone.text[:300]}")
+        ed.check_eq((await dialog(ed))["title"], "Cut", "still open")
+        await helper.key("Escape")
+        await helper.frames()
+        ed.check_eq(await dialog(ed), None, "Escape closes it")
+        await users_cut_alert(ed, helper)
+        # the scene's file changed on the disk meanwhile: one result says both, neither in place of the other
+        level = ed.project / "Main Scene.scene"
+        level.write_bytes(level.read_bytes() + b"# another program's\n")
+        both = await ed.call_raw("set_transform", {"entity": "UnderAlert", "position": [3, 2, 1]})
+        ed.check(not both.is_error and tells(both), f"the edit is made and names the alert: {both.text[:600]}")
+        for hint in ("Main Scene.scene is newer than the copy", "The editor shows the user an alert"):
+            ed.check_eq((both.text.count(hint), both.structured["next"].count(hint)), (1, 1), f"{hint!r} in the text and in next: {both.text[:900]}")
+        # (Enter presses the focused button once a key has shown the keyboard's cursor)
+        await helper.key("Tab", "Return")
+        await helper.frames()
+        ed.check_eq(await dialog(ed), None, "Enter closes it")
+        await ed.call("delete_entities", entity="UnderAlert")
+
+
+async def test_a_dialog_opened_under_the_users_alert(_: Editor):
+    """The editor shows one dialog at a time: one an agent opens is answered first, then the alert is back"""
+    async with alert_editor() as ed:
+        helper = ui(ed)
+        await users_cut_alert(ed, helper)
+        await ed.call("focus_window", window="preferences", page="Logging")
+        ed.check(await frame_dialog(ed, "Preferences"), f"the dialog opens: {await dialog(ed)}")
+        await helper.frames(20)
+        ed.check(await frame_dialog(ed, "Preferences"), f"and stays: {await dialog(ed)}")
+        await ed.call("focus_window", window="preferences", close=True)
+        ed.check(await frame_dialog(ed, "Cut"), f"the user's alert is back: {await dialog(ed)}")
+        await helper.key("Escape")
+        await helper.frames()
+        ed.check_eq(await dialog(ed), None, "closed")
+
+
+async def test_a_tools_alert_goes_into_its_result(_: Editor):
+    """An alert the tool's own code raised is its answer, and closes; the user's it took the place of is back"""
+    async with alert_editor() as ed:
+        helper = ui(ed)
+        await ed.call("focus_window", window="project")
+        await select_entry(ed, helper, "assets")
+        await helper.frames()
+        r = await ed.call_raw("run_command", {"id": "assets.rename"})
+        ed.check("Editor alert: Rename" in r.text, f"in the result: {r.text[:400]}")
+        await helper.frames()
+        ed.check_eq(await dialog(ed), None, "and closed")
+        await users_cut_alert(ed, helper)
+        r = await ed.call_raw("batch", {"calls": [{"tool": "run_command", "arguments": {"id": "assets.rename"}}]})
+        ed.check("Editor alert: Rename" in r.text, f"in the result of a batch: {r.text[:400]}")
+        await helper.frames()
+        ed.check(await frame_dialog(ed, "Cut"), f"the user's alert is back: {await dialog(ed)}")
+        await helper.key("Escape")
+        await helper.frames()
+        ed.check_eq(await dialog(ed), None, "closed")
+
+
+async def test_an_alert_a_dialogs_button_raises(_: Editor):
+    """An alert out of a dialog an agent answered comes up as the frame is drawn, in no tool's code, so it
+    stays: respond_dialog's result has it, the next edit does not repeat it, and ok closes it"""
+    async with alert_editor() as ed:
+        # the layout cannot be written: a file has its folder's name
+        (ed.scratch.root / "layouts").write_text("")
+        await open_modal(ed, "window.layouts.save", "Save Layout")
+        r = await ed.call_raw("respond_dialog", {"choice": "ok", "values": {"name": "Blocked"}})
+        shown = (r.structured or {}).get("dialog") or {}
+        ed.check_eq((shown.get("kind"), shown.get("title")), ("alert", "Layout"), f"{r.text[:400]}")
+        ed.check_eq(r.text.count(shown["message"]), 1, f"named once: {r.text[:600]}")
+        made = await ed.call_raw("create_entity", {"name": "AfterLayout", "type": "cube"})
+        ed.check(not made.is_error and not tells(made), f"and not again: {made.text[:400]}")
+        ed.check_eq((await dialog(ed))["title"], "Layout", "still open")
+        await ed.call("respond_dialog", choice="ok")
+        ed.check_eq(await dialog(ed), None, "ok closes it")
+
+
+async def test_headless_an_alert_is_dismissed_by_the_next_edit(ed: Editor):
+    """Nobody can press OK without a window: the next edit does, and its result has the alert"""
+    async with alert_editor(headless=True) as other:
+        helper = ui(other)
+        d = await press_cut(other, helper)
+        ed.check(d and d["title"] == "Cut" and "blocks_edits" not in d, f"it blocks edits: {d}")
+        made = await other.call_raw("create_entity", {"name": "AfterAlert", "type": "cube"})
+        ed.check(not made.is_error and "Dismissed an editor alert shown earlier: Cut" in made.text, f"{made.text[:400]}")
+        await helper.frames()
+        ed.check_eq(await dialog(other), None, "closed")
 
 
 @clean
