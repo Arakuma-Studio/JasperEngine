@@ -203,10 +203,9 @@ namespace jasperengine::editor{
         bool terrainQualityWritten = false;     // the project says: an old one has no key
         bool shipAllTerrainTiers = false;
         bool compressTerrainLayers = false;
-        // the platforms the running export collects terrain tiers for (empty: all of them; none: no
-        // export runs), read on the main thread and the export's (beginTerrainExport)
-        std::optional<std::vector<int>> terrainExportPlatforms;
-        uint32_t terrainExportPrefabTiers = 0;
+        // the tiers the running export's settings and prefabs ask for (none: no export runs), read on
+        // the main thread and the export's (beginTerrainExport)
+        std::optional<uint32_t> terrainExportTiers;
         mutable std::mutex terrainExportMutex;
         WindowMode windowMode;
         unsigned int windowWidth;

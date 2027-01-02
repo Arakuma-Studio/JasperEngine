@@ -537,11 +537,8 @@ bool editor::TerrainMapUtils::assignedImageSize(Project* project, const Texture&
 }
 
 bool editor::TerrainMapUtils::loadNow(Texture& texture){
-    const bool wasAsync = Engine::isAsyncLoading();
-    Engine::setAsyncLoading(false);
-    const bool loaded = hasLoadedData(texture);
-    Engine::setAsyncLoading(wasAsync);
-    return loaded;
+    const Engine::LoadInCallScope inCall;
+    return hasLoadedData(texture);
 }
 
 void editor::TerrainMapUtils::setOwnedTextureData(Texture& texture, const std::string& id, int width, int height, ColorFormat format, int channels, const std::vector<unsigned char>& pixels){

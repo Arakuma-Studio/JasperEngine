@@ -17,6 +17,7 @@
 #include "support/TestTempDir.h"
 
 #include <gtest/gtest.h>
+#include "yaml-cpp/yaml.h"
 
 #include <filesystem>
 #include <fstream>
@@ -99,6 +100,88 @@ TEST(ExportTemplate, WebPagesShowTheGamesIconWhileLoading) {
                                                                  false, true, true, 960, 540, false);
     EXPECT_NE(composed.find("<link rel=\"icon\" href=\"favicon.png\">"), std::string::npos);
     EXPECT_NE(composed.find("#loading { display: none !important; }"), std::string::npos) << composed;
+}
+
+// Web > Transparent Canvas is kept with the project and reaches the engine through the page's head
+TEST(ExportTemplate, WebSettingsReachThePage) {
+    WebProjectSettings web;
+    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "<script>window.jasperengineWeb = {wheelNotch: 4};</script>\n")
+        << "a project older than the wheel's setting keeps its strength";
+    web.oneStepPerWheelNotch = true;
+    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "") << "a new project: nothing for the page to carry";
+    web.transparentCanvas = true;
+    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "<script>window.jasperengineWeb = {transparentCanvas: true};</script>\n");
+    web.transparentCanvas = false;
+    web.maxPixelRatio = 1.0f;
+    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "") << "the page's pixels, what the engine does by itself";
+    web.maxPixelRatio = 1.5f;
+    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "<script>window.jasperengineWeb = {maxPixelRatio: 1.5};</script>\n");
+    web.maxPixelRatio = 1.0f;
+    web.canvasAntialiasing = false;
+    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "<script>window.jasperengineWeb = {antialias: false};</script>\n");
+
+    TestTempDir dir("web-settings");
+    TestTempDir::write(dir / "game/project.yaml", "name: WebSettings\nassetsDir: assets\nluaDir: scripts\nweb:\n  transparentCanvas: true\n");
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "game", false));
+    EXPECT_EQ(project.settings().getWebProjectSettings().transparentCanvas, std::optional<bool>(true));
+    ASSERT_TRUE(project.saveProjectFile());
+    EXPECT_NE(TestTempDir::read(dir / "game/project.yaml").find("transparentCanvas: true"), std::string::npos);
+
+    // a project older than a setting stays without it when saved; a new one has it chosen
+    TestTempDir::write(dir / "older/project.yaml", "name: Older\nassetsDir: assets\nluaDir: scripts\n");
+    Project older;
+    older.setSkipProjectLock(true);
+    ASSERT_TRUE(older.loadProject(dir / "older", false));
+    ASSERT_TRUE(older.saveProjectFile());
+    EXPECT_EQ(TestTempDir::read(dir / "older/project.yaml").find("transparentCanvas"), std::string::npos);
+    EXPECT_EQ(TestTempDir::read(dir / "older/project.yaml").find("oneStepPerWheelNotch"), std::string::npos);
+    EXPECT_EQ(TestTempDir::read(dir / "older/project.yaml").find("maxPixelRatio"), std::string::npos);
+    Project created;
+    created.setSkipProjectLock(true);
+    ASSERT_TRUE(created.createProjectAt(dir / "created", "Created"));
+    ASSERT_TRUE(created.saveProjectFile());
+    EXPECT_NE(TestTempDir::read(dir / "created/project.yaml").find("transparentCanvas: false"), std::string::npos);
+    EXPECT_NE(TestTempDir::read(dir / "created/project.yaml").find("oneStepPerWheelNotch: true"), std::string::npos);
+    EXPECT_NE(TestTempDir::read(dir / "created/project.yaml").find("maxPixelRatio: 2"), std::string::npos);
+    EXPECT_NE(TestTempDir::read(dir / "created/project.yaml").find("canvasAntialiasing: false"), std::string::npos);
+}
+
+// A project made from a built-in template is a new one: it has what an older project is asked about
+TEST(ExportTemplate, TheProjectTemplatesHaveTheWebSettingsOfANewProject) {
+    size_t templates = 0;
+    for (const auto& entry : fs::directory_iterator(fs::path(JASPER_TEST_REPO_DIR) / "editor/resources/templates")) {
+        const fs::path file = entry.path() / "project.yaml";
+        if (!fs::exists(file)) continue;
+        templates++;
+        const YAML::Node web = YAML::LoadFile(file.string())["web"];
+        for (const char* key : {"transparentCanvas", "oneStepPerWheelNotch", "maxPixelRatio", "canvasAntialiasing"}) EXPECT_TRUE(web && web[key]) << file << ": run tools/templates/make_project_templates.py, " << key;
+    }
+    EXPECT_GE(templates, 4u);
+}
+
+// A web build says that the page no longer shows through a scene made see-through, until the setting is on
+TEST(ExportTemplate, ASolidWebCanvasIsSaidForSeeThroughScenes) {
+    WebProjectSettings web;
+    EXPECT_EQ(editor::Exporter::webSolidCanvasNotice(web, {}), "") << "opaque scenes look as they did";
+    const std::string notice = editor::Exporter::webSolidCanvasNotice(web, {"Menu", "Level 1", "Level 2", "Level 3"});
+    EXPECT_NE(notice.find("'Menu', 'Level 1', 'Level 2', +1 more"), std::string::npos) << notice;
+    EXPECT_NE(notice.find("Transparent Canvas (web.transparent_canvas)"), std::string::npos) << notice;
+    web.transparentCanvas = true;
+    EXPECT_EQ(editor::Exporter::webSolidCanvasNotice(web, {"Menu"}), "");
+}
+
+// A web build tells a project older than a web setting once what it changes; one that chose, either way, hears nothing
+TEST(ExportTemplate, AWebBuildRaisesTheNoticesOfSettingsNeverChosen) {
+    using Ids = std::vector<std::string>;
+    WebProjectSettings web;
+    EXPECT_EQ(editor::Exporter::webNoticesToRaise(web, true), (Ids{"web-canvas-solid", "web-wheel-strength", "web-pixel-ratio"}));
+    EXPECT_EQ(editor::Exporter::webNoticesToRaise(web, false), (Ids{"web-wheel-strength", "web-pixel-ratio"})) << "opaque scenes look as they did";
+    web.transparentCanvas = false;
+    web.oneStepPerWheelNotch = false;
+    web.maxPixelRatio = 1.0f;
+    EXPECT_EQ(editor::Exporter::webNoticesToRaise(web, true), Ids{});
 }
 
 // An Android Compile build ships its shaders as the prebuilt player's .sdat files, at the assets'

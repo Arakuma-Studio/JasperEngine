@@ -462,6 +462,91 @@ TEST_F(ProjectShaderList, HighShadowVariantsAreListedWhereABuildCanDrawThem) {
     EXPECT_TRUE(lists());
 }
 
+// The variants of a build are its settings': a Build Profile's own Shadow Tier, Light Mode, Device Tiers and
+// Terrain Quality, which game.json has (red before: the open project's were asked, so a profile of High shadows
+// drew Medium and one of Tiled lights had no variant for them). The project is as it was afterwards
+TEST_F(ProjectShaderList, ABuildProfilesSettingsDecideItsVariants) {
+    const int linuxPlatform = static_cast<int>(Platform::Linux);
+    const uint64_t lit = shaderPropertyBit(3) | shaderPropertyBit(4) | shaderPropertyBit(6);   // Puc, Shw, Nor
+    // every desktop's: the GL 4.1 shaders of a build serve them all
+    const TierScope medium(project, Platform::Linux, ShadowTier::MEDIUM), windows(project, Platform::Windows, ShadowTier::MEDIUM),
+        macOS(project, Platform::MacOS, ShadowTier::MEDIUM);
+    const LightMode mode = LightingTiers::getLightMode();
+    project.settings().setLightMode(LightMode::PER_OBJECT);
+
+    const std::shared_ptr<Project> profile = Project::makeSettingsSnapshot(project);
+    profile->settings().setShadowTier(linuxPlatform, ShadowTier::HIGH);
+    profile->settings().setLightMode(LightMode::TILED);
+    profile->settings().setDeviceSettings(DeviceSettings::recommended());
+    profile->settings().setTerrainQualityTier(linuxPlatform, terraincore::TerrainQuality::LOW);
+
+    const ShaderKey sun = ShaderPool::getShaderKey(ShaderType::MESH, lit | ShaderPool::getDirectionalOnlyProperty());
+    const ShaderKey tiled = ShaderPool::getShaderKey(ShaderType::MESH, lit | ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS));
+    const std::set<ShaderKey> keys = {ShaderPool::getShaderKey(ShaderType::MESH, lit), ShaderPool::getShaderKey(ShaderType::MESH, lit | ShaderPool::getShadowsHQProperty())};
+    struct Build {
+        bool highFilters, tiledLights;
+        uint32_t terrain;
+    };
+    const auto build = [&](Project* settings, const std::string& out) {
+        player::PlayerConfig game;
+        std::string error;
+        Exporter shaders;
+        EXPECT_TRUE(ExporterTestAccess::cookShaders(shaders, &project, dir / out, {ShaderBackend::GLCore}, keys, game, error, BuildPlatform::Linux, settings)) << error;
+        EXPECT_EQ(game.shadowTiers[linuxPlatform], (settings ? settings : &project)->settings().getShadowTier(linuxPlatform));
+        Exporter lists;
+        const std::set<ShaderKey> listed = ExporterTestAccess::resolveShaderKeys(lists, &project, settings, {sun});
+        EXPECT_EQ(project.settings().getLightMode(), LightMode::PER_OBJECT);
+        EXPECT_EQ(LightingTiers::getLightMode(), LightMode::PER_OBJECT);
+        EXPECT_EQ(project.settings().getShadowTier(linuxPlatform), ShadowTier::MEDIUM);
+        EXPECT_EQ(ShadowTiers::getPlatformTier(linuxPlatform), ShadowTier::MEDIUM);
+        EXPECT_TRUE(QualityResolver::getSettings() == project.settings().getDeviceSettings());
+        return Build{fs::exists(dir / out / "shaders" / "mesh_PucShwNorShq_glsl410.sdat"), listed.count(tiled) > 0, game.terrainShippedTiers};
+    };
+    const Build own = build(nullptr, "build-project"), profiled = build(profile.get(), "build-profile");
+    EXPECT_FALSE(own.highFilters);
+    EXPECT_TRUE(profiled.highFilters);
+    EXPECT_FALSE(own.tiledLights);
+    EXPECT_TRUE(profiled.tiledLights);
+    EXPECT_EQ(own.terrain, terraincore::terrainQualityBit(terraincore::TerrainQuality::HIGH));
+    EXPECT_EQ(profiled.terrain, terraincore::terrainQualityBit(terraincore::TerrainQuality::LOW));
+    project.settings().setLightMode(mode);
+}
+
+// The list a Build Profile's export read from a scene stays the export's: the project's own is what the editor shows,
+// stores under the scene's hash and ships next
+TEST_F(ProjectShaderList, ABuildProfilesListIsNotKept) {
+    {
+        Scene source;
+        Primitive box(&source);
+        box.createBox(1, 1, 1);
+        Light lamp(&source);
+        lamp.setType(LightType::POINT);
+        YAML::Node scene = YAML::Load(sceneText(12, "Closed"));
+        scene["sceneType"] = "scene_3d";
+        for (const Entity entity : {box.getEntity(), lamp.getEntity()}) scene["entities"].push_back(Stream::encodeEntity(entity, &source));
+        projectShaderListWriteText(dir.path() / "Closed.scene", YAML::Dump(scene) + "\n");
+    }
+    const LightMode mode = LightingTiers::getLightMode();
+    project.settings().setLightMode(LightMode::PER_OBJECT);
+    const std::shared_ptr<Project> profile = Project::makeSettingsSnapshot(project);
+    profile->settings().setLightMode(LightMode::TILED);
+    const auto tiled = [](const std::set<ShaderKey>& keys) {
+        return std::any_of(keys.begin(), keys.end(), [](const ShaderKey& key) {
+            return ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH &&
+                   (key.properties & ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS));
+        });
+    };
+    const auto build = [&](Project* settings, const std::string& out) {
+        Exporter exporter;
+        ExporterTestAccess::compiledModules(exporter, &project, dir / out, ExportMode::Desktop, settings);
+        return tiled(ExporterTestAccess::shaderKeys(exporter));
+    };
+    EXPECT_TRUE(build(profile.get(), "build-profile"));
+    EXPECT_FALSE(tiled(closedScene()->shaderKeys));
+    EXPECT_FALSE(build(&project, "build-project"));
+    project.settings().setLightMode(mode);
+}
+
 // What only Play recorded (a material a script swaps in) has the features of the computer it was played on.
 // A phone draws the same object without some of them, and a build without the runtime compiler shows nothing
 // for a variant it lacks: the list has those forms too

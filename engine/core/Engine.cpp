@@ -1803,7 +1803,21 @@ void Engine::setAsyncLoading(bool enable){
     asyncLoading = enable;
 }
 
+namespace {
+    thread_local int loadInCallScopes = 0;
+}
+
+Engine::LoadInCallScope::LoadInCallScope(){
+    loadInCallScopes++;
+}
+
+Engine::LoadInCallScope::~LoadInCallScope(){
+    loadInCallScopes--;
+}
+
 bool Engine::isAsyncLoading(){
+    if (loadInCallScopes > 0)
+        return false;
     return asyncLoading || (asyncLoadingOutsideGame && !StrippedAssets::inGameScope());
 }
 
