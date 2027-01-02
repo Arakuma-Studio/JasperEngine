@@ -296,4 +296,29 @@ TEST(TextureFormatSelector, LabelsNameTheEncoding){
     EXPECT_EQ(choice.label(), "ASTC 6x6 + Zstd");
 }
 
+// Many phones and browsers take 4096 at most: a larger cook for them says so, a desktop one does not
+TEST(TextureFormatSelector, ATextureLargerThanPhonesTakeIsAWarning){
+    auto warningOf = [](TextureFamily family, int width, bool mipmaps){
+        TextureFormatInputs in = selectorInputs(family, TextureImportType::Default, false, false, TextureCookQuality::Normal, width, 64);
+        in.settings.mipmaps = mipmaps;
+        const TextureFormatChoice choice = TextureFormatSelector::select(in);
+        return choice.warnings.empty() ? std::string() : choice.warnings.back();
+    };
+    for (TextureFamily family : {TextureFamily::Mobile, TextureFamily::AndroidEtc2, TextureFamily::Web}){
+        EXPECT_NE(warningOf(family, 8192, true).find("8192x64 is larger than many"), std::string::npos) << textureFamilyName(family);
+        EXPECT_NE(warningOf(family, 8192, false).find("do not draw it"), std::string::npos) << textureFamilyName(family);
+        EXPECT_EQ(warningOf(family, 4096, true), "") << textureFamilyName(family);
+    }
+    EXPECT_EQ(warningOf(TextureFamily::Desktop, 8192, true), "");
+    // a terrain's height map: its pixels stay in memory, so it is drawn shrunk with or without mips
+    TextureFormatInputs heights = selectorInputs(TextureFamily::Mobile, TextureImportType::Default, false, false, TextureCookQuality::Normal, 8193, 8193);
+    heights.settings.cpuReadable = true;
+    heights.settings.mipmaps = false;
+    heights.sixteenBitSource = true;
+    const TextureFormatChoice choice = TextureFormatSelector::select(heights);
+    ASSERT_FALSE(choice.warnings.empty());
+    EXPECT_NE(choice.warnings.back().find("8193x8193 is larger than many"), std::string::npos) << choice.warnings.back();
+    EXPECT_NE(choice.warnings.back().find("draw it shrunk"), std::string::npos) << choice.warnings.back();
+}
+
 }  // namespace TextureFormatSelectorTest_cpp

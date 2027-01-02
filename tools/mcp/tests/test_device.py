@@ -13,7 +13,7 @@ from pathlib import Path
 from harness import Editor
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from htmlui_pixels import image_difference  # noqa: E402
+from htmlui_pixels import decode_png, image_difference  # noqa: E402
 
 CI = True
 EDITOR = {"create": True, "name": "Device Tiers"}
@@ -35,6 +35,20 @@ async def scale_becomes(ed: Editor, sid: int, scale: float) -> dict:
             break
         await ed.call("wait", frames=10)
     return status
+
+
+async def rows_drawn(ed: Editor, at_most: int = 0) -> int:
+    """How many different lines the Game view's picture has, from top to bottom: one drawn at a low height and stretched
+    without smoothing repeats each of its lines. Shot at its own size (a smaller picture mixes them), again until there are
+    `at_most` (the stretch's shader builds first)."""
+    changes = 0
+    for _ in range(20):
+        rows = decode_png(await ed.screenshot("game", max_width=4096))[3]
+        changes = sum(a != b for a, b in zip(rows, rows[1:]))
+        if not at_most or changes <= at_most:
+            break
+        await ed.call("wait", frames=10)
+    return changes
 
 
 async def check_cortao_quality(ed: Editor, quality: str, samples: int):
@@ -171,6 +185,51 @@ async def test_device_tier_settings_with_undo(ed: Editor):
     await ed.check_error("set_project_settings", values={hot[0]: 5}, contains="10 to 100")
     await ed.call("undo", scope="project")
 
+    # which devices get which tier: the project's rules, the first that holds, then the engine's list
+    rules_key = "quality.device_detection.rules"
+    out = await ed.call("get_device_info", test={"gpu": "Adreno (TM) 650", "memory_mb": 3600, "cores": 8})
+    ed.check_eq((out["detected_tier"], out["rule"]), ("medium", "name"), "no rules: the engine's list")
+    ed.check(rules_key in out.get("next", ""), f"where the rules are: {out}")
+    rules = [{"platform": "web", "tier": "medium"}, {"gpu": "adreno 6[0-5]\\d", "memory_to_mb": 4096, "tier": "low"},
+             {"gpu": "650", "tier": "ultra"}, {"platform": "web", "cores_to": 4, "tier": "low"}]
+    await ed.call("set_project_settings", values={rules_key: rules})
+    ed.check_eq((await settings_of(ed, rules_key))[rules_key], rules, "read back as written")
+    out = await ed.call("get_device_info", test={"gpu": "Adreno (TM) 650", "memory_mb": 3600, "cores": 8})
+    ed.check_eq((out["detected_tier"], out["rule"]), ("low", "project"), out["reason"])
+    ed.check("project rule 2" in out["reason"], out["reason"])
+    ed.check_eq([r["rule"] for r in out["rule_problems"]], [4], "rule 1 takes every browser")
+    out = await ed.call("get_device_info", test={"gpu": "Adreno (TM) 650", "memory_mb": 7000})
+    ed.check_eq(out["detected_tier"], "ultra", out["reason"])
+    await ed.check_error("set_project_settings", values={rules_key: [{"tier": "low"}]}, contains="Forced Tier")
+    await ed.check_error("set_project_settings", values={rules_key: [rules[0], {"gpu": "adreno [", "tier": "low"}]}, contains="rule 2")
+    await ed.check_error("set_project_settings", values={rules_key: [{"gpu": "adreno", "ram": 4, "tier": "low"}]}, contains="cannot read")
+    await ed.check_error("get_device_info", test={"gpu": "Adreno", "platform": "any"}, contains="platform")
+    await ed.check_error("get_device_info", test={"gpu": "Adreno", "ram": 4096}, contains="test.ram")
+    await ed.check_error("get_device_info", test={"gpu": "Adreno", "memory_mb": "4 GB"}, contains="whole number")
+    await ed.call("undo", scope="project")
+    ed.check("rules" not in yaml.read_text(), "undone on disk")
+    await ed.call("set_project_settings", values={"quality.device_detection.thresholds.mobile_low_mb": 5000})
+    out = await ed.call("get_device_info", test={"gpu": "Some GPU 9000", "memory_mb": 4096})
+    ed.check_eq((out["detected_tier"], out["rule"]), ("low", "heuristic"), out["reason"])
+    await ed.call("undo", scope="project")
+
+    # one resolution on every device, off by default; a scene decides for itself
+    fixed = ("quality.fixed_resolution.height", "quality.fixed_resolution.width", "quality.fixed_resolution.filter",
+             "quality.thermal_min_render_scale")
+    got = await settings_of(ed, *fixed)
+    ed.check_eq([got[k] for k in fixed], [0, 0, "linear", 50])
+    await ed.call("set_project_settings", values=dict(zip(fixed, [720, 1280, "nearest", 20])))
+    got = await settings_of(ed, *fixed)
+    ed.check_eq([got[k] for k in fixed], [720, 1280, "nearest", 20])
+    ed.check("fixed_resolution" in yaml.read_text(), "saved to project.yaml")
+    await ed.check_error("set_project_settings", values={fixed[0]: 9000}, contains="8192")
+    await ed.check_error("set_project_settings", values={fixed[2]: "cubic"}, contains="linear or nearest")
+    await ed.call("undo", scope="project")
+    ed.check("fixed_resolution" not in yaml.read_text(), "undone on disk")
+    sid = (await ed.call("list_scenes"))["selected_scene_id"]
+    await ed.call("set_scene_settings", scene=sid, settings={"fixed_resolution_enabled": True, "fixed_resolution_height": 0})
+    await ed.check_error("set_scene_settings", scene=sid, settings={"fixed_resolution_width": -1}, contains="0 to 8192")
+
 
 async def test_device_simulation_in_play(ed: Editor):
     ed.require_tools("set_device_simulation", "get_device_info", "play", "wait", "create_entity", "get_post_processing_status",
@@ -268,6 +327,53 @@ async def test_device_simulation_in_play(ed: Editor):
     await ed.call("set_device_simulation", tier="auto", platform="auto", thermal_state="device")
     await ed.check_error("set_device_simulation", tier="extreme")
 
+    # the project's Fixed Resolution in the running game, a script's for the rest of the run, and a scene's own; the Game
+    # view is maximized, so the Scene view does not draw and cannot set anything for it
+    fixed = {"quality.fixed_resolution.height": 36, "quality.fixed_resolution.filter": "nearest"}
+    await ed.call("set_scene_settings", scene=sid, settings={"fixed_resolution_enabled": False})
+    await ed.call("set_project_settings", values=fixed)
+    try:
+        await ed.call("play", action="start", scene=sid)
+        ed.check(await rows_drawn(ed, 38) <= 38, "the project's 36 lines, stretched")
+        await ed.call("eval_lua", code="Device.setFixedResolution(0, 0)")
+        await ed.call("wait", frames=5)
+        native = await rows_drawn(ed)
+        ed.check(native > 76, f"a script's 0: the view's own resolution, {native} lines")
+        await ed.call("play", action="stop")
+        await ed.call("set_scene_settings", scene=sid, settings={"fixed_resolution_enabled": True, "fixed_resolution_width": 0,
+                                                                "fixed_resolution_height": 18, "fixed_resolution_filter": "nearest"})
+        await ed.call("play", action="start", scene=sid)
+        ed.check(await rows_drawn(ed, 20) <= 20, "the scene's own 18 lines")
+    finally:
+        await ed.call("play", action="stop")
+        await ed.call("set_scene_settings", scene=sid, settings={"fixed_resolution_enabled": False})
+        await ed.call("set_project_settings", values={"quality.fixed_resolution.height": 0, "quality.fixed_resolution.filter": "linear"})
+
+
+async def test_platform_defaults(ed: Editor):
+    """get_device_info lists what a simulated platform changes; quality.platform_defaults equal leaves none of the
+    ones the player sees, in one undo step."""
+    key = "quality.platform_defaults"
+    ed.check_eq((await settings_of(ed, key))[key], "equal", "a new project")
+
+    async def differences() -> dict:
+        rows = (await ed.call("get_device_info"))["differences"]
+        return {row["id"]: row for row in rows if row["kind"] not in ("memory", "speed")}
+
+    await ed.call("set_device_simulation", tier="auto", platform="android", thermal_state="device")
+    try:
+        equal = await differences()
+        ed.check(not equal.keys() & {"shadow_quality", "foliage_quality", "particle_budget", "world_collision"}, f"equal: {sorted(equal)}")
+        await ed.call("set_project_settings", values={key: "per_platform"})
+        rows = await differences()
+        ed.check_eq(rows["shadow_quality"]["setting"], "graphics.shadow_tier.android")
+        ed.check("particle_budget" in rows and "world_collision" in rows, f"per platform: {sorted(rows)}")
+        await ed.call("undo", scope="project")
+        ed.check_eq((await settings_of(ed, key))[key], "equal", "one undo step")
+        ed.check_eq(sorted(await differences()), sorted(equal))
+    finally:
+        await ed.call("set_device_simulation", tier="auto", platform="auto", thermal_state="device")
+
 
 async def test_simulated_platform_quality(ed: Editor):
     """Play takes the quality of the simulated platform, iOS apart from Android, and with the tier on auto the
@@ -308,6 +414,33 @@ async def test_simulated_platform_quality(ed: Editor):
         await ed.call("set_project_settings", values=before)
         await ed.call("set_device_simulation", platform="auto")
     await ed.check_error("set_device_simulation", platform="playstation")
+
+
+async def test_simulated_web_pixel_ratio(ed: Editor):
+    """A phone whose platform is Web draws at Project Settings > Web > Max Pixel Ratio, as the web game's canvas does."""
+    before = await settings_of(ed, "web.max_pixel_ratio")
+
+    async def drawn() -> list:
+        await ed.call("wait", frames=3)
+        size = (await ed.call("configure_game_view"))["resolution"]
+        lua = await ed.call("eval_lua", code="return Screen.uiScale, Screen.dpi", allow_edit_mode=True)
+        return [size["width"], size["height"], *lua["values"]]
+
+    try:
+        await ed.call("configure_game_view", device="iphone_13", orientation="portrait")
+        native = await drawn()
+        ed.check_eq(native[:3], [1170, 2532, 3])
+        await ed.call("set_device_simulation", platform="web")
+        for most, expected in ((2, [780, 1688, 2, 192]), (1, [390, 844, 1, 96]), (4, [1170, 2532, 3, 288])):
+            await ed.call("set_project_settings", values={"web.max_pixel_ratio": most})
+            ed.check_eq(await drawn(), expected, f"Max Pixel Ratio {most}")
+        await ed.call("set_device_simulation", platform="auto")
+        ed.check_eq(await drawn(), native, "the phone's own game again")
+    finally:
+        await ed.call("set_device_simulation", platform="auto")
+        await ed.call("configure_game_view", device="none")
+        await ed.call("set_project_settings", values=before)
+    await ed.check_error("set_project_settings", values={"web.max_pixel_ratio": 5})
 
 
 async def test_device_info_quirks(ed: Editor):

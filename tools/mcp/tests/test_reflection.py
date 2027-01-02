@@ -231,9 +231,9 @@ def code_golden_as_now(golden: str) -> str:
 
 def golden_rotations_by_name(golden: str) -> str:
     """A golden captured before scene format 13 / prefab version 12 as this editor writes it: its
-    rotations by name and its version line (all the 12 -> 13 migration changes in these files)"""
+    rotations by name and its version line (all the 12 -> 14 migrations change in these files)"""
     golden = stored_rotations.named(golden)
-    golden = re.sub(r"\AformatVersion: 12\n", "formatVersion: 13\n", golden)
+    golden = re.sub(r"\AformatVersion: 12\n", "formatVersion: 14\n", golden)
     # a prefab's version, and the one a scene's prefab instance records
     return re.sub(r"(?m)^(\s*)version: 11$", r"\1version: 12", golden)
 

@@ -21,6 +21,7 @@
 #include "command/PlayChangeReview.h"
 #include "DocumentFile.h"
 
+#include "McpGivenValues.h"
 #include "McpRefs.h"
 
 #include "Out.h"
@@ -2090,7 +2091,8 @@ Json McpValues::textureToJson(Project* project, SceneProject* scene, const Textu
     for (size_t face = 1; face < 6; face++) {
         if (!texture.getPath(face).empty()) anyOtherFace = true;
     }
-    if ((texture.empty() && !anyOtherFace) || texture.isFramebuffer()) return nullptr;
+    // (a texture whose file could not be read is empty() and still the one assigned)
+    if ((texture.empty() && !anyOtherFace && texture.getPath(0).empty()) || texture.isFramebuffer()) return nullptr;
 
     static const Texture defaults = Stream::savedTexture();
     const bool defaultSampler = texture.getMinFilter() == defaults.getMinFilter() &&
@@ -2128,6 +2130,16 @@ Json McpValues::textureToJson(Project* project, SceneProject* scene, const Textu
     out["wrap_v"] = enumToJson((int)texture.getWrapV(), tableOptions(reflect::enums::kTextureWrap));
     out["alpha_border"] = enumToJson((int)texture.getAlphaBorder(), tableOptions(reflect::enums::kTextureAlphaBorder));
     return out;
+}
+
+void McpValues::addRenderToTexture(Project* project, SceneProject* scene, Entity camera, MultiPropertyCmd& multi) {
+    const CameraComponent* component = scene->scene->findComponent<CameraComponent>(camera);
+    if (component && !component->renderToTexture) {
+        multi.addPropertyCmd<bool>(project, scene->id, camera, ComponentType::CameraComponent, "renderToTexture", true);
+    }
+    if (scene->mainCamera == camera) {
+        multi.addCommand(std::make_unique<SetMainCameraCmd>(project, scene->id, NULL_ENTITY));
+    }
 }
 
 bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Json& value, Texture& out,
@@ -4002,15 +4014,8 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
                 }
                 return new PropertyCmd<Texture>(project, sceneId, entity, component, propertyName, texture, onChanged);
             }
-            // render to texture, as the Inspector's camera picker does it
             auto* multi = new MultiPropertyCmd();
-            CameraComponent* cameraComponent = scene->scene->findComponent<CameraComponent>(camera);
-            if (cameraComponent && !cameraComponent->renderToTexture) {
-                multi->addPropertyCmd<bool>(project, sceneId, camera, ComponentType::CameraComponent, "renderToTexture", true);
-            }
-            if (scene->mainCamera == camera) {
-                multi->addCommand(std::make_unique<SetMainCameraCmd>(project, sceneId, NULL_ENTITY));
-            }
+            addRenderToTexture(project, scene, camera, *multi);
             multi->addPropertyCmd<Texture>(project, sceneId, entity, component, propertyName, texture, onChanged);
             return multi;
         }
@@ -4904,9 +4909,71 @@ namespace {
         return "at most " + numberText(field.max);
     }
 
+    const DedicatedToolRoute* dedicatedToolRoute(const McpValues::Change& change) {
+        const auto routed = std::find_if(std::begin(kDedicatedToolRoutes), std::end(kDedicatedToolRoutes), [&](const DedicatedToolRoute& r) {
+            return r.component == change.component && change.property == r.property;
+        });
+        return routed == std::end(kDedicatedToolRoutes) ? nullptr : routed;
+    }
+
+    bool isReadOnlyField(const reflect::FieldDesc& field) {
+        return (field.flags & (reflect::ReadOnly | reflect::NoMcpWrite | reflect::Derived)) != 0;
+    }
+
+    // A value the scene file does not keep, or keeps only as a copy of others (its declaration says so, or that
+    // of the list or struct it is in): the running editor computes it, so it may change between a read and a set
+    bool isComputed(const McpValues::Change& change) {
+        const reflect::ComponentDesc* desc = reflect::find(change.component);
+        for (size_t end = 0; desc && end != std::string::npos;) {
+            end = change.property.find('.', end + 1);
+            const reflect::FieldDesc* field = reflect::findField(*desc, change.property.substr(0, end));
+            if (!field || !reflect::isSaved(*field) || (field->flags & reflect::Derived)) return true;
+        }
+        return false;
+    }
+
+    // A stored value another tool or the editor sets: given back as it was read it is no change, another one
+    // is refused (checkReflectedChanges). Never a computed one: that answer would depend on the moment
+    bool isSetElsewhere(const McpValues::Change& change) {
+        const reflect::ComponentDesc* desc = reflect::find(change.component);
+        const reflect::FieldDesc* field = desc ? reflect::findField(*desc, change.property) : nullptr;
+        return field && (dedicatedToolRoute(change) || isReadOnlyField(*field)) && !isComputed(change);
+    }
+
+    // names every computed value of the call, so that one corrected call is enough
+    std::string computedValuesError(const std::vector<McpValues::Change>& changes) {
+        std::string names;
+        size_t count = 0;
+        for (const McpValues::Change& change : changes) {
+            const reflect::ComponentDesc* desc = reflect::find(change.component);
+            const reflect::FieldDesc* field = desc ? reflect::findField(*desc, change.property) : nullptr;
+            if (!field || !isReadOnlyField(*field) || !isComputed(change)) continue;
+            names += (count++ ? ", " : "") + McpRefs::componentName(change.component) + "." + change.property;
+        }
+        return names + (count == 1 ? " is read-only: the editor computes it." : " are read-only: the editor computes them.");
+    }
+
 }
 
-bool McpValues::checkReflectedChanges(std::vector<Change>& changes, std::vector<std::string>& warnings, std::string& error) {
+bool McpValues::isAsRead(Project* project, SceneProject* scene, Entity entity, const Change& change, const std::vector<Change>& changes) {
+    if (change.op != "set" || !McpRefs::hasComponent(scene, entity, change.component) ||
+        std::count_if(changes.begin(), changes.end(), [&](const Change& c) { return c.component == change.component && c.property == change.property; }) != 1) {
+        return false;
+    }
+    ReadContext context;
+    context.project = project;
+    context.scene = scene;
+    context.entity = entity;
+    context.component = change.component;
+    const PropertyData property = Catalog::findProperty(scene->scene, entity, change.component, change.property);
+    if (property.ref && readProperty(context, change.property, property) == change.value) return true;
+    bool found = false;
+    const Json stored = readYamlProperty(context, change.property, found);
+    return found && stored == change.value;
+}
+
+bool McpValues::checkReflectedChanges(std::vector<Change>& changes, std::vector<std::string>& warnings, std::string& error,
+                                      const std::function<bool(const Change&)>& asRead) {
     for (Change& change : changes) {
         const reflect::ComponentDesc* desc = reflect::find(change.component);
         if (!desc) continue;
@@ -4921,15 +4988,14 @@ bool McpValues::checkReflectedChanges(std::vector<Change>& changes, std::vector<
                 change.property = canonical;
             }
         }
-        const auto routed = std::find_if(std::begin(kDedicatedToolRoutes), std::end(kDedicatedToolRoutes), [&](const DedicatedToolRoute& r) {
-            return r.component == change.component && change.property == r.property;
-        });
-        if (routed != std::end(kDedicatedToolRoutes)) {
+        const DedicatedToolRoute* routed = dedicatedToolRoute(change);
+        if (asRead && isSetElsewhere(change) && asRead(change)) continue;
+        if (routed) {
             error = component + "." + change.property + " is not set here: " + routed->route + ".";
             return false;
         }
-        if (field->flags & (reflect::ReadOnly | reflect::NoMcpWrite | reflect::Derived)) {
-            error = component + "." + change.property + " is read-only: the editor sets it.";
+        if (isReadOnlyField(*field)) {
+            error = isComputed(change) ? computedValuesError(changes) : component + "." + change.property + " is read-only: the editor sets it.";
             return false;
         }
         double bad = 0.0;
@@ -5227,6 +5293,7 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                     entryKeys[entryCollection].insert(entryKey);
                     continue;
                 }
+                if (isSetElsewhere(change) && isAsRead(project, scene, entity, change, changes)) continue;
                 // (a set writes: one past the last element appends it)
                 const PropertyData property = Catalog::findProperty(scene->scene, entity, component, change.property, change.op == "set");
                 const bool typedProperty = property.ref && change.op == "set" &&
@@ -5255,6 +5322,7 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                     Command* cmd = buildPropertyCommand(project, scene->id, entity, component, change.property, property, change.value, why,
                                                         nullptr, pendingShaderFor(change.property));
                     if (!cmd) {
+                        if (isAsRead(project, scene, entity, change, changes)) continue;
                         error = componentLabel + "." + change.property + " on " + label + ": " + why;
                         return false;
                     }
@@ -5262,6 +5330,9 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                     continue;
                 }
                 const bool known = property.ref && property.type == PropertyType::Custom;
+                bool stored = false;
+                if (known && change.op == "set") readYamlProperty(readCtx, change.property, stored);
+                if (known && change.op == "set" && !stored && isAsRead(project, scene, entity, change, changes)) continue;
                 yamlEdits.push_back({change.property, change.op, change.value, change.index, known});
             }
             for (const auto& [collectionName, value] : entryEdits) {
@@ -5276,7 +5347,15 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                 typed.emplace_back(cmd);
             }
             if (!yamlEdits.empty() || !titleOverrideEdits.empty()) {
-                YAML::Node value = YAML::Clone(EntityClipboard::encodeComponent(scene->scene, entity, component));
+                GivenValues given;
+                given.project = project;
+                given.scene = scene;
+                given.entity = entity;
+                given.component = reflect::find(component);
+                given.before = EntityClipboard::encodeComponent(scene->scene, entity, component);
+                // (one at its defaults may write nothing at all)
+                YAML::Node value = given.before.IsMap() ? YAML::Clone(given.before) : YAML::Node(YAML::NodeType::Map);
+                given.value.reset(value);
                 if (!titleOverrideEdits.empty()) {
                     std::string why;
                     const TitleArtRendererComponent* title = scene->scene->findComponent<TitleArtRendererComponent>(entity);
@@ -5345,6 +5424,11 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                         return false;
                     }
                     syncListCount(value, edit.property);
+                    if (edit.op == "set") given.paths.push_back(edit.property);
+                    if (edit.op == "insert") {
+                        const long at = edit.index < 0 ? static_cast<long>(findYamlPath(value, edit.property).size()) - 1 : edit.index;
+                        given.paths.push_back(edit.property + "[" + std::to_string(at) + "]");
+                    }
                 }
                 if (!unknownNames.empty()) {
                     error = unknownPropertiesText(componentLabel, label, unknownNames) + " Properties: " +
@@ -5402,16 +5486,12 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                         return false;
                     }
                 }
-                auto clip = std::make_shared<ComponentClip>();
-                clip->project = EntityClipboard::projectKey(project);
-                clip->sceneId = scene->id;
-                clip->type = component;
-                clip->entity = entity;
-                clip->value = value;
-                // the GameObject's own references stay: every entity of the scene is "still there"
-                for (Entity other : scene->entities) {
-                    if (scene->scene->isEntityCreated(other)) clip->externalNames[other] = scene->scene->getEntityName(other);
+                std::string where, why;
+                if (!takeGivenValues(given, multi, where, why)) {
+                    error = componentLabel + "." + where + " on " + label + ": " + why;
+                    return false;
                 }
+                auto clip = EntityClipboard::valuesClip(project, scene->id, entity, component, value);
                 multi.addCommand(std::make_unique<ComponentValuesCmd>(project, scene->id, std::vector<Entity>{entity}, component, clip));
             }
             for (auto& cmd : typed) multi.addCommand(std::move(cmd));

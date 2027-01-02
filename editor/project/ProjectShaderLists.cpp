@@ -15,6 +15,7 @@
 #include "System.h"
 #include "players/ModuleUsage.h"
 #include "players/PlayerRuntimes.h"
+#include "device/QualityResolver.h"
 #include "pool/ShaderPool.h"
 #include "project/ProjectCook.h"
 #include "shader/ShaderVariantCollector.h"
@@ -24,6 +25,7 @@
 #include "vfx/VfxBaked.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -153,6 +155,7 @@ std::string editor::Project::Impl::shaderListContext() const {
     text += PlayerRuntimes::editorVersion() + '\n';
     addFileStamp(text, FileUtils::pathToGenericUtf8(FileUtils::getExecutablePath()), FileUtils::getExecutablePath());
     text += std::to_string(static_cast<int>(facade().settings().getMobilePbrTier())) + '\n';
+    text += std::to_string(static_cast<int>(facade().settings().getLightMode())) + '\n';
     // Closed scenes must be reconsidered when the project's tier caps, effect switches
     // or thermal response change, even if neither the scene nor a script was edited.
     text += facade().settings().getDeviceSettings().toJson() + '\n';
@@ -482,6 +485,43 @@ editor::ShaderListStatus editor::ProjectShaders::refreshClosedSceneShaderKeys(co
     return status;
 }
 
+void editor::ProjectShaders::withSettingsOf(const Project& build, const std::function<void()>& work) {
+    struct Values {
+        std::array<ShadowTier, ShadowTiers::PLATFORM_COUNT> shadows;
+        std::array<terraincore::TerrainQuality, terraincore::TerrainQualitySettings::PLATFORM_COUNT> terrains;
+        DeviceSettings device;
+        LightMode lights;
+        PbrTier materials;
+
+        explicit Values(const ProjectSettings& from)
+            : device(from.getDeviceSettings()), lights(from.getLightMode()), materials(from.getMobilePbrTier()) {
+            for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) shadows[platform] = from.getShadowTier(platform);
+            for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) terrains[platform] = from.getTerrainQualityTier(platform);
+        }
+        void apply(ProjectSettings& to) const {
+            for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) to.setShadowTier(platform, shadows[platform]);
+            for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) to.setTerrainQualityTier(platform, terrains[platform]);
+            to.setDeviceSettings(device);
+            to.setLightMode(lights);
+            to.setMobilePbrTier(materials);
+        }
+    };
+    // the engine's too, which the lists read: back in place before the editor draws its next frame
+    struct Restore {
+        ProjectSettings& settings;
+        const Values before;
+        explicit Restore(ProjectSettings& settings) : settings(settings), before(settings) { QualityResolver::pushState(); }
+        ~Restore() {
+            before.apply(settings);
+            QualityResolver::popState();
+        }
+    };
+    if (&build == &facade()) return work();
+    const Restore restore(facade().settings());
+    Values(build.settings()).apply(facade().settings());
+    work();
+}
+
 void editor::ProjectShaders::collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks,
                                                     const std::set<uint32_t>* onlyScenes, std::set<ShaderKey>* onlyDrawn) const {
     // the generated main.cpp registers every scene stack, so any of them can be loaded; the
@@ -508,13 +548,19 @@ void editor::ProjectShaders::collectBuildShaderKeys(std::set<ShaderKey>& keys, s
             drawn.insert(ShaderPool::normalizeKey(key));
         }
     }
+    std::set<ShaderKey> given = keys;
+    ShaderVariantCollector::addDirectionalOnlyTwins(given);
+    ShaderVariantCollector::addShadowTierTwins(given);
+    std::set<ShaderKey> drawnAlone;
+    std::set_difference(drawn.begin(), drawn.end(), given.begin(), given.end(), std::inserter(drawnAlone, drawnAlone.end()));
     if (onlyDrawn) {
-        std::set<ShaderKey> given = keys;
-        ShaderVariantCollector::addDirectionalOnlyTwins(given);
-        std::set_difference(drawn.begin(), drawn.end(), given.begin(), given.end(), std::inserter(*onlyDrawn, onlyDrawn->end()));
+        onlyDrawn->insert(drawnAlone.begin(), drawnAlone.end());
         dropDeadForkKeys(*onlyDrawn);
     }
+    // what the content does not give is known as this computer drew it alone
+    ShaderVariantCollector::addLowerTierTwins(drawnAlone);
     keys.insert(drawn.begin(), drawn.end());
+    keys.insert(drawnAlone.begin(), drawnAlone.end());
     dropDeadForkKeys(keys, deadForks);
 }
 
@@ -533,6 +579,7 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
     }
     std::set<ShaderKey> given = keys;
     ShaderVariantCollector::addDirectionalOnlyTwins(given);
+    ShaderVariantCollector::addShadowTierTwins(given);
     // the shader warm-up list's variants (spec S32 R11): what Play used ships, even when no scene
     // records it (a material a script swaps in). Whatever Include in Builds says: Stop puts there
     // what it once wrote into the scene files (S98 REQ-27); the setting governs the replay at start
@@ -543,23 +590,34 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
             std::vector<ShaderKey> warmup;
             // one that does not read is warned about where the export writes it
             if (ShaderWarmup::readShaderKeys(text, warmup)) {
+                std::set<ShaderKey> played;
                 for (ShaderKey key : warmup) {
                     const ShaderKey normalized = ShaderPool::normalizeKey(key);
-                    keys.insert(normalized);
-                    if (onlyPlayed && !given.count(normalized)) onlyPlayed->insert(normalized);
+                    if (!given.count(normalized)) played.insert(normalized);
                 }
+                if (onlyPlayed) onlyPlayed->insert(played.begin(), played.end());
+                ShaderVariantCollector::addLowerTierTwins(played);
+                keys.insert(played.begin(), played.end());
             }
         }
     }
     // (a scene saved while its lights were all directional holds the 'Dlo' variants alone)
     ShaderVariantCollector::addDirectionalOnlyTwins(keys);
+    ShaderVariantCollector::addShadowTierTwins(keys);
+    // a scene of Quality Auto lists the High filters' variants for any platform of High: no backend's build
+    // has them when there is none (an export leaves them out per backend, Exporter::cooksHighShadows)
+    if (std::none_of(std::begin(impl->shadowTiers), std::end(impl->shadowTiers), ShadowTiers::usesHighFilters) && !buildAsksForHighShadows()) {
+        const auto isHigh = [](const ShaderKey& key) {
+            return ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && (key.properties & ShaderPool::getShadowsHQProperty());
+        };
+        std::erase_if(keys, isHigh);
+        if (onlyPlayed) std::erase_if(*onlyPlayed, isHigh);
+    }
     // a deleted fork's variants the additions or the warm-up list still name
     dropDeadForkKeys(keys, deadForks);
     if (onlyPlayed) dropDeadForkKeys(*onlyPlayed);
-    for (ShaderKey key : exclusions) {
-        keys.erase(ShaderPool::normalizeKey(key));
-        if (onlyPlayed) onlyPlayed->erase(ShaderPool::normalizeKey(key));
-    }
+    ShaderVariantCollector::removeExcluded(keys, exclusions);
+    if (onlyPlayed) ShaderVariantCollector::removeExcluded(*onlyPlayed, exclusions);
     return keys;
 }
 
@@ -619,6 +677,7 @@ void editor::ProjectShaders::addPlayShaderKeysToWarmup(const std::map<uint32_t, 
                 normalized.insert(ShaderPool::normalizeKey(key));
             }
             ShaderVariantCollector::addDirectionalOnlyTwins(normalized);
+            ShaderVariantCollector::addShadowTierTwins(normalized);
             for (ShaderKey key : normalized) {
                 candidates.erase(key);
             }

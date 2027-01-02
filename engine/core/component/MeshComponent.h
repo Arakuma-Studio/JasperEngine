@@ -127,6 +127,9 @@ namespace jasperengine{
         // what they were picked for
         AABB bounds;
         uint32_t layerBit = 0;
+        // picked for the variant of a scene of one light: its other lights went into the SH
+        // (here, in reachMask's padding: a byte among the flags below makes every mesh 8 bytes larger)
+        bool singleLight = false;
         uint64_t reachMask = 0; // bit (index % 64) of each scene light that reached the mesh
         uint64_t epoch = 0;     // RenderSystem's light list epoch, 0 = not picked yet
         // a directional light went into the SH (more directional lights than the cap)
@@ -513,9 +516,10 @@ namespace jasperengine{
         uint16_t lodFadeShaderId = 0;
         bool lodFadeChecked = false;
         bool lodFadeRefused = false;
-        // set at load: it draws with the built-in Mesh or Lit shader and depth program (only
-        // those get detail levels: another vertex stage may move the vertices)
-        bool lodBuiltinShader = true;
+        // set at load: its vertices are the engine's, with the built-in Mesh or Lit shader or a fork
+        // that kept their vertex stage, and the built-in depth program (only those get detail
+        // levels: another vertex stage may move the vertices, RenderSystem::getVertexStage)
+        bool lodEngineVertices = true;
 
         // the material's extra pass as loaded (null: none, nothing allocated)
         std::shared_ptr<SubmeshExtraPass> extraPass;

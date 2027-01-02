@@ -15,6 +15,7 @@ set(JASPER_TEST_SUPPORT_SOURCES
     ImageCompare.cpp
     LogCapture.cpp
     LuaStackCheck.cpp
+    MainQueueCheck.cpp
     PhysicsJobsWait.cpp
     PoolLeftovers.cpp
     TempDir.cpp
@@ -29,6 +30,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT JASPERENGINE_SHARED)
         HeadlessContext.cpp
         Readback.cpp
         ${JASPERENGINE_ROOT}/platform/linux/WindowLinux.cpp
+        # (WindowLinux ends its raw mouse motion), and the events of exported games (core-tests WindowLinuxCapture.*)
+        ${JASPERENGINE_ROOT}/platform/linux/X11Pen.cpp
+        ${JASPERENGINE_ROOT}/platform/linux/LinuxInputRouter.cpp
         # the hidden-window state and the pads of exported games (core-tests X11Visibility.*,
         # GamepadLinux.*)
         ${JASPERENGINE_ROOT}/platform/linux/X11Visibility.cpp

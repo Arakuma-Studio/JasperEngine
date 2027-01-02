@@ -11,6 +11,10 @@
 
 #include "AppSettings.h"
 #include "Project.h"
+#include "Scene.h"
+#include "component/ImageComponent.h"
+#include "component/TitleArtRendererComponent.h"
+#include "component/UIComponent.h"
 #include "support/EditorTestSupport.h"
 #include "titleart/TitleArtIO.h"
 #include "titleart/runtime/TitleArtRuntimeFonts.h"
@@ -205,6 +209,15 @@ TEST(TitleArtRuntimeFonts, AFontInAlwaysIncludeShipsWholeBesideTheSubset) {
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_EQ(result.shipped.size(), 1u) << "the document still names its subset";
     EXPECT_TRUE(fs::exists(build / FONT));
+
+    // a Build Profile's list, not the project's (red before: the project's alone was asked)
+    const std::shared_ptr<Project> profile = Project::makeSettingsSnapshot(project);
+    for (const bool listed : {false, true}) {
+        profile->settings().setAssetStripping(listed ? settings : before);
+        const fs::path profiled = buildAssets();
+        ASSERT_TRUE(shipTitleArtFonts(&project, realtimePlan(), profiled, profile.get()).ok);
+        EXPECT_EQ(fs::exists(profiled / FONT), listed);
+    }
 }
 
 // A path a script builds is no reference the index can follow, but Referenced Only keeps what it may name: so does this
@@ -236,6 +249,39 @@ TEST(TitleArtRuntimeFonts, BakedOnlyTitlesShipNoFont) {
     EXPECT_TRUE(result.shipped.empty());
     EXPECT_TRUE(result.credits.empty());
     EXPECT_NE(titleArtRuntimeFontsReadAll(build / DOC).find(FONT), std::string::npos) << "the document is left as it is";
+}
+
+// A live title's prebaked scale is of the build's canvas, a Build Profile's own one too (red before: the project's)
+TEST(TitleArtRuntimeFonts, APlansScaleIsOfTheBuildsCanvas) {
+    ASSERT_TRUE(titleArtRuntimeFontsHeadless().ready);
+    Project& project = *titleArtRuntimeFontsHeadless().project;
+    project.createNewScene("Hud", SceneType::SCENE_UI);
+    SceneProject* hud = project.getSelectedScene();
+    ASSERT_TRUE(hud && hud->scene);
+    hud->filepath = "Hud.scene";   // (a scene without a file is none of the build's)
+    const Entity entity = hud->scene->createEntity();
+    hud->entities.push_back(entity);
+    TitleArtRendererComponent title;
+    title.title = AssetRef(SCRIPT_DOC);
+    title.renderMode = TitleArtRenderMode::REALTIME;
+    hud->scene->addComponent<UIComponent>(entity, {});
+    hud->scene->addComponent<ImageComponent>(entity, {});
+    hud->scene->addComponent<TitleArtRendererComponent>(entity, std::move(title));
+    const TitleArtProjectSettings before = project.settings().getTitleArtSettings();
+    TitleArtProjectSettings settings = before;
+    settings.referenceHeight = 2 * static_cast<int>(project.settings().getCanvasHeight());
+    project.settings().setTitleArtSettings(settings);
+    const std::shared_ptr<Project> profile = Project::makeSettingsSnapshot(project);
+    profile->settings().setCanvasSize(project.settings().getCanvasWidth(), 2 * project.settings().getCanvasHeight());
+    const auto scale = [&](const Project* of) {
+        for (const TitleArtShippedInstance& instance : planTitleArtExport(&project, of).instances)
+            if (instance.title == SCRIPT_DOC) return instance.resolution;
+        return 0.0f;
+    };
+    EXPECT_FLOAT_EQ(scale(nullptr), 2.0f);
+    EXPECT_FLOAT_EQ(scale(profile.get()), 1.0f);
+    project.settings().setTitleArtSettings(before);
+    project.deleteSceneProject(hud);
 }
 
 }  // namespace TitleArtRuntimeFontsTest_cpp

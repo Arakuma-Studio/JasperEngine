@@ -7,13 +7,14 @@
 // and sorted by distance band and render state, a rigid mesh's bounds ignore a bone palette it
 // holds, the swapchain's pipelines are not made while the frame draws into an engine framebuffer,
 // and a scene lit by directional lights alone draws the built-in Lit's 'Dlo' variant (the same
-// image). Only engine API older than these changes is used: every test here fails without them.
+// image), a fork of today's Lit too. Every test here fails without these changes.
 // glcore and Vulkan.
 
 #include "Engine.h"
 #include "Scene.h"
 #include "component/MeshComponent.h"
 #include "component/Transform.h"
+#include "device/Device.h"
 #include "texture/Framebuffer.h"
 #include "object/Camera.h"
 #include "object/Light.h"
@@ -21,7 +22,11 @@
 #include "object/Primitive.h"
 #include "render/LightingTiers.h"
 #include "pool/ShaderPool.h"
+#include "render/ShaderRender.h"
 #include "render/SystemRender.h"
+#include "shader/RuntimeShaderCompiler.h"
+#include "shader/ShaderManifest.h"
+#include "shader/ShaderVariantCompiler.h"
 #include "subsystem/RenderSystem.h"
 
 #include "GpuEnvironment.h"
@@ -31,6 +36,8 @@
 #include <gtest/gtest.h>
 
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <vector>
 
@@ -334,6 +341,171 @@ TEST_F(DrawPerfGpu, ArrivingPointLightIsDrawnByDirectionalOnlyMeshes){
     EXPECT_GT(arriving, before + 10.0f) << "the arriving point light was not drawn";
     EXPECT_GT(settled, before + 10.0f);
     LightingTiers::setLightMode(LightMode::AUTOMATIC);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // shaders/litFork: today's Lit, as fork_shader copies it; oldFork/litFork: with its own copy of a
+    // lights.glsl from before the one-light variants
+    bool readLitFork(const std::string& path, std::string& content){
+        if (path == "oldFork/includes/lights.glsl"){
+            std::ifstream in(JASPER_TEST_SOURCE_DIR "/fixtures/shader/old_lights_fork/includes/lights.glsl");
+            content.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            return !content.empty();
+        }
+        const auto& sources = ShaderVariantCompiler::getLibrarySources();
+        const bool fork = path.rfind("shaders/litFork.", 0) == 0 || path.rfind("oldFork/litFork.", 0) == 0;
+        const auto source = fork ? sources.find("mesh" + path.substr(path.rfind('.'))) : sources.end();
+        if (source == sources.end())
+            return false;
+        content = source->second;
+        return true;
+    }
+
+}
+
+// an unmodified fork of Lit draws 'Dlo' under a sun, and a point light added at run time, as the
+// built-in Lit does
+TEST_F(DrawPerfGpu, AForkOfLitDrawsDirectionalOnlyAndAnArrivingPointLight){
+    JASPER_REQUIRE_GPU();
+    LightingTiers::setLightMode(LightMode::PER_OBJECT);
+    ShaderManifests::setForkReader(readLitFork);
+    ShaderManifests::clearForks();
+    sun(true).setIntensity(0.4f);
+    for (int i = 0; i < 4; i++)
+        box(-1.8f + 1.2f * (float)i, -0.3f + 0.2f * (float)i, 26.0f - 0.5f * (float)i, true).setScale(1.5f);
+    const auto draw = [&](const std::string& shader, bool directionalOnly){
+        for (const auto& made : boxes)
+            made->setCustomShader(shader);
+        settle();
+        const uint64_t properties = boxes[0]->getComponent<MeshComponent>().submeshes[0].shaderProperties;
+        EXPECT_EQ((properties & DRAW_PERF_DIRECTIONAL_ONLY_BIT) != 0, directionalOnly) << "'" << shader << "'";
+        return readDrawPerfTarget();
+    };
+    const std::vector<uint8_t> builtinSun = draw("", true);
+    EXPECT_EQ(differingBytes(builtinSun, draw("shaders/litFork", true)), 0u) << "the fork draws another image under the sun";
+
+    // the point light arrives while the fork draws 'Dlo'
+    lights.push_back(std::make_unique<Light>(&scene));
+    Light& bulb = *lights.back();
+    bulb.setType(LightType::POINT);
+    bulb.setPosition(0.0f, 1.0f, 28.0f);
+    bulb.setRange(20.0f);
+    bulb.setIntensity(20.0f);
+    settle();
+    const std::vector<uint8_t> forkBulb = draw("shaders/litFork", false);
+    EXPECT_GT(differingBytes(builtinSun, forkBulb), 1000u) << "the arriving point light was not drawn";
+    EXPECT_EQ(differingBytes(forkBulb, draw("", false)), 0u) << "the fork draws the point light another way";
+    ShaderManifests::setForkReader(nullptr);
+    ShaderManifests::clearForks();
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// a scene of one light without shadows draws with light loops of one turn ('Lim', LIGHT_CAPACITY 1): the
+// built-in Lit, forks of it and the library's lit shaders. The image is the one the variant for several
+// lights draws, and a second light added at run time is drawn from its first frame on
+TEST_F(DrawPerfGpu, OneLightDrawsTheSameImageAndASecondOneIsDrawn){
+    JASPER_REQUIRE_GPU();
+    LightingTiers::setLightMode(LightMode::PER_OBJECT);
+    ShaderManifests::setForkReader(readLitFork);
+    ShaderManifests::clearForks();
+    sun(false).setIntensity(0.4f);
+    for (int i = 0; i < 4; i++)
+        box(-1.2f + 1.2f * (float)i, -0.2f + 0.2f * (float)i, 26.0f - 0.5f * (float)i, true).setScale(1.5f);   // the second in the centre
+    const std::vector<std::string> shaders = {"", "shaders/litFork", "oldFork/litFork", "library:toon", "library:simple_lit", "library:foliage"};
+    const auto draw = [&](const std::string& shader, bool one){
+        for (const auto& made : boxes){
+            made->setCustomShader(shader);
+            // (the wind moves with the time)
+            if (shader == "library:foliage")
+                made->setShaderUniform("windStrength", 0.0f);
+            else
+                made->removeShaderUniform("windStrength");
+        }
+        settle();
+        const uint64_t properties = boxes[0]->getComponent<MeshComponent>().submeshes[0].shaderProperties;
+        EXPECT_NE(properties & shaderPropertyBit(3), 0u) << "'" << shader << "' is not lit";
+        EXPECT_EQ(ShaderPool::isSingleLight(properties), one) << "'" << shader << "'";
+        return readDrawPerfTarget();
+    };
+    std::vector<std::vector<uint8_t>> one, several, both;
+    for (const std::string& shader : shaders)
+        one.push_back(draw(shader, true));
+
+    // the second light arrives while the last shader's boxes draw the variant of one: in their SH at first
+    const float before = centreLuminance();
+    lights.push_back(std::make_unique<Light>(&scene));
+    Light& second = *lights.back();
+    second.setType(LightType::DIRECTIONAL);
+    second.setDirection(0.3f, -0.4f, -1.0f);
+    second.setIntensity(2.0f);
+    second.setShadows(false);
+    GpuEnvironment::drawFrames(1);
+    EXPECT_GT(centreLuminance(), before + 10.0f) << "the arriving light was not drawn";
+    for (const std::string& shader : shaders)
+        both.push_back(draw(shader, false));
+    // (a disabled light is still one of the scene's: the variants for several lights, one light drawn)
+    second.setEnabled(false);
+    for (const std::string& shader : shaders)
+        several.push_back(draw(shader, false));
+
+    for (size_t i = 0; i < shaders.size(); i++){
+        EXPECT_EQ(differingBytes(one[i], several[i]), 0u) << "'" << shaders[i] << "' draws one light another way";
+        EXPECT_GT(differingBytes(one[i], both[i]), 1000u) << "'" << shaders[i] << "' does not draw the second light";
+    }
+    ShaderManifests::setForkReader(nullptr);
+    ShaderManifests::clearForks();
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// a second light that casts shadows, on a device at the Low tier, while its shadowed variant is not there:
+// the variant for several lights stands in, never the one-light variant the scene drew with before
+TEST_F(DrawPerfGpu, ASecondLightIsDrawnWhileItsLowShadowVariantIsMissing){
+    JASPER_REQUIRE_GPU();
+    LightingTiers::setLightMode(LightMode::PER_OBJECT);
+    sun(false).setIntensity(0.4f);
+    box(0.0f, 0.0f, 26.0f, true).setScale(1.5f);
+    settle();
+    const uint64_t oneLight = boxes[0]->getComponent<MeshComponent>().submeshes[0].shaderProperties;
+    ASSERT_TRUE(ShaderPool::isSingleLight(oneLight));
+    // (the variant the box draws, Lit Quality included)
+    const std::shared_ptr<ShaderRender> keptOne = boxes[0]->getComponent<MeshComponent>().submeshes[0].shader;
+    const float before = centreLuminance();
+
+    lights.push_back(std::make_unique<Light>(&scene));
+    Light& second = *lights.back();
+    second.setType(LightType::DIRECTIONAL);
+    second.setDirection(0.3f, -0.4f, -1.0f);
+    second.setIntensity(2.0f);
+    second.setShadows(false);
+    settle();
+    const uint64_t several = boxes[0]->getComponent<MeshComponent>().submeshes[0].shaderProperties;
+    ASSERT_EQ(several, oneLight & ~ShaderPool::getSingleLightProperty());
+    const std::shared_ptr<ShaderRender> keptSeveral = boxes[0]->getComponent<MeshComponent>().submeshes[0].shader;
+    const float both = centreLuminance();
+    ASSERT_GT(both, before + 10.0f);
+
+    // the shadowed variants never finish building
+    ShaderPool::setShaderBuilder([](ShaderKey key){
+        if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && (ShaderPool::getPropertiesFromKey(key) & shaderPropertyBit(4)))
+            return ShaderBuildResult({}, ResourceLoadState::Loading);
+        return RuntimeShaderCompiler::request(key);
+    });
+    DeviceSimulation simulation;
+    simulation.platform = Platform::Android;
+    Device::setSimulation(simulation);
+    struct Reset{ ~Reset(){ ShaderPool::setShaderBuilder(nullptr); Device::setSimulation({}); } } reset;
+    boxes.clear();
+    scene.setShadowQuality(ShadowQuality::LOW);
+    second.setShadows(true);
+    box(0.0f, 0.0f, 26.0f, true).setScale(1.5f);
+    const auto& submesh = boxes[0]->getComponent<MeshComponent>().submeshes[0];
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return submesh.shader && submesh.shader->isCreated(); })) << "nothing stood in";
+    GpuEnvironment::drawFrames(3);
+    EXPECT_EQ(submesh.shaderProperties, several | shaderPropertyBit(4) | ShaderPool::getShadowsLowProperty());
+    EXPECT_EQ(submesh.shader, keptSeveral);
+    EXPECT_NEAR(centreLuminance(), both, 2.0f) << "the second light was not drawn";
     EXPECT_NO_ENGINE_ERRORS();
 }
 

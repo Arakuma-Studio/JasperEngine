@@ -16,6 +16,7 @@
 #include "device/Device.h"
 #include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
+#include "players/ModuleUsage.h"
 #include "reload/HotReloadService.h"
 #include "reload/handlers/ReloadHandlers.h"
 #include "support/QueuedEditorHost.h"
@@ -677,9 +678,11 @@ TEST_F(VoxelSceneTest, ExportCooksSlotSlices) {
     project->settings().setCompressTerrainLayers(true);
 
     std::map<std::string, TextureCookInputs> inputs;
-    std::set<std::string> dropped;
+    TerrainLayerArrays arrays;
+    arrays.collect({"scene Main Scene", sceneProject->scene, sceneProject->entities}, true);
+    TerrainSliceCook cook;
     std::string error;
-    ASSERT_TRUE(gatherTerrainSliceInputs(*project, inputs, dropped, error)) << error;
+    ASSERT_TRUE(gatherTerrainSliceInputs(*project, arrays, {}, inputs, cook, error)) << error;
     EXPECT_EQ(inputs.count(terraincore::cookedSliceIndexKey("voxels/rock.png")), 1u) << inputs.size() << " slices";
 }
 

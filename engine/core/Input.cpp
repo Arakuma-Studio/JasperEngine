@@ -26,6 +26,7 @@ using namespace jasperengine;
 
 double Input::multiTapTime = 0.3;       // UISystem's double-click time
 float Input::multiTapDistance = 24.0f;  // canvas px
+float Input::dragThreshold = 0.0f;      // mm
 
 // The state lives in fixed arrays, so a frame makes no heap allocation: a control's edges are
 // counted in three windows (pending, frame, fixed), and the controls with edges in each window
@@ -152,6 +153,7 @@ namespace {
         bool mouseEntered = false;
         int modifiers = 0;
         PointerLockState pointerLock = PointerLockState::UNLOCKED;
+        bool rawMouseDelta = false;
         float penPressure = -1.0f;
 
         PadSlot pads[D_INPUT_MAX_GAMEPADS];
@@ -481,8 +483,20 @@ void Input::addMouseDelta(float dx, float dy){
     state().pendingDelta += Vector2(dx, dy);
 }
 
+void Input::setRawMouseDelta(bool raw){
+    state().rawMouseDelta = raw;
+}
+
+bool Input::isRawMouseDelta(){
+    return state().rawMouseDelta;
+}
+
 void Input::resetMouseMovement(){
     state().hasLastMove = false;
+}
+
+bool Input::isMouseMovementKnown(){
+    return state().hasLastMove;
 }
 
 void Input::setMouseScroll(float xoffset, float yoffset){
@@ -593,6 +607,8 @@ void Input::addGamepad(int id, const std::string& name){
 }
 
 void Input::removeGamepad(int id){
+    // however a pad goes, its button icons go too
+    InputSchemeTracker::noteGamepadDisconnected(id);
     InputState& s = state();
     const int slot = findConnectedPadSlot(id);
     if (slot < 0)

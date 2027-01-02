@@ -6,6 +6,7 @@
 #endif
 #include "thread/ThreadUtil.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 
 #include <algorithm>
 #include <array>
@@ -18,7 +19,6 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <mutex>
 #include <random>
 #include <thread>
@@ -810,19 +810,8 @@ struct ConvexDecompositionCache::Impl {
             return false;
         }
         std::vector<uint8_t> bytes;
-        try{
-            std::ifstream in(path, std::ios::binary);
-            if (!in){
-                return false;
-            }
-            bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-            if (in.bad()){
-                return false;
-            }
-        }catch (const std::exception&){
-            // libstdc++ throws on a read error whatever the stream's exception mask: a miss, the
-            // file may be fine for the next reader
-            return false;
+        if (!SharedFileReader::readAll(path, bytes)){
+            return false;       // the file may be fine for the next reader
         }
         if (!decodeHulls(bytes, key, out)){
             std::filesystem::remove(path, ec);

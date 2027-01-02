@@ -53,6 +53,26 @@ namespace {
         hash.add(ec ? uint64_t(0) : (uint64_t)time.time_since_epoch().count());
     }
 
+    // the lists a build of the active Build Profile reads: the profile's own where it overrides one (or the Shader
+    // Globals, whose textures a build adds to them), else the project's. `overrides`: whether it does (and resolves), when asked
+    AssetStrippingSettings playContentStripping(Project& project, bool* overrides = nullptr) {
+        if (overrides) *overrides = false;
+        const std::shared_ptr<const BuildProfile> profile = buildprofiles::active(project.getProjectPath());
+        const auto sets = [&](const char* key) { return profile->overrides.count(key) > 0; };
+        if (!profile || (!sets("player.asset_stripping") && !sets("player.always_include") && !sets("player.exclude_from_build") &&
+                         !sets("graphics.shader_globals")))
+            return project.settings().getAssetStripping();
+        std::vector<BuildWarning> warnings;
+        std::string error;
+        const std::shared_ptr<Project> settings = resolveBuildSettings(project, profile.get(), warnings, error);
+        if (!settings) {
+            if (overrides) Out::warning("Check Build Content in Play checks with the project's own Asset Stripping: %s", error.c_str());
+            return project.settings().getAssetStripping();
+        }
+        if (overrides) *overrides = true;
+        return settings->settings().getAssetStripping();
+    }
+
     // the Lua stack of the load when the main thread runs Lua now, else ""
     std::string playContentTraceback() {
         if (!LuaBinding::isLuaThread()) return std::string();
@@ -156,6 +176,7 @@ struct PlayContentCheck::Prep {
     bool keyed = false;
     std::string key;
     std::unique_ptr<AssetStrippingPlan::Builder> builder;
+    AssetStrippingSettings stripping;
 };
 
 PlayContentCheck& PlayContentCheck::get() {
@@ -167,17 +188,16 @@ PlayContentCheck::PlayContentCheck() = default;
 PlayContentCheck::~PlayContentCheck() = default;
 
 bool PlayContentCheck::strips(Project& project) {
-    const AssetStrippingSettings& settings = project.settings().getAssetStripping();
+    const AssetStrippingSettings settings = playContentStripping(project);
     if (settings.mode == AssetStrippingMode::ReferencedOnly || !settings.exclude.empty()) return true;
     const std::shared_ptr<const BuildProfile> profile = buildprofiles::active(project.getProjectPath());
     return profile && (!profile->excludePaths.empty() || !profile->excludeLabels.empty());
 }
 
-std::string PlayContentCheck::fastKeyOf(Project& project) {
+std::string PlayContentCheck::fastKeyOf(Project& project, const AssetStrippingSettings& settings) {
     PlayContentHash hash;
     hash.add(project.getAssetIndex().getVersion());
     hash.add(project.getAssetDatabase().getVersion());
-    const AssetStrippingSettings& settings = project.settings().getAssetStripping();
     hash.add(assetStrippingModeName(settings.mode));
     for (const std::string& glob : settings.alwaysInclude) hash.add("+" + glob);
     for (const std::string& glob : settings.exclude) hash.add("-" + glob);
@@ -219,28 +239,23 @@ bool PlayContentCheck::begin(Project& project, const std::string& sceneName) {
         total = 0;
         checked = false;
         sessionScene = sceneName;
+        sessionProfile.reset();
     }
     if (!strips(project)) return false;
+    prep = std::make_unique<Prep>();
+    prep->project = &project;
+    bool overrides = false;
+    prep->stripping = playContentStripping(project, &overrides);
     {
         std::lock_guard<std::mutex> lock(mutex);
         checked = true;
+        if (overrides) sessionProfile = buildprofiles::active(project.getProjectPath());
     }
-    if (const std::shared_ptr<const BuildProfile> profile = buildprofiles::active(project.getProjectPath())) {
-        // a profile's own stripping settings are its builds', not this check's (Risks)
-        for (const char* key : {"player.asset_stripping", "player.always_include", "player.exclude_from_build"}) {
-            if (profile->overrides.count(key)) {
-                Out::info("Check Build Content in Play: the active Build Profile '%s' overrides %s; Play checks with the project's own setting", profile->name.c_str(), key);
-                break;
-            }
-        }
-    }
-    prep = std::make_unique<Prep>();
-    prep->project = &project;
     // a scene never saved is planned as Play starts, before the game changes it (and never cached)
     for (const SceneProject& scene : project.getScenes()) {
         if (scene.inBuild && scene.filepath.empty() && scene.scene) {
             prep->uncached = true;
-            prep->builder = std::make_unique<AssetStrippingPlan::Builder>(project);
+            prep->builder = std::make_unique<AssetStrippingPlan::Builder>(project, prep->stripping);
             break;
         }
     }
@@ -259,7 +274,7 @@ bool PlayContentCheck::step(double budgetMs) {
     const auto start = std::chrono::steady_clock::now();
     auto left = [&]() { return budgetMs - std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
     if (!p.uncached && !p.fastKeyed) {
-        p.fastKey = fastKeyOf(project);
+        p.fastKey = fastKeyOf(project, p.stripping);
         p.fastKeyed = true;
         if (left() <= 0) return false;
     }
@@ -299,7 +314,7 @@ bool PlayContentCheck::step(double budgetMs) {
     if (!p.keyed) {
         p.keyed = true;
         if (!plan || p.key.empty() || p.key != planKey) {
-            if (!p.builder) p.builder = std::make_unique<AssetStrippingPlan::Builder>(project);
+            if (!p.builder) p.builder = std::make_unique<AssetStrippingPlan::Builder>(project, p.stripping);
             if (left() <= 0) return false;
         }
     }
@@ -350,21 +365,27 @@ uint64_t PlayContentCheck::plansMade() const {
 }
 
 void PlayContentCheck::record(const std::string& path, const std::string& reason, const std::string& traceback) {
-    std::string scene;
+    std::string scene, setting;
     {
         std::lock_guard<std::mutex> lock(mutex);
         total++;
         scene = sessionScene;
+        setting = settingFor(reason, sessionProfile.get());
         if (rows.size() < kMaxLoads) rows.push_back({path, reason, scene, traceback});
     }
-    std::string message = std::string(PREFIX) + path + " is not in builds (" + reason + "): change " + settingFor(reason) + ". Scene \"" +
+    std::string message = std::string(PREFIX) + path + " is not in builds (" + reason + "): change " + setting + ". Scene \"" +
                           scene + "\"; ";
     message += traceback.empty() ? std::string("loaded by the engine.") : "loaded by Lua:\n" + traceback;
     Out::warning(message);
 }
 
-std::string PlayContentCheck::settingFor(const std::string& reason) {
-    if (reason.rfind("excluded: ", 0) == 0)
+std::string PlayContentCheck::settingFor(const std::string& reason, const BuildProfile* profile) {
+    const bool excluded = reason.rfind("excluded: ", 0) == 0;
+    const char* key = excluded ? "player.exclude_from_build" : "player.always_include";
+    if (profile && reason.rfind("profile: ", 0) != 0 && profile->overrides.count(key))
+        return "Build Profile '" + profile->name + "' (edit_build_profile overrides " + key + ": " +
+               (excluded ? "take " + reason.substr(10) + " off it)" : std::string("add it)"));
+    if (excluded)
         return "Exclude From Build (player.exclude_from_build: take " + reason.substr(10) + " off it)";
     if (reason.rfind("profile: ", 0) == 0)
         return "the active Build Profile's exclusions (edit_build_profile)";
@@ -387,10 +408,20 @@ mcp::Json PlayContentCheck::rowsJson(size_t limit) const {
 }
 
 std::string PlayContentCheck::next(Project& project) const {
-    std::vector<std::string> include = project.settings().getAssetStripping().alwaysInclude;
+    // the list as the one it edits has it: what a build adds to it (the textures of a profile's Shader Globals) stays out
+    std::vector<std::string> listed = project.settings().getAssetStripping().alwaysInclude;
+    std::vector<std::string> include;
     std::vector<std::string> others;
+    std::string ship = "set_project_settings {\"values\": {\"player.always_include\": ";
+    std::shared_ptr<const BuildProfile> profile;
     {
         std::lock_guard<std::mutex> lock(mutex);
+        profile = sessionProfile;
+        if (profile && profile->overrides.count("player.always_include")) {
+            listed = profile->overrides.at("player.always_include").get<std::vector<std::string>>();
+            ship = "edit_build_profile {\"action\": \"set\", \"name\": " + mcp::Json(profile->name).dump() + ", \"overrides\": {\"player.always_include\": ";
+        }
+        include = listed;
         for (const PlayContentLoad& row : rows) {
             if (row.reason == "unreferenced") {
                 if (std::find(include.begin(), include.end(), row.path) == include.end()) include.push_back(row.path);
@@ -400,11 +431,11 @@ std::string PlayContentCheck::next(Project& project) const {
         }
     }
     std::string text;
-    if (include.size() != project.settings().getAssetStripping().alwaysInclude.size()) {
-        text = "Ship them: set_project_settings {\"values\": {\"player.always_include\": " + mcp::Json(include).dump() +
+    if (include.size() != listed.size()) {
+        text = "Ship them: " + ship + mcp::Json(include).dump() +
                "}} (or a folder glob such as \"assets/levels/**\"), then play again: the list is per session.";
     }
-    for (const std::string& reason : others) text += (text.empty() ? "" : " ") + std::string("Left out by ") + reason + ": change " + settingFor(reason) + ".";
+    for (const std::string& reason : others) text += (text.empty() ? "" : " ") + std::string("Left out by ") + reason + ": change " + settingFor(reason, profile.get()) + ".";
     return text;
 }
 

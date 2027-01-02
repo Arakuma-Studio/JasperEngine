@@ -254,6 +254,8 @@ namespace jasperengine {
         // Touch is the main input, as on phones and tablets; a laptop with a touch
         // screen and a mouse is not a touch device
         virtual bool isTouchDevice();
+        // Input.touchSupported: there is a touch screen, a touch laptop's or a monitor's too
+        virtual bool hasTouchScreen();
 
         virtual void showVirtualKeyboard(std::wstring text = L"");
         // the soft keyboard a text field asks for (input/TextEntry.h); also called while it is open,
@@ -391,6 +393,9 @@ namespace jasperengine {
         // without a phone, from JASPERENGINE_SIMULATE_SAFE_AREA="top,right,bottom,left" at start
         // (Engine::systemViewLoaded pushes them). False when unset or malformed (a warning).
         bool getSimulatedSafeArea(EdgeInsets& insets);
+        // The same for the on-screen keyboard: its height (view pixels) from
+        // JASPERENGINE_SIMULATE_KEYBOARD, 0 when unset or not a number (a warning)
+        int getSimulatedKeyboardHeight();
 
         // Display: dots per inch of the screen (0 unknown) and its refresh rate in Hz
         virtual float getScreenDpi();

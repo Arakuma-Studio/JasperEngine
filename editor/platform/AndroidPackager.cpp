@@ -10,6 +10,7 @@
 #include "Out.h"
 #include "util/PlatformRules.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 #include "platform/AndroidTools.h"
 #include "util/FileUtils.h"
 #include "util/Sha256.h"
@@ -36,10 +37,7 @@ namespace fs = std::filesystem;
 namespace {
 
     bool readText(const fs::path& path, std::string& out) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        out.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        return true;
+        return SharedFileReader::readAll(path, out);
     }
 
     void replaceAll(std::string& text, const std::string& marker, const std::string& value) {

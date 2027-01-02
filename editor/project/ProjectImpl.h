@@ -28,6 +28,7 @@
 #include "input/InputActions.h"
 #include "jobs/JobSystem.h"
 #include "device/DeviceSettings.h"
+#include "device/PlatformDefaults.h"
 #include "texture/TextureImportSettings.h"
 #include "model/ModelImportSettings.h"
 #include "io/watch/FileWatcher.h"
@@ -156,6 +157,11 @@ namespace jasperengine::editor{
         float inputDeadzone = 0.15f;
         // Input > Simulate Touch From Mouse: Engine::callTouchInMouseEvent at the game's start and Play's
         bool simulateTouchFromMouse = false;
+        std::optional<float> dragThreshold;
+        LinuxTouch linuxTouch = LinuxTouch::NotChosen;
+        // Input > Mouse Delta: Raw, else Canvas Units, which a project without the field keeps
+        bool rawMouseDelta = false;
+        bool mouseDeltaDeclared = false;
         // Time: the fixed step and the frame delta cap, set before init in games and at Play start
         double fixedTimestep = 1.0 / 60.0;
         double maximumDeltaTime = 0.25;
@@ -174,6 +180,9 @@ namespace jasperengine::editor{
         int bitmapTextCacheMiB = 0;
         // uiDefaultFont (#984): Project Settings > UI > Default Font, assets-relative, "" none
         std::string uiDefaultFont;
+        // uiKeyboardAvoidance: Project Settings > UI > Keyboard Avoidance; empty in a project from before
+        // it, which plays as it did (off) and is told of it at an Android or iOS export
+        std::optional<bool> uiKeyboardAvoidance;
         HtmlUiRenderSettings htmlUiRender;
         // graphics.gpu_instancing, quality.shadow_lod_bias (spec S55)
         DrawSubmissionSettings drawSubmission;
@@ -193,13 +202,13 @@ namespace jasperengine::editor{
         terraincore::TerrainQuality terrainQualityTiers[terraincore::TerrainQualitySettings::PLATFORM_COUNT] = {
             terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::HIGH,
             terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::HIGH};
+        PlatformDefaultsMode platformDefaults = PlatformDefaultsMode::PER_PLATFORM;
         bool terrainQualityWritten = false;     // the project says: an old one has no key
         bool shipAllTerrainTiers = false;
         bool compressTerrainLayers = false;
-        // the platforms the running export collects terrain tiers for (empty: all of them; none: no
-        // export runs), read on the main thread and the export's (beginTerrainExport)
-        std::optional<std::vector<int>> terrainExportPlatforms;
-        uint32_t terrainExportPrefabTiers = 0;
+        // the tiers the running export's settings and prefabs ask for (none: no export runs), read on
+        // the main thread and the export's (beginTerrainExport)
+        std::optional<uint32_t> terrainExportTiers;
         mutable std::mutex terrainExportMutex;
         WindowMode windowMode;
         unsigned int windowWidth;
@@ -272,6 +281,7 @@ namespace jasperengine::editor{
         std::vector<SizeBudgetRow> sizeBudgets;
         bool sizeBudgetFail = false;
         std::vector<shadercost::TargetGpu> shaderCostGpus;    // empty: the defaults
+        shadercost::BudgetAction shaderCostBuildAction = shadercost::BudgetAction::Off;
         AssetStrippingSettings assetStripping;
         // Project Settings > Preset Manager (scene-check-presets-build-content R10)
         std::vector<DefaultPreset> presetManager;
@@ -316,6 +326,9 @@ namespace jasperengine::editor{
         SaveGameSettings saveGameSettings;
         std::string saveFolderId;
         bool saveFolderFromName = false;
+        std::string webSaveFolder;
+        std::string webSaveFolderBefore;
+        bool compiledGameBuilt = false;
         AudioSettings audioSettings;
         DebugSettings debugSettings;
         std::unique_ptr<ScriptBreakpoints> scriptBreakpoints;
@@ -748,6 +761,8 @@ namespace jasperengine::editor{
         void resetEngineConfigs(bool executeViewChanged);
         // Play: the project's texture and voxel settings of the platform whose quality is in effect
         void applyPlatformSettings();
+        void beginPlayLoading();
+        void endPlayLoading();
         void resetConfigs();
         // The Prefab Mode stages and the scenes, each with its Scene and SceneRender
         void deleteScenes();
@@ -923,6 +938,8 @@ namespace jasperengine::editor{
         bool refuseFilesSaveAnywayWritesOver(SceneProject& sceneProject);
         // project.yaml on disk is another program's: the bar asks about it
         bool refuseReplacedProjectFile();
+        // Adds these lines to project.yaml, nothing else of the project's; `what` names them in the log. False: the file stays as it was
+        bool storeRootKeys(const std::vector<std::pair<std::string, std::string>>& added, const std::string& what);
         // The same for the file of an open prefab stage
         bool refuseReplacedPrefabStage(uint32_t sceneId);
         // A prefab with unsaved changes whose file another program wrote: the bar asks about it

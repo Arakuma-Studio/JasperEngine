@@ -369,7 +369,9 @@ namespace jasperengine::editor{
         int particleAssetFrame = -10;
         std::map<std::string, DirectionRender> directionRenders;
 
-        MeshPreviewRender shapePreviewRender;
+        // the Geometry Type row's picture: made when a shape is first shown there (a scene with its physics)
+        std::unique_ptr<MeshPreviewRender> shapePreviewRender;
+        MeshPreviewRender& shapePreview();
 
         // for drag and drop textures
         std::set<std::string> hasTextureDrag;
@@ -654,9 +656,16 @@ namespace jasperengine::editor{
         } ssaoCompare;
         // S92: Render Mode and Anti-aliasing (MSAA) of the scene's screen HTML UI documents
         void drawSceneHtmlUi(SceneProject* sceneProject);
+        void drawSceneFixedResolution(SceneProject* sceneProject);
     public:
         // Unity's mask field label: Nothing, Everything, the one layer's name, or Mixed...
         static std::string sceneLayerMaskLabel(uint32_t mask);
+        // Commits a planned fork as one undoable step and opens the new .vert/.frag in the
+        // code editor. Alerts instead when the plan is invalid or the files cannot be written.
+        void commitShaderFork(uint32_t sceneId, std::unique_ptr<ForkShaderCmd> forkCmd);
+        // A submesh's material changed from outside this window (the Shader Cost window's Fork): writes
+        // the .material file it is linked to, as an edit of its rows does
+        void writeLinkedMaterial(uint32_t sceneId, Entity entity, int submesh);
     private:
 
         // Sound preview helpers
@@ -1103,10 +1112,6 @@ namespace jasperengine::editor{
                                  const T& value, bool merge);
         // a FluidPreset's fields on every selected fluid, one undo step
         void applyFluidPreset(SceneProject* sceneProject, const std::vector<Entity>& entities, const std::string& presetId);
-
-        // Commits a planned fork as one undoable step and opens the new .vert/.frag in the
-        // code editor. Alerts instead when the plan is invalid or the files cannot be written.
-        void commitShaderFork(uint32_t sceneId, std::unique_ptr<ForkShaderCmd> forkCmd);
 
         // Interaction core shared by the entity and scene shader rows; draws into the current
         // table value cell. setShader issues the undoable command; onFork opens the modal

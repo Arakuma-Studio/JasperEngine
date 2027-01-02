@@ -19,8 +19,8 @@ agent drives and checks it with `send_input`, `get_input_state` (group `gameplay
 | `Engine.onCharInput(char)` | one call per typed character, a one-character UTF-8 string (`char32_t` in C++): a character beyond U+FFFF (an emoji) is one call on every platform, although Windows and Android deliver it as two UTF-16 halves |
 | `Input.getKeyLabel(key)` | what the user's keyboard prints on a key ("Z" for `"w"` on a French one): show it in prompts, never the key's name |
 | `Input.getPressedControl()` | the first control pressed this frame by name (`"space"`, `"mouse_left"`, `"gamepad_a"`, `"left_x+"`, `"right_trigger"`), nil when none: "press a key" screens |
-| `Input.getMouseDelta()` (`Input.mouseDelta`) | canvas pixels the pointer moved this frame (raw motion while the pointer is locked; moves outside the canvas count) |
-| `Input.getMouseScrollDelta()` (`Input.mouseScrollDelta`) | the wheel offsets of this frame (y positive up) |
+| `Input.getMouseDelta()` (`Input.mouseDelta`) | canvas pixels the pointer moved this frame (moves outside the canvas count); while the pointer is locked, by Mouse Delta (Pointer lock) |
+| `Input.getMouseScrollDelta()` (`Input.mouseScrollDelta`) | the wheel offsets of this frame (y positive up): 1 a notch, fractions from a trackpad. Web builds of older projects: 4, until Project Settings > Web > One Step Per Wheel Notch is on |
 | `Input.getTouchCount()` (`Input.touchCount`), `Input.getTouch(i)` (0-based, nil out of range), `Input.touches`, `Input.getTouchById(fingerId)`, `getTouchDown(pointer)`, `getTouchUp(pointer)` | this frame's touches with phases |
 | `Input.getPointerLockState()` | `Input.POINTER_UNLOCKED`, `POINTER_PENDING`, `POINTER_LOCKED` |
 | `Input.getPenPressure()` | the latest pointer input's pressure: 0..1 for a pen or stylus, -1 for a mouse or a finger |
@@ -79,7 +79,14 @@ local held = fingerId and Input.getTouchById(fingerId)   -- never index Input.to
   0, iOS slots from 1, browser identifiers).
 - `Input.multiTouchEnabled = false` reports only the first finger (these touches, the bindings,
   the simulated mouse); the fingers-down list and the UI still get every finger.
-  `Input.touchSupported` is `System.isTouchDevice()`.
+- `Input.touchSupported`: there is a touch screen the game gets touches from, also a Windows or Linux
+  computer's or a touch laptop's browser's. `System.isTouchDevice()`: touch comes first (phones, tablets).
+  macOS has no touch screens.
+- Linux builds: Project Settings > Input > Touch Screens on Linux (`input.linux_touch`): `touches` (new
+  projects: every finger, as on Windows) or `mouse_click` (the first finger is the mouse, the others
+  nothing, `touchSupported` false). A project that chose neither keeps the mouse click, and its first Linux export says so
+  in a note and opens a notice. A game that only listens to the mouse needs `mouse_click`, or
+  `Engine.callMouseInTouchEvent = true` (which serves Windows and phones too).
 
 ## Accelerometer
 
@@ -125,6 +132,30 @@ the game's key (`Input.getKeyDown(Input.KEY_ESCAPE)`, a pause menu) and the view
 in Unity. Losing the window focus (or an app pause)
 releases every held key, button and gamepad button (their `getKeyUp` fires), cancels the fingers
 and makes a lock `POINTER_PENDING`.
+
+`MouseMode.CONFINED` keeps the pointer visible and inside the window on Windows, Linux and macOS
+(edge scrolling). A browser cannot: there it moves freely and the Console warns once. For the web use
+`CAPTURED` and draw a cursor from `Input.getMouseDelta()`, with Mouse Delta on Canvas Units (below):
+Raw, which new projects start with, is not in canvas pixels.
+
+**Mouse Delta** (Project Settings > Input, `input.mouse_delta`; at run time `Input.rawMouseDelta`)
+is what `getMouseDelta()` gives while the pointer is locked:
+
+- **Raw** (`raw`, new projects): the mouse's own movement, one unit per step it reports, without the
+  window's size or the system's acceleration.
+- **Canvas Units** (`canvas`, projects without the field): canvas pixels. The same hand movement
+  turns a look less in a larger window: at 3 times the canvas, a third.
+
+Changing it changes how fast a look turns: check the game's sensitivity after. Raw is as raw as the
+system gives it:
+
+- Windows: the mouse's own counts.
+- Linux: the mouse's own counts (XInput 2, also under XWayland). Without XInput 2: with the
+  desktop's acceleration.
+- macOS: points, with the system's acceleration.
+- Android, iOS: nothing locks the pointer, so the setting changes nothing.
+- Web: Chrome and Edge without acceleration where the system allows it, else with it. The unit
+  differs by browser (CSS or physical pixels): offer a sensitivity setting.
 
 ## Back, menus and the gamepad cursor
 
@@ -179,7 +210,7 @@ them for the game.
 An `.inputactions` asset (JSON, `"version": 1`, edited in Window > Input Actions or with
 `edit_input_actions`) holds **action maps** of **actions** whose values come from **bindings** to
 controls. Project Settings > Input names the asset Play and the built game load
-(`InputActions.loadDefault`), and the default deadzone; a script can `InputActions.load(path)`
+(`InputActions.loadDefault`), the default deadzone and the Drag Threshold of fingers on UI; a script can `InputActions.load(path)`
 another (a path in the assets directory).
 
 ```lua
@@ -358,9 +389,9 @@ it, a touch area `Mouse X` / `Mouse Y` deltas × `sensitivity` (0.1). An action 
 name or `Map/Action`. Each takes the first pointer that presses it (a stick, a look area and a
 button at once); releasing, disabling, destroying, unloading, a cancel, pause or focus loss let go.
 A touch area dragged with the mouse adds nothing to an action bound to mouse movement. Visibility
-(`visibility` on the elements): Always, Touch Devices Only (`touch-devices-only`: where the device
-has a touch screen) or Touch Scheme (`touch-scheme`: while the player uses touch; hidden, it lets
-go). The Game view's Simulate Touch makes the mouse finger 0 (Alt on release keeps it down; the next drag is
+(`visibility` on the elements): Always, Touch Devices Only (`touch-devices-only`: phones and tablets,
+and a computer with a touch screen while the player uses it) or Touch Scheme (`touch-scheme`: while the
+player uses touch, also on a phone with a gamepad; hidden, it lets go): the choice for a game on phones and computers. The Game view's Simulate Touch makes the mouse finger 0 (Alt on release keeps it down; the next drag is
 finger 1).
 
 ```lua

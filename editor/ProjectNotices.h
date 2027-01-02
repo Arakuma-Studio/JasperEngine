@@ -16,6 +16,9 @@
 // - Dismiss: gone for this user (.jasperengine/user/notices.yaml);
 // - nothing is left to bring back, because the project set those values itself; undoing that, or the
 //   button, brings the notice back.
+// A notice may have no button: it tells of a setting the developer may want, and nothing changes by itself.
+// ProjectNotices::raise opens it each time the case comes up; project.yaml never holds it, or the file would
+// depend on which scene was loaded at the save.
 
 #include "mcp/McpJson.h"
 
@@ -40,11 +43,14 @@ namespace jasperengine::editor {
         // without a new number, and the file has not got it. Asked at every load, of the file as it was
         // read: a new project has to be created with the field, and the button has to leave it written
         std::function<bool(const YAML::Node& root)> raisedBy;
+        // No save writes that field while the notice is pending, so the file raises it by itself at every load,
+        // a teammate's too: project.yaml does not store the notice
+        bool raisedByEveryLoad = false;
         // ...or ProjectNotices::raise, for what only shows later (an export, Play): neither of the two above
         std::string text;        // what changed and what it means, one line
         std::string details;     // the button's tooltip, and what an agent says of it: what it does, whole sentences
-        std::string button;      // "Use Recommended"
-        std::string setting;     // the SettingsRegistry key Show Setting reveals
+        std::string button;      // "Use Recommended"; empty: only Dismiss, and no format, raisedBy, before or restore
+        std::string setting;     // the SettingsRegistry key Show Setting reveals; empty: no Show Setting
         // What the project had that a save in the new format no longer says, as small as it can be: read
         // from project.yaml's node as it was loaded. Empty: nothing is stored
         std::function<mcp::Json(const YAML::Node& root)> before;
@@ -64,11 +70,12 @@ namespace jasperengine::editor {
 
         // The project's, once its settings are loaded: those project.yaml holds, and those an older format raises
         void load(const Project& project, int versionRead, const YAML::Node& root);
-        // Opens one now, with what the project had when its button needs that; the next save writes it. False, and
-        // nothing happens: it is open, this user dismissed it, or it is not pending. To be called as often as the
-        // case comes up, on the main thread; it needs a `pending`, or it is back after its own button
+        // Opens one now, with what the project had when its button needs that; the next save writes it if it has a
+        // button. False, and nothing happens: it is open, this user dismissed it, it is not pending, or load() has
+        // not run yet. To be called as often as the case comes up, on the main thread; it needs a `pending`, or it
+        // is back after its own button
         bool raise(const Project& project, const std::string& id, mcp::Json before = mcp::Json::object());
-        // project.yaml's `notices`: a sequence, or null when there are none
+        // project.yaml's `notices`, those that are stored: a sequence, or null when there are none
         YAML::Node encode(const Project& project) const;
 
         // What this user has not answered, in order
@@ -89,8 +96,11 @@ namespace jasperengine::editor {
         // (one that is not pending stays, for an undo)
         std::vector<std::pair<std::string, mcp::Json>> open;
         std::set<std::string> dismissed;
+        bool loaded = false;
 
         const std::pair<std::string, mcp::Json>* entryOf(const std::string& id) const;
+        // One without a button or of `raisedByEveryLoad` is not; one this editor does not know (a newer editor's) is
+        static bool isStored(const std::string& id);
         bool isPending(const Project& project, const std::pair<std::string, mcp::Json>& entry) const;
         void readAnswers(const std::filesystem::path& projectPath);
         void writeAnswers(const std::filesystem::path& projectPath) const;

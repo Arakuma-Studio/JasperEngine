@@ -64,6 +64,7 @@ namespace{
         30, // L16
         31, // Pcl
         33, // Shq
+        63, // Lim (the shadow tier's code: pass-wide blocks)
         44, // Dlo (the lights' types a constant of the variant: nothing per object)
         55, // Lst (the scene's Light Steps, in u_fs_lighting2d: nothing per object)
         // pixel-art S52
@@ -287,6 +288,9 @@ BatchBreak RenderSystem::meshBatchForm(Entity entity, Signature signature, MeshC
     // object's own material block
     if ((rv().drawMode == ViewDrawMode::LOD_LEVEL || rv().drawMode == ViewDrawMode::OVERDRAW || rv().drawMode == ViewDrawMode::VERTEX_COLOR ||
          isMaterialChannelDrawMode(rv().drawMode) || rv().drawMode == ViewDrawMode::RENDER_COST) && !isDrawModeExempt(entity))
+        return BatchBreak::DISABLED;
+    // the shadow debug views and the baked lighting modes draw each object with a variant of its own
+    if (showsShadingView())
         return BatchBreak::DISABLED;
 #endif
     if (signature.test(scene->getComponentId<InstancedMeshComponent>()) || mesh.spriteInstanced)

@@ -332,6 +332,7 @@ Engine events (names valid for `RegisterEngineEvent`; handler arguments in order
 | `onBack` | `source` | Back that no menu document took ([html-ui.md](html-ui.md) "Back and menus"); one subscriber takes it. The engine never calls a script's `onBack` by name: the game's one handler subscribes through `Engine.onBack` and calls what it routes to |
 | `onVisibilityChanged` | `visible` | the window was hidden or shown again (minimized, unmapped, fully covered on macOS; a hidden web page): a hidden desktop game updates without drawing ([platform-services.md](platform-services.md)) |
 | `onOrientationChanged` | `orientation` (`ScreenOrientation`) | the interface rotated, after `onCanvasChanged` |
+| `onKeyboardAreaChanged` | none | `Screen.keyboardArea` changed: the on-screen keyboard opened, closed or changed its height |
 | `onSafeAreaChanged` | none | `Screen.safeArea` changed (rotation, platform insets, `Screen.setExtraInsets`), after `onCanvasChanged` / `onOrientationChanged` |
 | `onLowMemory` | none | the system is short of memory (Android, iOS); `Device.onLowMemory` follows at the next frame, after the engine cleared its caches |
 | `onUserDataChanged` | none | web only: another browser tab of the game stored files under `data://` and this tab has loaded them; read a save again before writing over it |
@@ -527,7 +528,7 @@ the pointer, else its first ancestor whose script defines the method (ExecuteHie
 | `onPointerDown(e)` / `onPointerUp(e)` | pressed; released or cancelled (`e.canceled`): the up goes to the GameObject that got the down |
 | `onPointerClick(e)` | released over the pressed GameObject without a drag (`e.clickCount`: 2 for a double click within 0.3 s) |
 | `onInitializePotentialDrag(e)` | on the down, to the drag handler (set `e.useDragThreshold = false` to start the drag at once) |
-| `onBeginDrag(e)`, `onDrag(e)`, `onEndDrag(e)` | past 4 px; each move; the release or cancel |
+| `onBeginDrag(e)`, `onDrag(e)`, `onEndDrag(e)` | past 4 UI units (a finger: past `Input.dragThreshold`); each move; the release or cancel |
 | `onDrop(e)` | released while dragging, to the handler under the pointer (`e.pointerDrag` is what was dragged) |
 | `onScroll(e)` | the wheel over it (`e.scrollDelta`) |
 
@@ -611,7 +612,7 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 | `setTextureQuality(q)`, `getTextureQuality()` | static fn | 0 (full) to 3 (an eighth): top mips dropped from streamable textures at load (Unity's Global Mipmap Limit); sprites and UI keep theirs. The export sets the platform's from Project Settings > Texture |
 | `setTextureMemoryBudget(mb)`, `getTextureMemoryBudget()`, `getTextureMemoryUsage()` | static fn | MB of resident textures (0 = unlimited); over it the largest streamable textures drop mips (each keeps 64 px). Usage is in bytes |
 | `setTextureLowMemoryFallback(bool)`, `isTextureLowMemoryFallback()` | static fn | RGB565 / RGBA4444 instead of RGBA8 when a GL device samples none of a texture's formats |
-| `isTextureFormatSupported(name)` | static fn | `"BC7"`, `"ASTC_6x6"`, `"ETC2_RGBA8"`...: the GPU samples it with filtering (`jasper://docs/textures`) |
+| `isTextureFormatSupported(name)` | static fn | `"BC7"`, `"ASTC_6x6"`, `"ETC2_RGBA8"`...: the GPU samples it with filtering (`jasper://docs/textures`). Ask in `start` or later: in the first scene's `init` the device is not known yet, and it answers false with a warning |
 | `useDegrees` | rw | default `true`: all engine angles are degrees |
 | `scene` | rw | main scene (also `Engine.getScene()`, `Engine.setScene(s)`) |
 | `getMainScene()`, `getLastScene()`, `addSceneLayer(s)`, `removeScene(s)`, `removeAllSceneLayers()`, `removeAllScenes()`, `isSceneRunning(s)`, `executeSceneOnce(s)`, `hasScenesToExecuteOnce()` | static fn | multi-scene control |
@@ -676,11 +677,13 @@ Unity-style polling with edges, touches and input actions (details: `jasper://do
 | `Input.getGamepadButtonDown(id, button)`, `getGamepadButtonUp(id, button)` | bool; `id` -1 any pad; `button` `Input.GAMEPAD_BUTTON_*` or a name |
 | `Input.anyKey`, `Input.anyKeyDown` (properties) | bool: any key, mouse or gamepad button held / pressed this frame. `Input.anyKeyDown()` works too (S22's spelling: a boolean called without arguments gives itself back) |
 | `Input.inputString` (property) | UTF-8 text typed this frame (`"\b"` backspace, `"\n"` return) |
-| `Input.mouseDelta`, `Input.mouseScrollDelta` (properties) | `Vector2`: movement this frame (canvas px, y down; works captured), wheel steps (y up) |
+| `Input.mouseDelta`, `Input.mouseScrollDelta` (properties) | `Vector2`: movement this frame (canvas px, y down; while captured by `rawMouseDelta`), wheel steps (y up) |
+| `Input.rawMouseDelta` (property) | rw bool: while the mouse is captured its delta is its own movement, not canvas px. Starts as Project Settings > Input > Mouse Delta (`jasper://docs/input`, Pointer lock) |
 | `Input.getKeyLabel(key)` | string: what the user's keyboard prints on the key, for prompts ("Z" for `"w"` on a French keyboard), else its name ("Space"). Letter keys are positions named by the US layout, on every platform: `"w"` is the key above S. nil for an unknown name. iOS, Android and some browsers know a letter once its key was pressed |
 | `Input.getPressedControl()` | string or nil: the first control pressed this frame (`"space"`, `"mouse_left"`, `"gamepad_a"`, `"left_x+"`) |
 | `Input.touchCount`, `Input.touches` (properties), `Input.getTouch(index)` (0-based), `Input.getTouchById(fingerId)` | Unity's touches this frame (ended/cancelled ones included in their last frame): `Touch` or nil |
-| `Input.multiTouchEnabled` (rw, default true), `Input.touchSupported` | false: only the first finger is reported / `System.isTouchDevice()` |
+| `Input.multiTouchEnabled` (rw, default true), `Input.touchSupported` | false: only the first finger is reported / there is a touch screen (a computer's too, on Linux with `input.linux_touch` = `touches`; `System.isTouchDevice()` is a phone or tablet) |
+| `Input.dragThreshold` (rw) | number, mm: how far a finger moves on the glass before the UI drags or scrolls instead of clicking, from `Screen.dpi`; starts at Project Settings > Input > Drag Threshold (`input.drag_threshold`; new projects 1.3). 0, or a screen of unknown dpi: 4 UI units, 3 dp in HTML UI. The mouse is not affected |
 | `Input.isPointerOverUI([pointerId])` | bool: the pointer (-1 the mouse, a finger's `fingerId`; none: the mouse or any finger) is over UI that takes events (component UI or HTML content) or held by it (1.7) |
 | `Input.getAxis(name)`, `Input.getAxisRaw(name)` | number: the action's smoothed / raw value (-1..1, button 0..1; mouse movement unclamped). `name`: an action of the actions asset's "Input Manager" map, else the first of that name by map priority, or `"Map/Action"` |
 | `Input.getButton(name)`, `getButtonDown(name)`, `getButtonUp(name)` | bool |
@@ -896,7 +899,7 @@ the last second on desktop):
 | Desktop exports | `UserSettings.xml` in the user data folder (`data://`, below) | a second after a change, on `save()`, app pause, quit |
 | Android | SharedPreferences `UserSettings` | at once in the background; `save()` waits for it |
 | iOS / macOS app | NSUserDefaults | by the system; `save()` synchronizes |
-| Web | localStorage, keys `<identifier>/<key>` | at once |
+| Web | localStorage, keys `<webSaveFolder of project.yaml>/<key>` | at once |
 
 ### 2.4.1 Json (static)
 
@@ -980,13 +983,16 @@ if not ok then Log.warn("save failed: " .. err) end
 local state = Json.readFile("data://garden.json") or {coins = 0, plots = {}}
 ```
 
-Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; a prebuilt
-desktop player its working directory (`run_build`'s: the build's folder); desktop Compile
-builds a per-user folder named by Project Settings `player.saved_data.save_folder` (the first
-desktop build stores the identifier, else the project's name): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`), Windows
-`%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (`SaveGame` slots and
-`UserSettings.xml` of the game's prebuilt builds are copied over once; other files they
-wrote are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
+Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; a desktop
+game with Project Settings `player.saved_data.save_location` `user_folder` (new projects), and
+every desktop Compile build, a per-user folder; a prebuilt desktop player of a project that
+has not chosen, its working directory (`run_build`'s: the build's folder). The per-user folder
+is named by Project Settings `player.saved_data.save_folder` (the first desktop build stores
+the identifier, else the project's name): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`),
+Windows `%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (`SaveGame` slots and
+`UserSettings.xml` of the game's prebuilt builds are copied over once; other files they wrote
+are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB; all games
+of a site share it unless project.yaml's `webSaveFolder` ends in `._web`, as a new project's does).
 
 Web: files persist in IndexedDB. `File.writeText`, `Json.writeFile` and `File.remove` store
 within half a second (and when the tab is hidden); `System.syncFileSystem()` stores now.
@@ -1086,7 +1092,9 @@ for _, s in ipairs(SaveGame.list()) do Log.print(s.slot .. " " .. s.status) end
 ```
 
 - `write` encodes the value at once (later changes to the table are not saved) and a `read`
-  right after returns it, before it reaches the disk; `onComplete` runs in a later frame.
+  right after returns it, before it reaches the disk; `onComplete` runs in a later frame, and not at
+  all once the game has quit or Play has stopped (the save is written all the same). For a step that must
+  follow the last save, call `SaveGame.flush()` in `onApplicationQuit`: it returns when the save is written.
 - Many writes to one slot coalesce (one file write in flight, one waiting): saving every frame
   is safe, but save at checkpoints. App pause, quit and Play stop flush what is queued.
 - Big data: split it into namespaces (a write re-encodes only its namespace) or slots.
@@ -1151,6 +1159,8 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 | `Screen.extraInsets` | ro `EdgeInsets` | canvas units |
 | `Screen.setExtraInsets(l, t, r, b [, unit])` | fn | space kept free (a banner): `unit` `"canvas"` (default) or `"pixels"`; persists across scene loads |
 | `Screen.clearExtraInsets()` | fn | |
+| `Screen.keyboardArea` | ro `Rect` | what the on-screen keyboard covers, canvas units; all 0 when none is open |
+| `Screen.keyboardAvoidance` | rw | bool: the image moves up while the keyboard covers the focused text field (jasper://docs/safe-area) |
 
 Safe areas: the Safe Area component, HTML `env(safe-area-inset-*)`, editor device simulation:
 jasper://docs/safe-area.
@@ -1178,9 +1188,13 @@ subfolder). Use it for shared helper modules.
 | `Device.tierForced` | ro | the tier is the project's Forced Tier (`quality.forced_tier.<family>`), not the detected one |
 | `Device.thermalState` | ro | `ThermalState.Nominal`, `Fair`, `Serious`, `Critical` (Windows, Linux and the web: Nominal) |
 | `Device.setTier(tier)`, `Device.resetTier()` | fn | a graphics menu's tier for the rest of the run, and back |
+| `Device.setFixedResolution(width, height)`, `Device.resetFixedResolution()` | fn | a graphics menu's resolution for the rest of the run (width 0: the view's aspect; height 0: the view's own resolution), and back to the project's; a scene's own Fixed Resolution stays |
 | `Device.onThermalStateChanged` | event | `function(state)` |
 | `Device.onLowMemory` | event | a low-memory warning was handled (caches cleared, streamed textures a mip lower) |
 | `Device.gpuQuirks`, `Device.gpuDriver` | ro | the names of the GPU quirks in effect (driver workarounds; no setter), and the driver's version |
+
+Read `Device.tier`, `tierReason`, `tierApplied`, `gpuName`, `gpuQuirks` and `gpuDriver` in `start` or later:
+in the first scene's `init` and `onEnable` the GPU is not known yet, and they answer with defaults and one warning.
 
 ```lua
 Device.onThermalStateChanged = function(state)
@@ -1319,7 +1333,8 @@ Component path fields (`AudioSource.filename`, `Model.filename`...) stay plain s
 `getSceneId(name)`, `getSceneName(id)`, `getSceneNames()`, `getScenePtr(id)`,
 `clearAll()`. Properties (ro unless noted): `sceneCount`, `currentSceneId`,
 `currentSceneName`, `loadPending`, `loadingSceneId`, `loading`, `loadingProgress`,
-`loadingDelay` (rw), `loadingTimeout` (rw), `persistentScene` (the DontDestroyOnLoad scene, nil
+`loadingDelay` (rw), `loadingTimeout` (rw), `shaderLoadingBar` (rw, the bar of a
+Windows game whose load compiles shaders), `persistentScene` (the DontDestroyOnLoad scene, nil
 until the first `DontDestroyOnLoad`). `moveGameObjectToScene(obj, scene)` (2.8.1).
 With a loading scene (Project Settings > Loading), it covers the game's start scene too: the start
 loads under it from the first frame, so the loading scene's scripts start first.
@@ -1470,7 +1485,7 @@ Entities are plain integers (`0` = none).
 | `getEntityList()`, `getLastEntity()`, `isParentOf(a, b)`, `findOldestParent(e)` | |
 | `createEntity()`, `destroyEntity(e)` | low level; prefer `GameObject(self.scene)` / `GameObject.destroy` |
 | `camera` | rw property, Entity of the active camera (also when it is disabled: `Camera(scene, scene.camera).rendering` says whether it renders); `setCamera(cameraWrapperOrEntity)` |
-| `backgroundColor` (Vector4, rw); `setBackgroundColor(r,g,b[,a])` | |
+| `backgroundColor` (Vector4, rw); `setBackgroundColor(r,g,b[,a])` | the alpha only counts on the web with Project Settings > Web > Transparent Canvas (`web.transparent_canvas`): the page shows through |
 | `gravity2D` (Vector2, rw); `setGravity2D(x, y)` | |
 | `gravity3D` (Vector3, rw); `setGravity3D(x, y, z)` | |
 | `physicsInterpolation` (bool, rw) | bodies drawn between their last two fixed steps (default true); the scene setting `physics_interpolation` |
@@ -1960,6 +1975,7 @@ for _, pass in ipairs(Profiler.frameStats().gpuPasses or {}) do Log.info(pass.na
 local garbage = Profiler.frameStats().gcAllocBytes -- while recording: the Lua memory the last frame allocated
 local load = Profiler.lastLoadTiming()       -- {kind, scene, firstFrameMs, totalMs?, mainStallMs?, settledMs?, phases?} or nil
 local r = scene:getRenderStats()             -- by pass: mainDrawCalls, shadowDrawCalls, mainTriangles, instancedDraws...
+                                             -- msaaRequested, msaaSamples: MSAA asked for, and what the device draws with
 ```
 
 - Samples nest. An `endSample` without its `beginSample` is ignored (logged once). An error in
@@ -1971,7 +1987,8 @@ local r = scene:getRenderStats()             -- by pass: mainDrawCalls, shadowDr
   `get_gpu_passes`, `Profiler.gpuTiming` is true); GPU times arrive a few frames late.
 - `Profiler.gpuTiming = true` keeps GPU timing on until it is set false or the game stops; while it
   is on, `frameStats().gpuPasses` lists `{name, ms}` per pass of the newest timed frame (the names
-  `get_gpu_passes` gives). Where the backend has no GPU timer it stays false, with one warning.
+  `get_gpu_passes` gives). Where the backend has no GPU timer it stays false, with one warning;
+  so it does in the first scene's `init`: set it in `start` or later.
 - `frameStats().gcAllocBytes` and `gcAllocCalls` are there only while the profiler records: the
   Lua memory the last recorded frame allocated and its new allocations (GC Alloc).
 - `Profiler.lastLoadTiming()` is the last scene load (from `SceneManager.loadScene`) or startup
@@ -4078,7 +4095,10 @@ previews), `randomStart` (each new run starts at a random point of one cycle, ov
 `startOffset`: copies of a looping tween or Animation stop moving in lockstep; the same every
 playthrough), `weight`; `setTarget(gameObjectOrEntity)`. A child of an Animation keeps its own
 offset across the Animation's loops; a Particle System's controller ignores both (its Start Delay
-and Prewarm do that).
+and Prewarm do that). A Sprite Animation with Loop off plays once in an Animation, and once in each
+turn of a looping one, then holds its last frame. It plays again when the Animation runs backwards past
+its start and then forwards; an Animation's sounds do not. An Animation with a negative speed holds at
+its start also with Loop on: only forwards does it turn.
 `stop()` also cancels a `start()` asked for earlier in the same frame.
 
 Tween (Action): rw `duration`, `loop`, `pingPong` (forward and then back, in twice the
@@ -4165,7 +4185,8 @@ steps])` makes it a Palette Ramp of that system (a MinMaxGradient value has `set
 `ramp`, `rampSteps`, `rampReverse`, `rampBias`). rw `ps.simulationMode` (`ParticleSimulationMode.Simulated`
 / `Analytic`; a change restarts the system); `ps:getAnalyticParticle(slot, time)` is the CPU twin of an
 Analytic particle (`alive`, `index`, `age`, `life`, `position`, `velocity`, `rotation`, `size`,
-`color`, `rampStep`; nil for a Simulated system). An Analytic system raises no `onParticleDeath`,
+`color`, `rampStep`; nil for a Simulated system). After `ps:stop()`, `ps:play()` starts an Analytic
+system again once its last particle has died. It raises no `onParticleDeath`,
 `onCollision` or sub-emitter events (adding a listener warns `analytic_no_events`).
 
 ```lua
@@ -4251,6 +4272,8 @@ resolutions, `simulationRate`, `maxSubsteps`, `splatRadius`).
 | `reset()` | restarts at the next frame: zero fields, the seed, the start burst |
 | `applyPreset(id)` / `getPreset()` | `"default"`, `"mobile"`, `"smoke"`, `"ink"`, `"calm-water"`, `"psychedelic"`; sets the solver and look fields only (false: unknown id) |
 | `FluidSimulation.getPresetIds()` | static: the preset ids, in order |
+| `FluidSimulation.isSupported()` | static: false where the device cannot render to half floats (nothing is drawn). Ask in `start` or later: in the first scene's `init` the device is not known yet, and it answers true with a warning |
+| `fallbackObject` | a GameObject or nil: left inactive, the running game activates it where fluids are not supported |
 | `getStats()` | `FluidStats`: `steps`, `time`, `splats`, `simWidth`, `simHeight`, `dyeWidth`, `dyeHeight`, `gpuBytes`, `passesLastFrame`, `seed`, `shadingActive`, `bloomActive`, `sunraysActive`, `manualFiltering`, `compactFormats` (the device fallbacks in use), `outputWidth`, `outputHeight`, `targetFailures` (bloom or sunrays targets the device could not make: that feature is off, `getError()` says why), `drawn` (the last frame drew the output) |
 | `getTexture()` | the output `Texture` (RGBA8) |
 | `getFluidSimulationComponent()` | the raw component (no validation) |

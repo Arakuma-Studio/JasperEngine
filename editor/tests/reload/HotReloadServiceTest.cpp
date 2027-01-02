@@ -13,6 +13,7 @@
 #include "support/QueuedEditorHost.h"
 #include "support/SystemTestAccess.h"
 #include "TempDir.h"
+#include "TextureLoadTestAccess.h"
 
 #include "Project.h"
 #include "project/ProjectImpl.h"
@@ -201,6 +202,41 @@ TEST_F(HotReloadServiceTests, TextureFailureKeepsTheOldOneAndRetriesOnce) {
     EXPECT_EQ(TextureDataPool::generation(id), generation + 1);
     ASSERT_TRUE(texture.load());
     EXPECT_EQ(static_cast<unsigned char*>(texture.getData().getData())[1], 255);
+}
+
+// A file changed before anything took its first load (a project opening: its textures load while the
+// import settings are written beside them). A reload that fails leaves that load to be taken; one
+// that works leaves nothing of it
+TEST_F(HotReloadServiceTests, ATextureChangedDuringItsFirstLoad) {
+    const fs::path file = project.getProjectPath() / "assets" / "hr" / "first.png";
+    struct AsyncLoads {
+        AsyncLoads() { Engine::setAsyncLoading(true); }
+        ~AsyncLoads() { Engine::setAsyncLoading(false); }
+    } asyncLoads;
+    for (const bool broken : {true, false}) {
+        SCOPED_TRACE(broken ? "the reload fails" : "the reload works");
+        writeSolidPng(file, 255, 0, 0);
+        Texture texture(file.string());
+        const std::string id = texture.getId();
+        ASSERT_EQ(texture.load().state, ResourceLoadState::Loading);
+        TextureLoadTestAccess::wait(id);
+
+        if (broken) hotReloadServiceWriteText(file, "not a png");
+        else writeSolidPng(file, 0, 255, 0);
+        service.apply(ChangeSet::fromPaths({file}), ApplyOptions());
+        settle();
+        HotReloadService::Record record;
+        ASSERT_TRUE(service.lastRecordOf("assets/hr/first.png", record));
+        EXPECT_EQ(record.ok, !broken) << record.error;
+        EXPECT_EQ((bool)TextureLoadTestAccess::pending(id), broken) << "the first load";
+        ASSERT_TRUE(texture.load());
+        EXPECT_EQ(static_cast<unsigned char*>(texture.getData().getData())[broken ? 0 : 1], 255);
+        EXPECT_FALSE(TextureLoadTestAccess::pending(id));
+        TextureDataPool::update();
+        EXPECT_EQ(TextureLoadTestAccess::stoppingCount(), 0u);
+        texture.destroy();
+        TextureDataPool::remove(id);
+    }
 }
 
 namespace {
@@ -531,6 +567,51 @@ TEST_F(HotReloadServiceTests, ASaveOfASceneChangedOnDiskWaitsForTheAnswer) {
     EXPECT_TRUE(project.saveSceneToPath(id, "scenes/Copy.scene")) << "Save As leaves it alone";
     EXPECT_EQ(text(), theirs);
     service.stopWatching();
+}
+
+// what MCP results ask at every call (McpServer): no watcher runs here
+TEST_F(HotReloadServiceTests, AChangedSceneFileIsKnownWithoutTheWatcher) {
+    const uint32_t id = project.getSelectedSceneId();
+    ASSERT_TRUE(project.saveSceneNow(id, project.getScene(id)->filepath.empty() ? fs::path("scenes/Main.scene") : fs::path()));
+    const fs::path file = project.getProjectPath() / project.getScene(id)->filepath;
+    const auto text = [&file]() {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    fs::file_time_type time = fs::last_write_time(file);
+    const auto later = [&]() { fs::last_write_time(file, time += std::chrono::seconds(5)); };
+    const std::string ours = text();
+    ASSERT_FALSE(ours.empty());
+    EXPECT_FALSE(service.sceneFileChanged(id)) << "the editor's own save";
+
+    hotReloadServiceWriteText(file, ours + "\n# edited outside\n");
+    EXPECT_TRUE(service.sceneFileChanged(id));
+    EXPECT_TRUE(service.sceneFileChanged(id)) << "until it is answered";
+    EXPECT_FALSE(service.hasExternalChange(id)) << "a question shows no bar";
+
+    hotReloadServiceWriteText(file, ours);
+    later();
+    EXPECT_FALSE(service.sceneFileChanged(id)) << "put back: only its time is another";
+
+    // the file is not read while its size and time are the known ones
+    const fs::file_time_type known = fs::last_write_time(file);
+    std::string sameSize = ours;
+    sameSize.back() = sameSize.back() == '#' ? '-' : '#';
+    hotReloadServiceWriteText(file, sameSize);
+    fs::last_write_time(file, known);
+    EXPECT_FALSE(service.sceneFileChanged(id));
+    later();
+    EXPECT_TRUE(service.sceneFileChanged(id));
+
+    service.keepMine(id);
+    EXPECT_FALSE(service.sceneFileChanged(id)) << "Keep Mine";
+    project.getScene(id)->isModified = true;
+    ASSERT_TRUE(project.saveSceneNow(id));
+    EXPECT_FALSE(service.sceneFileChanged(id)) << "a save over it";
+
+    fs::remove(file);
+    EXPECT_FALSE(service.sceneFileChanged(id)) << "no file, nothing newer to take";
+    EXPECT_FALSE(service.sceneFileChanged(NULL_PROJECT_SCENE));
 }
 
 TEST_F(HotReloadServiceTests, EditorWritesFanOutButDoNotTouchScenes) {

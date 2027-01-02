@@ -203,6 +203,8 @@ struct GameViewSettings {
     // the safe area outlined (safe-area spec 6.6)
     bool deviceOverlay = true;
     bool safeAreaOutline = false;
+    // a simulated device's on-screen keyboard opens while a text field of the game has the focus
+    bool onScreenKeyboard = false;
     CustomDeviceSettings custom{};
 
     bool operator==(const GameViewSettings& other) const {
@@ -215,7 +217,8 @@ struct GameViewSettings {
             && device == other.device && orientation == other.orientation && language == other.language
             && resolution == other.resolution && resolutionWidth == other.resolutionWidth
             && resolutionHeight == other.resolutionHeight && resolutionDpi == other.resolutionDpi
-            && deviceOverlay == other.deviceOverlay && safeAreaOutline == other.safeAreaOutline && custom == other.custom;
+            && deviceOverlay == other.deviceOverlay && safeAreaOutline == other.safeAreaOutline
+            && onScreenKeyboard == other.onScreenKeyboard && custom == other.custom;
     }
     bool operator!=(const GameViewSettings& other) const { return !(*this == other); }
 };
@@ -387,6 +390,7 @@ private:
     static bool soundBrowserAutoplay;
     static bool soundBrowserMatchLoudness;
     static std::filesystem::path hubLastLocation;
+    static std::string shaderCostGpu;
     static float uiScale;
     static bool poseDockGrown;
     static PanelVisibilitySettings panelVisibility;
@@ -552,6 +556,9 @@ public:
     static void setSoundBrowserAutoplay(bool autoplay);
     static bool getSoundBrowserMatchLoudness();
     static void setSoundBrowserMatchLoudness(bool matched);
+    // the GPU the Shader Cost window lists by (S108 R19); "" for each project's main one
+    static const std::string& getShaderCostGpu();
+    static void setShaderCostGpu(const std::string& core);
     // the Project Hub's last parent folder of a new or imported project ("" before any)
     static std::filesystem::path getHubLastLocation();
     static void setHubLastLocation(const std::filesystem::path& location);

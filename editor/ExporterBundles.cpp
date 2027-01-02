@@ -29,9 +29,11 @@
 #include "bundle/LuaApiScan.h"
 #include "component/AudioSourceComponent.h"
 #include "component/ScriptComponent.h"
+#include "Generator.h"
 #include "asset/Guid.h"
 #include "cook/BuildReport.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 #include "model/ModelImportSettings.h"
 #include "platform/AndroidPackager.h"
 #include "pool/ShaderPool.h"
@@ -50,25 +52,13 @@
 
 #include <algorithm>
 #include <cstring>
-#include <fstream>
 #include <future>
-#include <iterator>
-#include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
 namespace fs = std::filesystem;
 
 namespace {
-
-    bool bundleExportReadText(const fs::path& path, std::string& out) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        std::ostringstream text;
-        text << in.rdbuf();
-        out = text.str();
-        return !in.bad();
-    }
 
     bool bundleExportWrite(const fs::path& path, const std::string& text, std::string& error) {
         const io::WriteResult written = io::writeFileAtomic(path, text);
@@ -174,7 +164,7 @@ bool editor::Exporter::cookBundle(const BundlePlan& plan, const std::string& nam
         std::error_code fileError;
         if (!it->is_regular_file(fileError) || it->path().extension() != ".lua") continue;
         std::string text;
-        if (!bundleExportReadText(it->path(), text)) {
+        if (!SharedFileReader::readAll(it->path(), text)) {
             setError("Bundle '" + name + "': cannot read " + FileUtils::pathToGenericUtf8(it->path()));
             return false;
         }
@@ -203,9 +193,8 @@ bool editor::Exporter::cookBundle(const BundlePlan& plan, const std::string& nam
     return true;
 }
 
-bool editor::Exporter::exportBundle(const BundlePlan& plan, const std::string& name, uint64_t stamp, const BundleSigningKey& key) {
-    CookedBundle cooked;
-    if (!cookBundle(plan, name, stamp, cooked)) return false;
+bool editor::Exporter::exportBundle(CookedBundle& cooked, uint64_t stamp, const BundleSigningKey& key) {
+    const std::string& name = cooked.manifest.name;
     // R55: the analyses read the source (cookBundle); the bundle ships the bytecode
     std::string error;
     if (protection && !compileLuaTree(cooked.contentDir / "lua", protection->stripLuaLineNumbers, error)) {
@@ -328,7 +317,7 @@ bool editor::Exporter::exportBundle(const BundlePlan& plan, const std::string& n
     // the Download Budget of the platform's family holds each bundle (R13)
     ModelFamily family{};
     if (BuildReport::budgetFamilyOf(buildPlatformName(config.platform), family)) {
-        const uint64_t budget = BuildReport::budgetBytesOf(project->settings().getDownloadBudgetMB(family));
+        const uint64_t budget = BuildReport::budgetBytesOf(settings->settings().getDownloadBudgetMB(family));
         if (budget > 0 && exported.downloadBytes > budget) {
             const std::string message = "bundle '" + name + "' downloads " + BuildReport::formatBytes(exported.downloadBytes) + ", over the " +
                                         modelFamilyName(family) + " Download Budget of " + BuildReport::formatBytes(budget) +
@@ -432,7 +421,8 @@ void editor::Exporter::runBundleExport() {
     editor::getEditorHost().enqueueMainThreadTask([this, &plan, &planned]() {
         try {
             project->getAssetIndex().waitUntilReady();
-            plan = bundles::plan(*project, contentFilter.empty() ? nullptr : &contentFilter, profileSceneIds());
+            plan = bundles::plan(*project, contentFilter.empty() ? nullptr : &contentFilter, profileSceneIds(), settings->settings().getAssetStripping(),
+                                 settings->settings().getLoadingSettings().sceneId);
             planned.set_value();
         } catch (...) {
             planned.set_exception(std::current_exception());
@@ -478,20 +468,20 @@ void editor::Exporter::runBundleExport() {
         ~FbxImportPause() { project->models().setFbxImportsPaused(false); }
     } fbxImportPause(project);
     project->models().importFbxModels();
-    for (const std::string& name : names) {
-        if (isCancelled()) {
-            setError("Build cancelled");
-            bundleCook.reset();
-            return;
-        }
-        if (!exportBundle(plan, name, stamp, key)) {
-            bundleCook.reset();
-            protection.reset();
-            return;
-        }
-    }
+    // every bundle cooks before the first is written: a cook that fails leaves the folder and its
+    // catalog as they were
+    std::vector<CookedBundle> cooked(names.size());
+    auto cancelled = [this]() {
+        if (!isCancelled()) return false;
+        setError("Build cancelled");
+        return true;
+    };
+    bool exported = true;
+    for (size_t i = 0; exported && i < names.size(); i++) exported = !cancelled() && cookBundle(plan, names[i], stamp, cooked[i]);
     bundleCook.reset();
+    for (size_t i = 0; exported && i < names.size(); i++) exported = !cancelled() && exportBundle(cooked[i], stamp, key);
     protection.reset();
+    if (!exported) return;
     setProgressRaw("Bundles exported", 1.0f);
     {
         std::lock_guard<std::mutex> lock(progressMutex);
@@ -508,7 +498,8 @@ bool editor::Exporter::prepareEmbeddedBundles(std::vector<CookedBundle>& embedde
     editor::getEditorHost().enqueueMainThreadTask([this, &plan, &planned]() {
         try {
             project->getAssetIndex().waitUntilReady();
-            plan = bundles::plan(*project, contentFilter.empty() ? nullptr : &contentFilter, profileSceneIds());
+            plan = bundles::plan(*project, contentFilter.empty() ? nullptr : &contentFilter, profileSceneIds(), settings->settings().getAssetStripping(),
+                                 settings->settings().getLoadingSettings().sceneId);
             planned.set_value();
         } catch (...) {
             planned.set_exception(std::current_exception());

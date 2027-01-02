@@ -640,8 +640,55 @@ TEST_F(EffectStateful, BudgetsAndHardCap){
     EXPECT_GE(TestSystem::get().countLogs(D_LOG_ERROR, "HTMLUI-FX-0018"), 1u);
 }
 
+// a device that renders to 16-bit floats only (EXT_color_buffer_half_float) keeps the 32-bit states
+// in those: the effect draws the same
+TEST_F(EffectStateful, HalfFloatsStandInForThirtyTwoBitStates){
+    EffectStatePool::setUnsupportedFormatsForTesting((1u << (unsigned)EffectStateFormat::RGBA32F) | (1u << (unsigned)EffectStateFormat::R32F));
+    FixedEffectClock clock(1.0);    // 60 steps
+    ASSERT_TRUE(load(document(probes(1))));
+    TestImage half = capture();
+    EXPECT_TRUE(info("p0").exists);
+    EXPECT_EQ(countDiagnostics("HTMLUI-FX-0017"), 0u);
+    const auto counts = counted(half, "p0");
+    const auto bytes = info("p0").bytes;
+    EffectStatePool::setUnsupportedFormatsForTesting(0);
+    ASSERT_TRUE(load(document(probes(1))));
+    TestImage full = capture();
+    EXPECT_NEAR(counts.first, 60, 1);
+    EXPECT_EQ(counts, counted(full, "p0"));
+    EXPECT_LT(bytes, info("p0").bytes) << "the state was kept in 32-bit floats";
+}
+
+// without any float target the manifest's @fallback effect is drawn, with the parameters both have
+TEST_F(EffectStateful, FallbackEffectIsDrawnWithoutFloatTargets){
+    for (const EffectManifest* m : EffectRegistry::get().all()){
+        EXPECT_EQ(m->fallback.empty(), EffectRegistry::get().fallbackOf(*m) == nullptr) << m->name << " names no stateless " << m->fallback;
+    }
+    const EffectManifest* fog = EffectRegistry::get().find("fog");
+    const EffectManifest* smoke = EffectRegistry::get().find("smoke");
+    ASSERT_TRUE(fog && smoke && warmUpEffect(*fog) && warmUpEffect(*smoke));
+    auto drawn = [&](const std::string& effect){
+        EXPECT_TRUE(load(document("<div class=\"p\" id=\"p0\" style=\"left: 10px\"></div>",
+                                  ".p { background-image: effect(" + effect + ", color-a #ff4020, color-b #2040ff, seed 7); }\n")));
+        at(10.0);
+        capture();
+        at(10.5);
+        return capture();
+    };
+    drawn("fog");
+    EXPECT_TRUE(EffectRuntime::get().simulationInfo(scene->element("p0"), "fog", 0).exists) << "a device with float targets runs the effect";
+    const TestImage expected = drawn("smoke");
+    EffectStatePool::setUnsupportedFormatsForTesting((1u << (unsigned)EffectStateFormat::RGBA32F) | (1u << (unsigned)EffectStateFormat::RGBA16F));
+    const TestImage fallback = drawn("fog");
+    EXPECT_FALSE(EffectRuntime::get().simulationInfo(scene->element("p0"), "fog", 0).exists);
+    EXPECT_EQ(countDiagnostics("HTMLUI-FX-0017"), 1u) << "said once, not every frame";
+    const auto centre = pixel(fallback, 90, 60);
+    EXPECT_GT(centre[0] + centre[1] + centre[2], 20) << "nothing is drawn in its place";
+    EXPECT_EQ(fallback.rgba, expected.rgba);
+}
+
 TEST_F(EffectStateful, UnsupportedFormatIsReported){
-    EffectStatePool::setUnsupportedFormatsForTesting(1u << (unsigned)EffectStateFormat::RGBA32F);
+    EffectStatePool::setUnsupportedFormatsForTesting((1u << (unsigned)EffectStateFormat::RGBA32F) | (1u << (unsigned)EffectStateFormat::RGBA16F));
     ASSERT_TRUE(load(document(probes(1))));
     at(10.0);
     TestImage image = capture();

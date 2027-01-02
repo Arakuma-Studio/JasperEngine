@@ -5,9 +5,14 @@
 // seven SubSystems' schedule, serial/parallel equivalence, timings, the wave trace, the
 // per-system overhead and the debug access check.
 
+#include "Engine.h"
 #include "Scene.h"
 #include "EcsTestUtil.h"
+#include "GpuEnvironment.h"
 #include "jobs/JobSystem.h"
+#include "object/Camera.h"
+#include "object/ui/Image.h"
+#include "pool/ShaderPool.h"
 #include "support/AllocationCounter.h"
 
 #include <gtest/gtest.h>
@@ -27,6 +32,7 @@ namespace ecs_SchedulerTest_cpp {
 
 using namespace jasperengine;
 using jasperengine::test::disableSubSystems;
+using jasperengine::test::GpuEnvironment;
 using jasperengine::test::subSystemNames;
 
 namespace {
@@ -402,7 +408,7 @@ TEST(SchedulerTest, OverheadOfTwentyEmptySystems){
 #endif
 }
 
-TEST(SchedulerTest, SingletonWaveAllocationsDoNotGrowWithSystemCount){
+TEST(SchedulerTest, SingletonWavesAllocateNothing){
     auto allocationsFor = [](int count, bool exclusive){
         Scene scene;
         disableSubSystems(scene);
@@ -424,8 +430,53 @@ TEST(SchedulerTest, SingletonWaveAllocationsDoNotGrowWithSystemCount){
         const uint64_t one = allocationsFor(1, exclusive);
         const uint64_t twenty = allocationsFor(20, exclusive);
         if (testsupport::countsAllocations()){
-            EXPECT_EQ(twenty, one) << "exclusive=" << exclusive;
+            EXPECT_EQ(one, 0u) << "exclusive=" << exclusive;
+            EXPECT_EQ(twenty, 0u) << "exclusive=" << exclusive;
         }
+    }
+}
+
+// a system with nothing to do builds nothing each frame (a key, a list, a plan), whichever system it is
+TEST(SchedulerTest, IdleSystemsAllocateNothing){
+    for (const bool empty : {true, false}){
+        Scene scene;
+        Camera camera(&scene);
+        Image image(&scene);
+        if (empty){
+            scene.destroyEntity(camera.getEntity());
+            scene.destroyEntity(image.getEntity());
+        }else{
+            camera.activate();
+            image.setSize(50, 50);
+        }
+        size_t counted = 0;
+        for (const auto& system : scene.getScheduler().getSystems()){
+            SubSystem* owner = system->getOwner();
+            const SystemPhase phase = system->getPhase();
+            if (!owner || (phase != SystemPhase::Update && phase != SystemPhase::FixedUpdate)) continue;
+            auto frames = [&](int count){
+                for (int i = 0; i < count; i++){
+                    if (phase == SystemPhase::Update) owner->update(1.0 / 60.0);
+                    else owner->fixedUpdate(1.0 / 60.0);
+                }
+            };
+            frames(4);
+            testsupport::ThreadAllocationCount allocations;
+            frames(60);
+            const uint64_t made = allocations.count();
+            if (testsupport::countsAllocations()){
+                EXPECT_EQ(made, 0u) << system->getName() << (phase == SystemPhase::Update ? " update" : " fixedUpdate")
+                                    << (empty ? ", an empty scene" : ", a scene with a camera and an Image");
+            }
+            counted++;
+        }
+        EXPECT_EQ(counted, 2 * subSystemNames().size());
+    }
+    // Where an earlier test made a GPU device, the Image's shader is being created, and only drawn frames end that:
+    // left so, Engine::areScenesLoaded is false for every later test that draws none
+    if (GpuEnvironment::isReady()){
+        EXPECT_TRUE(GpuEnvironment::runFrames([](){ return ShaderPool::getPendingShaderCount() == 0; }))
+            << "the Image's ui shader: " << Engine::describeNotLoaded();
     }
 }
 

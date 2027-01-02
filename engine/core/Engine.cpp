@@ -69,6 +69,7 @@
 #include "component/UIDocumentComponent.h"
 #include "htmlui/HtmlUIClock.h"
 #if JASPERENGINE_HTMLUI
+#include "htmlui/HtmlUIImageCache.h"
 #include "htmlui/anim/AnimEngine.h"
 #endif
 #include "util/StringUtils.h"
@@ -123,8 +124,10 @@
 #include "net/Http.h"
 #include "net/Network.h"
 #include "media/MediaCache.h"
+#include "thread/GameCallbacks.h"
 #include "thread/MainThreadQueue.h"
 #include "io/AssetIOService.h"
+#include "io/StrippedAssets.h"
 #include "jobs/JobSystem.h"
 #include "memory/Arena.h"
 #include "model/ModelCpuData.h"
@@ -158,6 +161,7 @@
 #include <set>
 #include <functional>
 #include <limits>
+#include <mutex>
 #include <optional>
 
 using namespace jasperengine;
@@ -354,6 +358,7 @@ FramePacing Engine::framePacing;
 int Engine::lastOrientation = 0;
 double Engine::orientationPendingSince = 0.0;
 std::atomic<bool> Engine::asyncLoading = false;
+std::atomic<bool> Engine::asyncLoadingOutsideGame = false;
 bool Engine::frameRunning = false;
 bool Engine::developmentBuild = false;
 bool Engine::playAsRelease = false;
@@ -390,6 +395,7 @@ FunctionSubscribe<void(int)> Engine::onOrientationChanged;
 FunctionSubscribe<void()> Engine::onLowMemory;
 FunctionSubscribe<void()> Engine::onUserDataChanged;
 FunctionSubscribe<void()> Engine::onSafeAreaChanged;
+FunctionSubscribe<void()> Engine::onKeyboardAreaChanged;
 FunctionSubscribe<void()> Engine::onSceneLoaded;
 FunctionSubscribe<void(int,float,float)> Engine::onTouchStart;
 FunctionSubscribe<void(int,float,float)> Engine::onTouchEnd;
@@ -537,6 +543,11 @@ std::vector<Scene*> Engine::getSceneLayers(){
     return getScenesSnapshot();
 }
 
+void Engine::getSceneLayers(std::vector<Scene*>& out){
+    std::lock_guard<std::mutex> lock(sceneListMutex());
+    out.assign(sceneList().begin(), sceneList().end());
+}
+
 void Engine::addSceneLayer(Scene* scene){
     if (Engine::isAsyncThread())
         drawSemaphore.acquire();
@@ -567,6 +578,9 @@ void Engine::executeSceneOnce(Scene* scene) {
 
 #ifdef JASPERENGINE_EDITOR
 void Engine::executePreviewOnce(Scene* scene) {
+    // the project's Fixed Resolution is the game's
+    if (scene)
+        scene->getSystem<RenderSystem>()->setDisableFixedResolution(true);
     addOneTimeScene(scene, true);
 }
 #endif
@@ -957,6 +971,14 @@ Vector2 Engine::getViewShift(){
     return viewShift;
 }
 
+Rect Engine::getDrawnViewRect(){
+    return Rect(viewRect.getX(), viewRect.getY() - Screen::getKeyboardShift(), viewRect.getWidth(), viewRect.getHeight());
+}
+
+float Engine::drawnViewTop(){
+    return getDrawnViewRect().getY() + viewShift.y;
+}
+
 void Engine::applyPixelPerfectView(int screenWidth, int screenHeight){
     if (!pixelPerfectRequest.active){
         pixelPerfectLayout = pixelart::PixelPerfectLayout();
@@ -1030,7 +1052,26 @@ bool Engine::isTextureLowMemoryFallback(){
 
 bool Engine::isTextureFormatSupported(const std::string& format){
     GpuTextureFormat parsed;
-    return gpuFormatFromName(format, parsed) && SystemRender::isTextureFormatSupported(parsed);
+    if (!gpuFormatFromName(format, parsed))
+        return false;
+    // Without a view the device cannot be asked: its last answer, and before the first view "no"
+    // (the caller then takes what every device has)
+    static std::mutex mutex;
+    static std::optional<TextureFormatSupport> last;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (viewLoaded || SystemRender::hasTextureFormatSupportOverride()){
+        const TextureFormatSupport support = SystemRender::getTextureFormatSupport();
+        if (viewLoaded)
+            last = support;
+        return support(parsed);
+    }
+    static bool warned = false;
+    if (!last && !warned){
+        warned = true;
+        Log::warn("Engine.isTextureFormatSupported() was asked before the game's view exists, when the device is not known yet: "
+                  "it answers false until then. Ask in a script's start or later, not in init or onEnable");
+    }
+    return last && (*last)(parsed);
 }
 
 void Engine::setTextureDefaults(const TexturePlatformDefaults& desktop, const TexturePlatformDefaults& mobile,
@@ -1220,7 +1261,7 @@ void Engine::systemFocusChanged(bool focused){
     }
     const Vector2 mouse = Input::getMousePosition();
     float screenX = viewRect.getX() + viewShift.x;
-    float screenY = viewRect.getY() + viewShift.y;
+    float screenY = drawnViewTop();
     if (canvasWidth != 0)
         screenX += scalePointer(mouse.x, viewRect.getWidth(), (float)canvasWidth);
     if (canvasHeight != 0)
@@ -1259,7 +1300,7 @@ void Engine::setMousePosition(float x, float y){
         return;
 
     float screenX = viewRect.getX() + viewShift.x;
-    float screenY = viewRect.getY() + viewShift.y;
+    float screenY = drawnViewTop();
     if (canvasWidth != 0)
         screenX += scalePointer(x, viewRect.getWidth(), (float)canvasWidth);
     if (canvasHeight != 0)
@@ -1762,8 +1803,30 @@ void Engine::setAsyncLoading(bool enable){
     asyncLoading = enable;
 }
 
+namespace {
+    thread_local int loadInCallScopes = 0;
+}
+
+Engine::LoadInCallScope::LoadInCallScope(){
+    loadInCallScopes++;
+}
+
+Engine::LoadInCallScope::~LoadInCallScope(){
+    loadInCallScopes--;
+}
+
 bool Engine::isAsyncLoading(){
-    return asyncLoading;
+    if (loadInCallScopes > 0)
+        return false;
+    return asyncLoading || (asyncLoadingOutsideGame && !StrippedAssets::inGameScope());
+}
+
+void Engine::setAsyncLoadingOutsideGame(bool enable){
+    asyncLoadingOutsideGame = enable;
+}
+
+bool Engine::isAsyncLoadingOutsideGame(){
+    return asyncLoadingOutsideGame;
 }
 
 namespace {
@@ -2103,6 +2166,7 @@ void Engine::clearUnusedPools(){
     AnimationClipPool::clearUnused();
     AnimatorAssetPool::clearUnused();
     PhysicsMaterialPool::clearUnused();
+    PickCache::get().clearUnused();
 }
 
 void Engine::removeSubscriptionsByTag(const std::string& substring) {
@@ -2147,6 +2211,7 @@ void Engine::removeSubscriptionsByTag(const std::string& substring) {
     onLowMemory.removeByTagSubstring(substring);
     onUserDataChanged.removeByTagSubstring(substring);
     onSafeAreaChanged.removeByTagSubstring(substring);
+    onKeyboardAreaChanged.removeByTagSubstring(substring);
     onSceneLoaded.removeByTagSubstring(substring);
     onBack.removeByTagSubstring(substring);
     onPauseRequested.removeByTagSubstring(substring);
@@ -2249,6 +2314,7 @@ void Engine::clearAllSubscriptions(bool includeLifecycle) {
         onLowMemory.clear();
         onUserDataChanged.clear();
         onSafeAreaChanged.clear();
+        onKeyboardAreaChanged.clear();
     }
     // the input scripts the game ran (a Lua replay, a test's input) end with it; what they held is
     // released once no game callback is left to hear it
@@ -2927,8 +2993,9 @@ void Engine::systemUpdate(){
     runFrame(false);
 }
 
-// Frames under a held screen transition cover (spec S32 deviation 8): nothing under it is seen, so
-// the shader creation may spend more of such a frame (render/GpuCreation.h, coveredCreationBudgetMs)
+// Frames under a held screen transition cover, and those of a headless run that holds the game (spec S32
+// deviation 8): nobody sees them, so the shader creation may spend more of such a frame
+// (render/GpuCreation.h, coveredCreationBudgetMs)
 namespace {
     // JASPER_COVERED_FRAMES=none|fixed (the benchmark, docs/testing.md): no covered budget, or its
     // floor alone; the adaptive budget by default
@@ -2948,9 +3015,11 @@ namespace {
     // lastFrameMs: the last frame's length
     double coveredCreationBudgetForFrame(double lastFrameMs){
         const CoveredFrames mode = coveredFramesMode();
-        if (mode == CoveredFrames::None || !pixelart::ScreenTransition::isEngineDrawEnabled() || !pixelart::ScreenTransition::isHolding())
+        const bool unseen = player::RunControl::isHeldUnseen();
+        const bool covered = pixelart::ScreenTransition::isEngineDrawEnabled() && pixelart::ScreenTransition::isHolding();
+        if (mode == CoveredFrames::None || (!unseen && !covered))
             return 0.0;
-        const bool drawnOver = !pixelart::ScreenTransition::isCoverUI() || DebugOverlay::getScene() != nullptr;
+        const bool drawnOver = !unseen && (!pixelart::ScreenTransition::isCoverUI() || DebugOverlay::getScene() != nullptr);
         if (mode == CoveredFrames::Fixed)
             return drawnOver ? COVERED_CREATION_SHOWN_MS : COVERED_CREATION_MIN_MS;
         // the last frame's creation: its start's update, as framePeriod measures from frame start to frame start
@@ -3012,6 +3081,7 @@ void Engine::runFrame(bool draw){
 
     //Deltatime in seconds
     double rawDelta = stm_sec(stm_laptime(&lastTime));
+    if (!paused) Screen::updateKeyboard(rawDelta);
     const uint64_t frameStart = lastTime;
     uint64_t drawStart = frameStart;
     framerate = (rawDelta > 0.0) ? (float)(1.0 / rawDelta) : 0.0f;
@@ -3100,6 +3170,8 @@ void Engine::runFrame(bool draw){
     // memory the last-but-one frame allocated per frame goes back now
     memory::frameArena().beginFrame();
     frameIndex++;
+    // the picking trees of meshes gone 30 s ago
+    PickCache::get().collectDue();
     // job results posted for the main thread, then (single-thread mode) the queued jobs:
     // everything urgent, Background work for the pump budget
     jobs::drainMainQueue();
@@ -3781,6 +3853,13 @@ bool Engine::isReleasingScenesGpu(){
     return releasingScenesGpu;
 }
 
+void Engine::systemProcessEnding(){
+    SystemRender::setProcessEnding();
+    // (nothing comes after it)
+    savegame::flushForLifecycle("the app quit", savegame::PastLimit::WriteTheRest);
+    UserSettings::save();
+}
+
 void Engine::systemShutdown(){
     loadtiming::abandonLoad();
 #ifndef JASPERENGINE_EDITOR
@@ -3793,7 +3872,7 @@ void Engine::systemShutdown(){
 
     Engine::onShutdown.call();
     // what the game queued in SaveGame (its onShutdown handlers too) lands before anything goes
-    savegame::flushForLifecycle("the app quit");
+    savegame::flushForLifecycle("the app quit", savegame::PastLimit::LeaveTheRest);
 
 #if JASPERENGINE_AUDIO_CAPTURE
     // a player's capture ends with the run; its voices are still in their scenes
@@ -3839,8 +3918,15 @@ void Engine::systemShutdown(){
     TextureDataPool::clearGenerators();
     // and the custom shaders' ids (a view loss keeps them)
     ShaderPool::clearCustomShaders();
-    // and what scripts saved in their onDestroy
-    savegame::flushForLifecycle("the app quit");
+    // and what scripts saved in their onDestroy, then the user reports with the time that is left: the job
+    // system cancels the writes that did not start. With the flush above (2 s) the shutdown waits 3 s at most
+    // for a slow disk: a phone ends an app that takes longer. The flush after the jobs writes what is left
+    {
+        using namespace std::chrono;
+        const auto end = steady_clock::now() + seconds(1);
+        savegame::flushForLifecycle("the app quit", savegame::PastLimit::LeaveTheRest, seconds(1));
+        diag::userreport::finishWrites(std::max(milliseconds(0), duration_cast<milliseconds>(end - steady_clock::now())));
+    }
 
     // HTTP requests end without their callbacks and the HTTP stack's threads stop; what other
     // threads posted for the game is dropped
@@ -3853,6 +3939,12 @@ void Engine::systemShutdown(){
     // the recording stops and its clips and Lua callbacks go
     Microphone::shutdown(Microphone::StopReason::PlayStopped);
     MainThreadQueue::clear();
+    // what saves, reports and bundle mounts would still call, while the Lua state exists
+    GameCallbacks::endAll();
+    jobs::dropGamePosts();
+#if JASPERENGINE_HTMLUI
+    HtmlUIImageCache::get().endPrewarms();
+#endif
     LuaBinding::cleanup();
 
     removeAllSceneLayers(true);
@@ -3864,6 +3956,11 @@ void Engine::systemShutdown(){
     profiler::engineShutdown();
 #endif
     jobs::shutdown();
+    // the saves whose flush ran out of time above and whose jobs were cancelled with the others are written
+    // here, all of them: no worker holds one any more, and nothing comes after it
+    savegame::flushForLifecycle("the app quit", savegame::PastLimit::WriteTheRest, std::chrono::seconds(1));
+    // nothing posted by this run is left for the next one in the same process (Android)
+    jobs::clearMainQueue();
 
 #ifndef JASPERENGINE_EDITOR
     // a clean exit: no session marker is left for the next start to find
@@ -3979,8 +4076,9 @@ void Engine::applyPause(){
     cancelAllUIPointers();
 
     // a paused app may be killed without another call (after the handlers, which may set some):
-    // the saves first, then the PlayerPrefs
-    savegame::flushForLifecycle("the app paused");
+    // the saves first, then the PlayerPrefs. Every slot, past the limit too: a slot's second write waits
+    // for a frame, and so does each one on the web without threads, and no frame comes while it is paused
+    savegame::flushForLifecycle("the app paused", savegame::PastLimit::WriteTheRest);
     UserSettings::save();
 }
 
@@ -4117,6 +4215,11 @@ void Engine::applySimulatedSafeArea(){
         Screen::setPlatformSafeArea(insets);
         Log::print("Simulated safe area (JASPERENGINE_SIMULATE_SAFE_AREA): top %g, right %g, bottom %g, left %g pixels",
                   insets.top, insets.right, insets.bottom, insets.left);
+    }
+    const int keyboard = System::instance().getSimulatedKeyboardHeight();
+    if (keyboard > 0){
+        Screen::setSimulatedKeyboardHeight(keyboard);
+        Log::print("Simulated on-screen keyboard (JASPERENGINE_SIMULATE_KEYBOARD): %d pixels while a text field has the focus", keyboard);
     }
 }
 
@@ -4328,12 +4431,24 @@ namespace {
 
 }
 
+float Engine::getTouchDragDistance(){
+    if (!(Input::dragThreshold > 0.0f) || viewRect.getWidth() <= 0 || viewRect.getHeight() <= 0)
+        return 0.0f;
+    const float dpi = System::instance().getScreenDpi();
+    if (!(dpi > 0.0f) || !std::isfinite(dpi))
+        return 0.0f;
+    const Vector2 canvas = pointerCanvasSize();
+    // a stretched canvas has two scales: the one with more units to the millimetre
+    const float unitsPerPixel = std::max(canvas.x / viewRect.getWidth(), canvas.y / viewRect.getHeight());
+    return Input::dragThreshold / 25.4f * dpi * unitsPerPixel;
+}
+
 bool Engine::transformCoordPos(float& x, float& y){
 
-    // the sub-pixel smoothing's shift of the drawn image (S41 R12)
+    // the sub-pixel smoothing's shift of the drawn image (S41 R12), and the keyboard's
     const Vector2 canvas = pointerCanvasSize();
     x = scalePointer((double)x - viewShift.x - viewRect.getX(), canvas.x, viewRect.getWidth());
-    y = scalePointer((double)y - viewShift.y - viewRect.getY(), canvas.y, viewRect.getHeight());
+    y = scalePointer((double)y - drawnViewTop(), canvas.y, viewRect.getHeight());
     
     if (allowEventsOutCanvas || mouseMode == MouseMode::CAPTURED)
         return true;
@@ -5152,6 +5267,15 @@ void Engine::systemMouseUp(int button, float x, float y, int mods){
     }
 }
 
+Vector2 Engine::capturedMouseStep(const Vector2& pixels, const Vector2& raw){
+    if (!Input::isRawMouseDelta()) return pixels;
+    // transformCoordPos takes it back: one of the mouse's units is one of the canvas's in every window,
+    // and a recording, which keeps positions of the canvas, plays the same in another
+    const Vector2 canvas = pointerCanvasSize();
+    if (canvas.x <= 0.0f || canvas.y <= 0.0f || viewRect.getWidth() <= 0.0f || viewRect.getHeight() <= 0.0f) return pixels;
+    return Vector2(raw.x * viewRect.getWidth() / canvas.x, raw.y * viewRect.getHeight() / canvas.y);
+}
+
 void Engine::systemMouseMove(float x, float y, int mods){
     if (input::InputRecorder::isActive() && !input::InputRecorder::record(input::RecordedEvent::of(input::RecordKind::MouseMove, 0, 0, x, y, mods))) return;
     // the movement counts outside the canvas too (a captured or dragged mouse looks around)
@@ -5506,7 +5630,7 @@ void Engine::setTextInputArea(const Rect& canvasRect){
     const float scaleX = viewRect.getWidth() / canvasWidth;
     const float scaleY = viewRect.getHeight() / canvasHeight;
     System::instance().setTextInputArea(viewRect.getX() + viewShift.x + canvasRect.getX() * scaleX,
-                                        viewRect.getY() + viewShift.y + canvasRect.getY() * scaleY,
+                                        drawnViewTop() + canvasRect.getY() * scaleY,
                                         canvasRect.getWidth() * scaleX,
                                         canvasRect.getHeight() * scaleY);
 }
@@ -5550,7 +5674,6 @@ void Engine::systemGamepadDisconnect(int gamepad){
     // the pad that holds the Gamepad scheme went: Pause On Focus Loss asks after the event
     const bool schemePad = InputSchemeTracker::getCurrent() == InputScheme::Gamepad && InputSchemeTracker::getLastGamepad() == gamepad;
     Input::removeGamepad(gamepad);
-    InputSchemeTracker::noteGamepadDisconnected(gamepad);
     Engine::onGamepadDisconnect.call(gamepad);
     if (schemePad)
         requestPause("gamepad_disconnected");
@@ -5874,7 +5997,8 @@ bool Engine::isPauseOnFocusLoss(){
 }
 
 void Engine::getUINavigationWants(bool& gamepad, bool& keyboard){
-    const std::vector<Scene*> scenes = getScenesSnapshot();
+    static thread_local std::vector<Scene*> scenes;   // asked every frame
+    getSceneLayers(scenes);
     // a selected Button (the component UI's menu, or one its history gives back); no callbacks here
     keyboard = false;
     for (Scene* scene : scenes){
@@ -5900,7 +6024,9 @@ bool Engine::wantsKeyboardNavigation(){
 }
 
 bool Engine::isTextInputFocused(){
-    for (Scene* scene : getInputScenes(false)){
+    static thread_local std::vector<Scene*> scenes;   // asked every frame
+    getInputScenesTopFirst(scenes);
+    for (Scene* scene : scenes){
         if (canSendUIEvents(scene) && scene->getSystem<UISystem>()->isInputFieldFocused())
             return true;
         if (canSendDocumentEvents(scene) && scene->getSystem<UIDocumentSystem>()->hasFocusedTextInput())

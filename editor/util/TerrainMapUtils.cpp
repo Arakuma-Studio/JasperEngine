@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 #include "TerrainMapUtils.h"
+#include "Engine.h"
 #include "component/TerrainComponent.h"
 #include "util/FileUtils.h"
+#include "texture/TextureImportSettings.h"
+#include "texture/TexturePrepare.h"
 #include "util/SafeWrite.h"
 
 #include "Out.h"
@@ -16,6 +19,7 @@
 #include "command/CommandHandle.h"
 #include "command/type/TerrainMapDeltaCmd.h"
 #include "pool/TexturePool.h"
+#include "stb_image.h"
 
 #include <algorithm>
 #include <array>
@@ -24,6 +28,7 @@
 #include <cstring>
 #include <exception>
 #include <map>
+#include <mutex>
 #include <set>
 #include <system_error>
 
@@ -32,6 +37,34 @@ using namespace jasperengine::editor;
 
 namespace {
     std::atomic<uint64_t> editTextureCounter{1};
+
+    // (a step is freed on another thread, and the last ones at exit in any order: never destroyed)
+    struct HeldFiles{
+        std::mutex mutex;
+        std::multiset<std::string> names;
+    };
+    HeldFiles& heldFiles(){
+        static HeldFiles* held = new HeldFiles();
+        return *held;
+    }
+}
+
+editor::TerrainMapFileHold::TerrainMapFileHold(const std::string& path): filename(fs::path(path).filename().string()){
+    HeldFiles& held = heldFiles();
+    std::lock_guard<std::mutex> lock(held.mutex);
+    held.names.insert(filename);
+}
+
+editor::TerrainMapFileHold::~TerrainMapFileHold(){
+    HeldFiles& held = heldFiles();
+    std::lock_guard<std::mutex> lock(held.mutex);
+    held.names.erase(held.names.find(filename));
+}
+
+bool editor::TerrainMapFileHold::holds(const std::string& filename){
+    HeldFiles& held = heldFiles();
+    std::lock_guard<std::mutex> lock(held.mutex);
+    return held.names.count(filename) > 0;
 }
 
 Texture* editor::TerrainMapUtils::findTexture(TerrainComponent& terrain, const TerrainMapRef& ref){
@@ -86,7 +119,8 @@ bool editor::TerrainMapUtils::hasLoadedData(Texture& texture){
     return result.state == ResourceLoadState::Finished && result.data && texture.getData().getData();
 }
 
-bool editor::TerrainMapUtils::writeFile(Project* project, const std::string& relativePath, int width, int height, int channels, int bytesPerChannel, const std::vector<unsigned char>& pixels){
+bool editor::TerrainMapUtils::writeFile(Project* project, const std::string& relativePath, int width, int height, int channels, int bytesPerChannel, const std::vector<unsigned char>& pixels,
+                                          TerrainMapFileWriter::Reshape reshape){
     const size_t expectedSize = static_cast<size_t>(width) * static_cast<size_t>(height) * static_cast<size_t>(channels) * static_cast<size_t>(bytesPerChannel);
     if (!project || project->getProjectPath().empty() || relativePath.empty() || width <= 0 || height <= 0 || channels <= 0 || pixels.size() < expectedSize){
         return false;
@@ -107,7 +141,7 @@ bool editor::TerrainMapUtils::writeFile(Project* project, const std::string& rel
     // The worker has no write scope of its own: the root of this thread's scope (an MCP call,
     // an MCP-made step) goes with the job, and the worker writes beneath it.
     TerrainMapFileWriter::get().enqueue(outputPath, width, height, channels, bytesPerChannel,
-        std::vector<unsigned char>(pixels.begin(), pixels.begin() + expectedSize), safewrite::scopeRootFor(outputPath));
+        std::vector<unsigned char>(pixels.begin(), pixels.begin() + expectedSize), safewrite::scopeRootFor(outputPath), reshape);
     return true;
 }
 
@@ -241,6 +275,20 @@ std::string editor::TerrainMapUtils::makeEditableTextureId(uint32_t sceneId, Ent
     return "__terrain_edit_" + std::to_string(sceneId) + "_" + std::to_string(entity) + "_" + makeMapSuffix(ref) + "_" + std::to_string(editTextureCounter.fetch_add(1));
 }
 
+static void forEachTerrainMap(SceneProject& sceneProject, const std::function<void(Entity, const editor::TerrainMapRef&, Texture&)>& visit);
+
+// A name a terrain or an undo step still uses though its file is not there now (being synchronized, say):
+// a new map under it would be taken for the old one
+static bool isMapFileNamed(Project& project, const std::string& filename){
+    bool named = editor::TerrainMapFileHold::holds(filename);
+    for (SceneProject* sceneProject : project.getScenesAndPrefabStages()){
+        forEachTerrainMap(*sceneProject, [&](Entity, const editor::TerrainMapRef&, Texture& texture){
+            named = named || fs::path(texture.getPath(0)).filename().string() == filename;
+        });
+    }
+    return named;
+}
+
 std::string editor::TerrainMapUtils::makeEditableTexturePath(Project* project, uint32_t sceneId, Entity entity, const TerrainMapRef& ref){
     fs::path baseDir = project ? project->getTerrainMapsDir() : fs::path("terrain_maps");
 
@@ -253,7 +301,7 @@ std::string editor::TerrainMapUtils::makeEditableTexturePath(Project* project, u
         }
 
         std::error_code ec;
-        if (!fs::exists(candidatePath, ec)){
+        if (!fs::exists(candidatePath, ec) && !isMapFileNamed(*project, candidatePath.filename().string())){
             std::error_code ec2;
             fs::path relPath = fs::relative(candidatePath, project->getAssetsPath(), ec2);
             return (!ec2 && !relPath.empty()) ? relPath.generic_string() : candidatePath.generic_string();
@@ -318,7 +366,8 @@ void editor::TerrainMapUtils::encodeHeightTexel(unsigned char* pixels, size_t te
     }
 }
 
-bool editor::TerrainMapUtils::setFileBackedTextureData(Project* project, Texture& texture, const std::string& relativePath, int width, int height, ColorFormat format, int channels, const std::vector<unsigned char>& pixels){
+bool editor::TerrainMapUtils::setFileBackedTextureData(Project* project, Texture& texture, const std::string& relativePath, int width, int height, ColorFormat format, int channels, const std::vector<unsigned char>& pixels,
+                                                         TerrainMapFileWriter::Reshape reshape){
     // What is still waiting for this file is older than what comes now, and a waiting map holds the
     // pool's entry, which the seed below has to replace
     if (project && !relativePath.empty()){
@@ -331,7 +380,7 @@ bool editor::TerrainMapUtils::setFileBackedTextureData(Project* project, Texture
         return false;
     }
 
-    if (!TerrainMapUtils::writeFile(project, relativePath, width, height, channels, bytesPerChannel, pixels)){
+    if (!TerrainMapUtils::writeFile(project, relativePath, width, height, channels, bytesPerChannel, pixels, reshape)){
         return false;
     }
 
@@ -428,6 +477,70 @@ std::vector<unsigned char> editor::TerrainMapUtils::convertTexturePixels(Texture
     return pixels;
 }
 
+// An image of the project that is no map of the editor's own loads as its import settings say (Max Size,
+// one format): a map made of it takes the file's texels instead. False for a map of the editor's, which
+// loads as it is and may have edits its file has not, for a float image, which no map holds, and for
+// settings that make other values of the texels, which the terrain shows and the map takes
+static bool readSourceImage(Project* project, const std::string& path, TextureData& data){
+    if (!project || path.empty() || editor::TerrainMapUtils::isEditableTexturePath(path)){
+        return false;
+    }
+    editor::TextureImportSettings settings;
+    editor::TextureImportSettings::load(project->resolveAssetPath(path).string(), settings);
+    const TextureProcessing processing = settings.resolve(editor::TextureFamily::Desktop, editor::TextureProjectSettings()).processing();
+    if (processing.type == TextureImportType::Normal || processing.alphaSource != TextureAlphaSource::Input || processing.alphaClip ||
+        processing.flipGreen || (processing.type == TextureImportType::SingleChannel && processing.channel != TextureChannel::R)){
+        return false;
+    }
+    return editor::TerrainMapUtils::loadTextureDataFromPath(project, path, data, true) &&
+           (data.getColorFormat() == ColorFormat::RED || data.getColorFormat() == ColorFormat::RED16 || data.getColorFormat() == ColorFormat::RGBA);
+}
+
+bool editor::TerrainMapUtils::readAssignedImage(Project* project, Texture& texture, bool readable, TextureData& data){
+    const std::string path = texture.getPath(0);
+    if (!project || path.empty() || isEditableTexturePath(path)){
+        return false;
+    }
+    if (readable){
+        int width = 0, height = 0;
+        if (!assignedImageSize(project, texture, width, height) ||
+            (width == texture.getData().getWidth() && height == texture.getData().getHeight())){
+            return false;
+        }
+    }
+    return readSourceImage(project, path, data);
+}
+
+bool editor::TerrainMapUtils::hasMap(const Texture& texture){
+    return !texture.empty() || !texture.getPath(0).empty();
+}
+
+bool editor::TerrainMapUtils::isUnread(const Texture& texture){
+    return texture.empty() && !texture.getPath(0).empty();
+}
+
+void editor::TerrainMapUtils::readAgain(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref){
+    Texture* texture = findTexture(sceneProject->scene->getComponent<TerrainComponent>(entity), ref);
+    if (!texture){
+        return;
+    }
+    texture->retryLoad();
+    refresh(sceneProject, entity, ref);
+    sceneProject->needUpdateRender = true;
+}
+
+bool editor::TerrainMapUtils::assignedImageSize(Project* project, const Texture& texture, int& width, int& height){
+    const std::string path = texture.getPath(0);
+    int channels = 0;
+    return project && !path.empty() && !isEditableTexturePath(path) &&
+           stbi_info(FileUtils::pathToUtf8(project->resolveAssetPath(path)).c_str(), &width, &height, &channels);
+}
+
+bool editor::TerrainMapUtils::loadNow(Texture& texture){
+    const Engine::LoadInCallScope inCall;
+    return hasLoadedData(texture);
+}
+
 void editor::TerrainMapUtils::setOwnedTextureData(Texture& texture, const std::string& id, int width, int height, ColorFormat format, int channels, const std::vector<unsigned char>& pixels){
     const size_t size = static_cast<size_t>(width) * static_cast<size_t>(height) * static_cast<size_t>(channels) * static_cast<size_t>(TextureData::getBytesPerChannel(format));
     unsigned char* raw = static_cast<unsigned char*>(std::malloc(size));
@@ -453,7 +566,7 @@ TerrainMapSnapshot editor::TerrainMapUtils::captureSnapshot(Project* project, Te
     snapshot.wrapU = texture.getWrapU();
     snapshot.wrapV = texture.getWrapV();
 
-    if (texture.empty() || texture.isFramebuffer()){
+    if (!hasMap(texture) || texture.isFramebuffer()){
         return snapshot;
     }
 
@@ -465,8 +578,10 @@ TerrainMapSnapshot editor::TerrainMapUtils::captureSnapshot(Project* project, Te
         return snapshot;
     }
 
-    if (TerrainMapUtils::hasLoadedData(texture)){
-        TextureData& data = texture.getData();
+    TextureData sourceImage;
+    const bool fromSource = readSourceImage(project, snapshot.path, sourceImage);
+    if (fromSource || TerrainMapUtils::hasLoadedData(texture)){
+        TextureData& data = fromSource ? sourceImage : texture.getData();
         snapshot.width = data.getWidth();
         snapshot.height = data.getHeight();
         snapshot.channels = data.getChannels();
@@ -512,10 +627,13 @@ void editor::TerrainMapUtils::applySnapshotToTexture(Project* project, Texture& 
         return;
     }
 
-    if (!snapshot.pixels.empty() && snapshot.width > 0 && snapshot.height > 0 && snapshot.channels > 0){
+    // (an image of the project is bound again, never written: only maps of the editor's own are edited)
+    const bool sourceImage = !snapshot.path.empty() && !isEditableTexturePath(snapshot.path);
+    if (!sourceImage && !snapshot.pixels.empty() && snapshot.width > 0 && snapshot.height > 0 && snapshot.channels > 0){
         bool restoredFromFile = false;
         if (!snapshot.path.empty()){
-            restoredFromFile = setFileBackedTextureData(project, texture, snapshot.path, snapshot.width, snapshot.height, snapshot.colorFormat, snapshot.channels, snapshot.pixels);
+            restoredFromFile = setFileBackedTextureData(project, texture, snapshot.path, snapshot.width, snapshot.height, snapshot.colorFormat, snapshot.channels, snapshot.pixels,
+                                                        TerrainMapFileWriter::Reshape::Any);
         }
         if (!restoredFromFile){
             std::string id = snapshot.id.empty() ? ("__terrain_edit_snapshot_" + std::to_string(editTextureCounter.fetch_add(1))) : snapshot.id;
@@ -593,6 +711,9 @@ bool editor::TerrainMapUtils::ensureEditableMap(Project* project, SceneProject* 
     const int channels = expectedChannels(target);
     const ColorFormat format = expectedFormat(target);
 
+    if (isUnread(texture)){
+        return false;
+    }
     if (texture.empty()){
         const int safeResolution = std::max(2, resolution);
         std::vector<unsigned char> pixels = makeInitialMapPixels(target, safeResolution, safeResolution, heightMapStartAtMiddle);
@@ -604,11 +725,15 @@ bool editor::TerrainMapUtils::ensureEditableMap(Project* project, SceneProject* 
     }
 
     const std::string path = texture.getPath(0);
+    TextureData sourceImage;
     TextureData fileData;
     TextureData* data = nullptr;
     bool loadedFromFile = false;
 
-    if (TerrainMapUtils::hasLoadedData(texture)){
+    if (readSourceImage(project, path, sourceImage)){
+        data = &sourceImage;
+        loadedFromFile = true;
+    }else if (TerrainMapUtils::hasLoadedData(texture)){
         data = &texture.getData();
     }else if (!path.empty() && loadTextureDataFromPath(project, path, fileData, true)){
         data = &fileData;
@@ -626,7 +751,7 @@ bool editor::TerrainMapUtils::ensureEditableMap(Project* project, SceneProject* 
         if (!needsEditableFile && !loadedFromFile){
             TerrainMapPersistence::get().beforeEdit(project, texture);
         }
-        if (!setFileBackedTextureData(project, texture, editablePath, data->getWidth(), data->getHeight(), format, channels, pixels)){
+        if (!setFileBackedTextureData(project, texture, editablePath, data->getWidth(), data->getHeight(), format, channels, pixels, TerrainMapFileWriter::Reshape::Format)){
             setOwnedTextureData(texture, makeEditableTextureId(sceneProject->id, entity, ref), data->getWidth(), data->getHeight(), format, channels, pixels);
         }
     }else{
@@ -667,7 +792,7 @@ void editor::eachEditedTerrainMap(Project& project, SceneProject& sceneProject,
 
 void editor::noteTerrainMapFile(Project& project, const std::string& assetPath, std::span<const uint8_t> bytes){
     const std::string path = project.resolveAssetPath(assetPath).string();
-    if (TerrainMapPersistence::get().hasEdits(path)) TerrainMapFileWriter::get().noteFile(path, bytes);
+    if (TerrainMapPersistence::get().hasEdits(path)) TerrainMapFileWriter::get().noteFile(path, bytes, true);
 }
 
 // The terrains showing the file take its pixels; the map's edits and their undo steps go

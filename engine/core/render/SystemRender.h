@@ -11,7 +11,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <atomic>
+#include <chrono>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,8 +39,9 @@ namespace jasperengine{
         bool renderR16F = false, blendR16F = false, filterR16F = false;
         // RGBA16F and R16F colour attachments can be multisampled (the OIT targets under MSAA)
         bool msaaRGBA16F = false, msaaR16F = false;
-        // the largest side of a 2D texture (0: unknown)
+        // the largest side of a 2D texture and of a cube map's face (0: unknown)
         int maxTextureSize2D = 0;
+        int maxTextureSizeCube = 0;
         // 16-bit height maps have no format that is both exact and filtered (GLES3 and WebGL2 without
         // OES_texture_float_linear): a terrain's vertex shader interpolates their texels itself
         bool unfilteredHeights = false;
@@ -54,6 +57,12 @@ namespace jasperengine{
         static void setup();
         // a new id each setup: a GPU handle made before means nothing after it
         static uint64_t getContextId();
+        // What the passes that draw into the window draw is moved up by that many pixels (Screen's
+        // Keyboard Avoidance): their viewports and scissors, from the next pass on. Offscreen passes
+        // are not; a shader that reads gl_FragCoord in a window pass takes it into account
+        // (RenderSystem::windowViewport)
+        static void setWindowShift(int pixelsUp);
+        static int getWindowShift();
         // the counter getContextId reads (isCurrentRenderContext reads it inline)
         static const std::atomic<uint64_t>& getContextCounter();
 
@@ -112,9 +121,38 @@ namespace jasperengine{
         // uploads at most (QualityResolver::uploadBudgetBytes), a monotonic token of everything
         // queued so far and whether it has all run, and the commands left for a later frame
         static void setUploadBudget(uint64_t bytes);
-        // a texture made now on the main thread (Texture::BudgetedUploads): false when this
-        // frame's uploads already spent the budget
+        // a texture or a mesh's buffer made now on the main thread (Texture::BudgetedUploads,
+        // MeshBufferPool::createRender): false when this frame's uploads already spent the budget, in
+        // bytes or in time (SokolCmdQueue::FRAME_UPLOAD_MS)
         static bool takeFrameUploadBudget(uint64_t bytes);
+        // false once it is spent: asked before reading and decoding what takeFrameUploadBudget
+        // would refuse
+        static bool hasFrameUploadRoom();
+        // false once this frame's uploads and decodes took their time: asked before a decode whose
+        // upload comes later
+        static bool hasFrameUploadTime();
+        // main thread: its life counts as the frame's upload time
+        class JASPERENGINE_API FrameUploadTimer {
+        public:
+            FrameUploadTimer();
+            ~FrameUploadTimer();
+            FrameUploadTimer(const FrameUploadTimer&) = delete;
+            FrameUploadTimer& operator=(const FrameUploadTimer&) = delete;
+        private:
+            std::chrono::steady_clock::time_point start;
+        };
+        // main thread: while one lives, what loads is of the UI a scene starts with, not on screen yet
+        // (RenderSystem::isFirstUI), and may take SokolCmdQueue::FIRST_UI_UPLOAD_MS of the frame, whatever
+        // its bytes. Held around such a load alone, so nothing else ever gets it
+        class JASPERENGINE_API FirstUIUploads {
+        public:
+            explicit FirstUIUploads(bool firstUI);
+            ~FirstUIUploads();
+            FirstUIUploads(const FirstUIUploads&) = delete;
+            FirstUIUploads& operator=(const FirstUIUploads&) = delete;
+        private:
+            bool previous;
+        };
         static uint64_t getUploadBudget();
         static uint64_t getUploadToken();
         static bool isUploadTokenComplete(uint64_t token);
@@ -137,10 +175,17 @@ namespace jasperengine{
         // Outline then draws its camera offscreen (S94 F-PB2). Tests set it to try that path
         static void setSwapchainStencil(bool stencil);
         static bool hasSwapchainStencil();
+        // the bits of the swapchain's depth buffer, said by the platforms that can get fewer than the 24
+        // they ask for (Android's EGL config, a WebGL canvas), with a warning. With fewer, a 3D camera draws
+        // offscreen into a 24-bit one (RenderSystem::updateSwapchainRedirect). Tests set it to try that path
+        static void setSwapchainDepthBits(int bits);
+        static bool hasDeepSwapchain();
         // sg_query_pixelformat(f).sample && .filter of the format's one sokol format, cached at
         // device creation, or what setTextureFormatSupportOverride says (spec S14 R15)
         static bool isTextureFormatSupported(GpuTextureFormat format);
         static TextureFormatSupport getTextureFormatSupport();
+        // false while no format reads as supported because the view does not exist yet
+        static bool areTextureFormatsKnown();
         // tests fake a device ("no BPTC"), the editor's Game view simulates a platform; null
         // returns to the device's answer
         static void setTextureFormatSupportOverride(const TextureFormatSupport* support);
@@ -173,6 +218,8 @@ namespace jasperengine{
         // nothing on the other backends, whose releases wait for the GPU themselves
         static void waitGpuIdle();
         static void shutdown();
+        // before the last shutdown of a process: it does not wait for a shader that compiles (D3D11)
+        static void setProcessEnding();
 
         // logs "Frame stats (frame N): ..." with the GPU work of the last committed frame and
         // the live GPU resources, in the render thread's order (JASPERENGINE_FRAME_STATS=1;
@@ -245,6 +292,10 @@ namespace jasperengine{
         static void updateGpuCreation();
         static GpuCreationStats getGpuCreationStats();
         static bool isGpuCreationIdle();
+        // several threads compile shaders (Direct3D 11 from source) and one has nothing to do: a shader
+        // that nothing waits for yet may start. False with a single one, where it would hold up the next
+        static bool hasIdleShaderCompiler();
+        static void setIdleShaderCompilerForTesting(std::optional<bool> idle);
         // the frames from now are hidden under a screen transition's cover: shaders and pipelines
         // are published within this budget (ms; 0: visible, the Main Thread Budget)
         static void setGpuCreationCoveredBudget(double ms);

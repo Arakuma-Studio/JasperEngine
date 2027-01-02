@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <iterator>
 #include <utility>
 
 using namespace jasperengine;
@@ -36,8 +37,8 @@ namespace {
 
     // the order of DeviceOverride
     const DeviceOverrideInfo kDeviceOverrides[DEVICE_OVERRIDE_COUNT] = {
-        {"render_scale", "Render Scale", "The most this tier renders at (the scene's Render Scale, and dynamic resolution's maximum); 0.5 to 1.",
-            OverrideKind::Cap, false, 0.5f, 1.0f, false, nullptr, 0},
+        {"render_scale", "Render Scale", "The most this tier renders at (the scene's Render Scale, and dynamic resolution's maximum); 0.1 to 1.",
+            OverrideKind::Cap, false, MIN_RENDER_SCALE, 1.0f, false, nullptr, 0},
         {"msaa_samples", "MSAA", "Multisample anti-aliasing at most (1 off, 2, 4).", OverrideKind::Cap, true, 1.0f, 4.0f, false, nullptr, 0},
         {"shadow_quality", "Shadow Quality", "The shadow tier at most (Low, Medium, High, Ultra).", OverrideKind::Cap, true, 0.0f, 3.0f, true, kDeviceShadowNames, 4},
         {"shadow_distance", "Shadow Distance", "Metres of directional shadows at most.", OverrideKind::Cap, false, 1.0f, 100000.0f, true, nullptr, 0},
@@ -296,6 +297,18 @@ void DeviceSettings::fillQualityCuts(const DeviceSettings& other){
         lowMemoryMips = other.lowMemoryMips;
 }
 
+bool FixedResolution::resolve(float viewWidth, float viewHeight, int deviceLimit, unsigned int& outWidth, unsigned int& outHeight) const{
+    if (height <= 0 || (width <= 0 && !(viewWidth > 0.0f && viewHeight > 0.0f)))
+        return false;
+    const double high = height;
+    const double wide = width > 0 ? (double)width : high * viewWidth / viewHeight;
+    const int limit = deviceLimit > 0 ? std::min(deviceLimit, DeviceSettings::MAX_FIXED_RESOLUTION) : DeviceSettings::MAX_FIXED_RESOLUTION;
+    const double fit = std::min(1.0, limit / std::max(wide, high));
+    outWidth = (unsigned int)std::max(1L, std::lround(wide * fit));
+    outHeight = (unsigned int)std::max(1L, std::lround(high * fit));
+    return true;
+}
+
 void DeviceSettings::clearQualityCuts(){
     for (auto& group : tiers)
         group.fill(DeviceTierOverrides());
@@ -306,9 +319,74 @@ void DeviceSettings::clearQualityCuts(){
 bool DeviceSettings::operator==(const DeviceSettings& other) const{
     return tiers == other.tiers && lodBias == other.lodBias && shadowLodBias == other.shadowLodBias &&
            thermalResponse == other.thermalResponse && thermalSerious == other.thermalSerious &&
-           thermalCritical == other.thermalCritical && recoverySeconds == other.recoverySeconds &&
+           thermalCritical == other.thermalCritical && thermalMinRenderScale == other.thermalMinRenderScale &&
+           fixedResolution == other.fixedResolution && recoverySeconds == other.recoverySeconds &&
            lowMemoryMips == other.lowMemoryMips && uploadBudgetMB == other.uploadBudgetMB &&
-           forcedTier == other.forcedTier;
+           forcedTier == other.forcedTier && detection == other.detection;
+}
+
+namespace {
+
+    struct DeviceRuleNumber {
+        const char* key;
+        int DeviceTierRule::* field;
+    };
+    const DeviceRuleNumber kDeviceRuleNumbers[] = {{"memory_from_mb", &DeviceTierRule::memoryFromMB},
+                                                   {"memory_to_mb", &DeviceTierRule::memoryToMB},
+                                                   {"cores_from", &DeviceTierRule::coresFrom},
+                                                   {"cores_to", &DeviceTierRule::coresTo}};
+
+    json deviceRuleToJson(const DeviceTierRule& rule){
+        if (!rule.unreadable.empty())
+            return json::parse(rule.unreadable, nullptr, false);
+        json out = json::object();
+        if (rule.platform != DeviceRulePlatform::Any)
+            out["platform"] = DeviceRules::platform(rule.platform);
+        if (!rule.gpu.empty())
+            out["gpu"] = rule.gpu;
+        if (!rule.vendor.empty())
+            out["vendor"] = rule.vendor;
+        for (const DeviceRuleNumber& number : kDeviceRuleNumbers)
+            if (rule.*number.field > 0)
+                out[number.key] = rule.*number.field;
+        out["tier"] = kDeviceTierNames[(size_t)rule.tier];
+        return out;
+    }
+
+    // never fails: a rule with a key or a value it does not know is kept as it was and holds for no
+    // device (a condition left out would make it hold for more devices than it says)
+    DeviceTierRule deviceRuleFromJson(const json& value){
+        DeviceTierRule rule;
+        bool ok = value.is_object() && value.contains("tier");
+        if (ok){
+            for (auto& [key, item] : value.items()){
+                const auto number = std::find_if(std::begin(kDeviceRuleNumbers), std::end(kDeviceRuleNumbers),
+                                                 [&key = key](const DeviceRuleNumber& known){ return key == known.key; });
+                if (number != std::end(kDeviceRuleNumbers)){
+                    ok = ok && item.is_number_integer() && item.get<double>() >= 0 && item.get<double>() <= DeviceRules::MAX_MEMORY_MB;
+                    if (ok)
+                        rule.*number->field = item.get<int>();
+                }else if (key == "gpu" && (item.is_string() || item.is_number())){
+                    // YAML reads an unquoted 650 as a number
+                    rule.gpu = item.is_string() ? item.get<std::string>() : item.dump();
+                }else if (key == "vendor" && item.is_string()){
+                    rule.vendor = item.get<std::string>();
+                }else if (key == "platform" && item.is_string()){
+                    ok = ok && DeviceRules::platformFromName(item.get<std::string>(), rule.platform);
+                }else if (key == "tier" && item.is_string()){
+                    ok = ok && DeviceNames::tierFromName(item.get<std::string>().c_str(), rule.tier);
+                }else{
+                    ok = false;
+                }
+            }
+        }
+        if (!ok){
+            rule = DeviceTierRule();
+            rule.unreadable = value.dump();
+        }
+        return rule;
+    }
+
 }
 
 std::string DeviceSettings::toJson() const{
@@ -341,6 +419,23 @@ std::string DeviceSettings::toJson() const{
         out["low_memory_mips"] = lowMemoryMips;
     if (recoverySeconds != defaults.recoverySeconds)
         out["recovery_seconds"] = recoverySeconds;
+    if (fixedResolution != defaults.fixedResolution){
+        out["fixed_resolution"] = {{"height", fixedResolution.height}};
+        if (fixedResolution.width > 0)
+            out["fixed_resolution"]["width"] = fixedResolution.width;
+        if (fixedResolution.nearest)
+            out["fixed_resolution"]["filter"] = "nearest";
+    }
+    if (detection.thresholds != defaults.detection.thresholds){
+        const DeviceTierThresholds& at = detection.thresholds;
+        out["detection"]["thresholds"] = {{"mobile_low_mb", at.mobileLowMB}, {"mobile_medium_mb", at.mobileMediumMB},
+                                          {"mobile_unknown", kDeviceTierNames[(size_t)at.mobileUnknown]},
+                                          {"web_low_mb", at.webLowMB}, {"desktop_medium_cores", at.desktopMediumCores}};
+    }
+    for (const DeviceTierRule& rule : detection.rules)
+        out["detection"]["rules"].push_back(deviceRuleToJson(rule));
+    if (thermalMinRenderScale != defaults.thermalMinRenderScale)
+        out["thermal_min_render_scale"] = thermalMinRenderScale;
     const auto writeStep = [&out](const char* key, const DeviceThermalStep& step, const DeviceThermalStep& usual){
         if (step.renderScale != usual.renderScale)
             out[key]["render_scale"] = step.renderScale;
@@ -446,6 +541,74 @@ bool DeviceSettings::fromJson(const std::string& text, DeviceSettings& out, std:
             error = "recovery_seconds must be between 0 and 600";
             return false;
         }
+    }
+    if (auto it = parsed.find("fixed_resolution"); it != parsed.end()){
+        if (!it->is_object()){
+            error = "fixed_resolution must be an object";
+            return false;
+        }
+        const std::pair<const char*, int*> sizes[] = {{"width", &out.fixedResolution.width}, {"height", &out.fixedResolution.height}};
+        for (const auto& size : sizes){
+            auto value = it->find(size.first);
+            if (value == it->end())
+                continue;
+            if (!value->is_number_integer() || value->get<int>() < 0 || value->get<int>() > MAX_FIXED_RESOLUTION){
+                error = std::string("fixed_resolution.") + size.first + " must be a whole number from 0 to 8192";
+                return false;
+            }
+            *size.second = value->get<int>();
+        }
+        if (auto value = it->find("filter"); value != it->end()){
+            if (*value != "nearest" && *value != "linear"){
+                error = "fixed_resolution.filter must be nearest or linear";
+                return false;
+            }
+            out.fixedResolution.nearest = *value == "nearest";
+        }
+    }
+    if (auto it = parsed.find("detection"); it != parsed.end()){
+        if (!it->is_object()){
+            error = "detection must be an object";
+            return false;
+        }
+        if (auto rules = it->find("rules"); rules != it->end()){
+            if (!rules->is_array() || rules->size() > DeviceRules::MAX_RULES){
+                error = "detection.rules must be a list of at most 256 rules";
+                return false;
+            }
+            out.detection.rules.clear();
+            for (const json& rule : *rules)
+                out.detection.rules.push_back(deviceRuleFromJson(rule));
+        }
+        if (auto at = it->find("thresholds"); at != it->end()){
+            DeviceTierThresholds& to = out.detection.thresholds;
+            const std::pair<const char*, int*> numbers[] = {{"mobile_low_mb", &to.mobileLowMB}, {"mobile_medium_mb", &to.mobileMediumMB},
+                                                            {"web_low_mb", &to.webLowMB}, {"desktop_medium_cores", &to.desktopMediumCores}};
+            for (const auto& number : numbers){
+                if (!at->is_object() || !at->contains(number.first))
+                    continue;
+                const json& value = (*at)[number.first];
+                if (!value.is_number_integer() || value.get<double>() < 0 || value.get<double>() > DeviceRules::MAX_MEMORY_MB){
+                    error = std::string("detection.thresholds.") + number.first + " must be a whole number from 0 to 1048576";
+                    return false;
+                }
+                *number.second = value.get<int>();
+            }
+            if (at->is_object() && at->contains("mobile_unknown")){
+                const json& value = (*at)["mobile_unknown"];
+                if (!value.is_string() || !DeviceNames::tierFromName(value.get<std::string>().c_str(), to.mobileUnknown)){
+                    error = "detection.thresholds.mobile_unknown must be low, medium, high or ultra";
+                    return false;
+                }
+            }
+        }
+    }
+    if (auto it = parsed.find("thermal_min_render_scale"); it != parsed.end()){
+        if (!it->is_number_integer() || it->get<int>() < MIN_THERMAL_RENDER_SCALE || it->get<int>() > 100){
+            error = "thermal_min_render_scale must be a whole per cent from 10 to 100";
+            return false;
+        }
+        out.thermalMinRenderScale = it->get<int>();
     }
     const auto readStep = [&](const char* key, DeviceThermalStep& step) -> bool {
         auto it = parsed.find(key);

@@ -336,18 +336,19 @@ async def test_duplicate_terrain_copies_on_first_write(ed: Editor):
 
 
 async def test_foliage_quality_reaches_the_game(ed: Editor):
-    """A project made now declares its Foliage Quality (High, Low, Low, capped), which differs from the engine's
+    """A project made now declares its Foliage Quality (Medium on every platform, capped), which differs from the engine's
     default and so reaches the game's game.json (the project's own build reads <internal>/cooked/game.json); a
     change of it follows. (A project from before T5 writes none.)"""
     sid = (await ed.call("create_scene", name="Quality", type="3d", path="scenes/Quality"))["scene"]["id"]
     game = ed.project / ".jasperengine" / "cooked" / "game.json"
     await ed.call("save_scene", scene=sid)
-    ed.check_eq(json.loads(game.read_text(encoding="utf-8")).get("foliageQuality"), ["high", "low", "low"],
+    ed.check_eq(json.loads(game.read_text(encoding="utf-8")).get("foliageQuality"), ["medium", "medium", "medium"],
                 "a new project's Foliage Quality reaches the game")
-    await ed.call("set_project_settings", values={"quality.foliage_quality_mobile": "medium"})
+    before = json.loads(game.read_text(encoding="utf-8"))["foliageQuality"][1]
+    await ed.call("set_project_settings", values={"quality.foliage_quality_mobile": "low"})
     try:
         await ed.call("save_scene", scene=sid)
-        ed.check_eq(json.loads(game.read_text(encoding="utf-8")).get("foliageQuality"), ["high", "medium", "low"],
+        ed.check_eq(json.loads(game.read_text(encoding="utf-8")).get("foliageQuality"), ["medium", "low", "medium"],
                     "a changed Foliage Quality follows")
     finally:
-        await ed.call("set_project_settings", values={"quality.foliage_quality_mobile": "low"})
+        await ed.call("set_project_settings", values={"quality.foliage_quality_mobile": before})

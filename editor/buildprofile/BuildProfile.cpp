@@ -8,6 +8,7 @@
 #include "Out.h"
 #include "Project.h"
 #include "Workspace.h"
+#include "io/watch/SharedFileReader.h"
 #include "mcp/McpValues.h"
 #include "organisation/AssetLabels.h"
 #include "publish/StoreLimits.h"
@@ -20,9 +21,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
-#include <fstream>
 #include <mutex>
-#include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -148,6 +147,8 @@ namespace {
             return "player.product_name names the executable and the save folder of every variant: set Product Name (values.product_name) instead";
         if (key == "player.start_scene") return "player.start_scene is the project's: set the profile's Scene List and start scene instead";
         if (key == "player.target_platforms") return "player.target_platforms is the project's: a profile builds its own platform";
+        if (key == "quality.platform_defaults")
+            return "quality.platform_defaults is the project's: override the quality.* and graphics.* keys whose values the profile changes instead";
         if (key == "player.development_build") return "player.development_build is the profile's Development Build: set values.development instead";
         return std::string();
     }
@@ -282,16 +283,14 @@ bool BuildProfileFile::parse(const std::string& text, BuildProfile& out, std::st
 }
 
 bool BuildProfileFile::read(const fs::path& file, BuildProfile& out, std::string& error, bool* newer) {
-    std::ifstream stream(file, std::ios::binary);
-    if (!stream) {
+    std::string text;
+    if (!SharedFileReader::readAll(file, text)) {
         error = "cannot be read";
         if (newer) *newer = false;
         return false;
     }
-    std::ostringstream text;
-    text << stream.rdbuf();
     out.name = FileUtils::pathToUtf8(file.stem());
-    return parse(text.str(), out, error, newer);
+    return parse(text, out, error, newer);
 }
 
 std::string BuildProfileFile::encode(const BuildProfile& profile) {
@@ -855,9 +854,31 @@ std::shared_ptr<Project> editor::resolveBuildSettings(Project& project, const Bu
         if (!apply(key, value)) return nullptr;
     // a game with an identifier of its own (a demo) keeps its saves in a folder of its own
     const std::set<std::string> own = buildprofiles::overriddenKeys(*profile);
-    if (own.count("player.identifier") && !own.count("player.saved_data.save_folder")) snapshot->settings().setSaveFolderId("");
+    if (own.count("player.identifier") && !own.count("player.saved_data.save_folder")) {
+        snapshot->settings().setSaveFolderId("");
+        snapshot->settings().setCompiledGameBuilt(false);
+    }
+    if (const auto globals = profile->overrides.find("graphics.shader_globals"); globals != profile->overrides.end()) {
+        // project.yaml names the project's own textures alone, and Referenced Only keeps what it names
+        AssetStrippingSettings stripping = snapshot->settings().getAssetStripping();
+        for (const mcp::Json& global : globals->second) {
+            // a texture's default is its path; the other types' are numbers
+            if (!global.is_object() || !global.contains("default") || !global["default"].is_string()) continue;
+            const fs::path file = (project.getAssetsPath() / FileUtils::pathFromUtf8(global["default"].get<std::string>())).lexically_normal();
+            std::error_code ec;
+            if (fs::is_regular_file(file, ec)) stripping.alwaysInclude.push_back(FileUtils::pathToGenericUtf8(project.normalizeToProjectRelative(file)));
+        }
+        snapshot->settings().setAssetStripping(stripping);
+    }
     for (const BuildWarning& finding : buildprofiles::storeFindings(*snapshot, *profile)) warnings.push_back(finding);
     return snapshot;
+}
+
+std::shared_ptr<Project> editor::settingsOfProfile(Project& project, const std::string& name, std::string& error) {
+    std::vector<BuildWarning> warnings;
+    if (name.empty()) return resolveBuildSettings(project, nullptr, warnings, error);
+    BuildProfile profile;
+    return buildprofiles::load(project.getProjectPath(), name, profile, error) ? resolveBuildSettings(project, &profile, warnings, error) : nullptr;
 }
 
 // ---------------------------------------------------------------- content

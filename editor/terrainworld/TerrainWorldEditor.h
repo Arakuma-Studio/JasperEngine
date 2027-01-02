@@ -35,6 +35,9 @@ namespace jasperengine::editor {
     // R44, R45: the world of a GameObject in this scene, its runtime made now if it has none yet;
     // null with why and its fix (a plain Terrain, not a world, a world that did not start)
     TerrainWorldRuntime* terrainWorldRuntimeOf(Scene* scene, Entity entity, std::string& error);
+    // Whether the GameObject's terrain maps are there to read and edit: a Terrain's always, a World's while it
+    // runs. The images left in the component of a World that is off are not its maps; error is why and its fix.
+    bool terrainMapsAreLive(Scene* scene, Entity entity, std::string& error);
 
     struct TerrainWorldSettings {
         std::string name = "Terrain World";
@@ -54,13 +57,15 @@ namespace jasperengine::editor {
     uint64_t predictTerrainWorldBytes(const TerrainWorldSettings& settings);
     // R40: the folder, then the GameObject (Transform, Mesh, Terrain, Terrain World, a Rigidbody
     // without colliders) as one undo step "Create Terrain World (Name)". One that fails leaves
-    // neither behind; `made` is for a caller whose own next step may fail (undoTerrainWorldCreate)
+    // neither behind; `made` is for a caller whose own next step may fail (undoTerrainWorldEdit)
     Entity createTerrainWorld(Project* project, uint32_t sceneId, Entity parent, const TerrainWorldSettings& settings, std::string& error,
                               NewWorldFolder* made = nullptr);
 
-    // Takes a create back that failed after its folder was written: the steps since `start`, which redo
-    // does not bring back, then the folder. Returns `error`, with what is left to do by hand if any
-    std::string undoTerrainWorldCreate(CommandHistory& history, size_t start, NewWorldFolder& made, std::string error);
+    // Takes an edit back that failed: the steps since `start`, which redo does not bring back, then the folder
+    // a create made. Returns `error`, with what is left to do by hand if any (`left`)
+    std::string undoTerrainWorldEdit(CommandHistory& history, size_t start, NewWorldFolder& made, std::string error, bool* left = nullptr);
+    // The error as the user and agents read it: it says "Nothing was changed." once, and only when nothing is left
+    std::string terrainWorldFailure(std::string error, bool left);
 
     // R30: while it lives, an undo or redo replaying a World's bytes makes no tile (the store's own
     // hook puts back the tiles a step made); nothing for a plain Terrain

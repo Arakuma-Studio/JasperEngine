@@ -5,16 +5,21 @@
 
 #include "Engine.h"
 #include "Project.h"
+#include "Scene.h"
 #include "device/Device.h"
+#include "device/DeviceSettings.h"
+#include "device/EqualDefaults.h"
 #include "device/QualityResolver.h"
 #include "navigation/NavTypes.h"
 #include "navigation/NavigationProjectSettings.h"
 #include "particles/ParticleWorld.h"
+#include "project/PlatformDefaultValues.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectSettingsTypes.h"
 #include "render/AtmosphereQuality.h"
 #include "render/LightingTiers.h"
 #include "render/shadow/ShadowTiers.h"
+#include "settings/SettingsRegistry.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "subsystem/UIDocumentSystem.h"
 #include "subsystem/VoxelSystem.h"
@@ -58,6 +63,7 @@ namespace {
         TextureProjectSettings textures;
         VoxelProjectSettings voxels;
         TitleArtPlatformTiers titles3D;
+        TitleArtEffectsQuality titleEffects;
         TitleArtGroupValues titleMemory;
         TitleArtGroupValues titleBudget;
         LightMode lightMode;
@@ -67,14 +73,17 @@ namespace {
         int htmlUiSamples;
         int targetFrameRate;
         bool vSync;
+        PlatformDefaultsMode platformDefaults;                       // the engine's getters answer by it
 
         explicit DeviceRowSettings(const ProjectSettings& s):
             foliageQuality(s.getFoliageQuality()), foliageDistanceScale(s.getFoliageDistanceScale()), atmosphereQuality(s.getAtmosphereQuality()),
             textures(s.getTextureSettings()), voxels(s.getVoxelSettings()), titles3D(s.getTitleArtSettings().realtime3DQuality),
+            titleEffects(s.getTitleArtSettings().effectsQuality),
             titleMemory(s.getTitleArtSettings().cacheBudgetMiB), titleBudget(s.getTitleArtSettings().frameBudgetMs), lightMode(s.getLightMode()),
             mobilePbrTier(s.getMobilePbrTier()), particleBudget(s.getParticleWorldBudget()),
             carveTilesPerTick(s.getNavigationSettings().settings.carveTilesPerTick), htmlUiSamples(s.getHtmlUiMsaaSamples()),
-            targetFrameRate(s.getPresentationSettings().targetFrameRate), vSync(s.isVSyncEnabled()) {
+            targetFrameRate(s.getPresentationSettings().targetFrameRate), vSync(s.isVSyncEnabled()),
+            platformDefaults(s.getPlatformDefaults()) {
             for (int platform = 0; platform < 6; platform++) {
                 shadowTier[(size_t)platform] = s.getShadowTier(platform);
                 shadowMemoryMiB[(size_t)platform] = s.getShadowMemoryMiB(platform);
@@ -268,8 +277,9 @@ namespace {
              [](const DeviceRowContext&) { return std::string("title_art.realtime_3d_quality"); }, ""},
             {"title_effects", "Title Effects", "Cheaper versions of the effects of live titles", Kind::Look,
              [](const DeviceRowContext& c) {
-                 return std::string(titleart::titleFxTierFor(c.group, QualityResolver::getTier()) == titleart::FxTier::Mobile ? "Mobile" : "Full");
-             }, nullptr, ""},
+                 return std::string(titleart::titleFxTierFor(c.settings.titleEffects.of(c.groupName()), QualityResolver::getTier()) == titleart::FxTier::Mobile ? "Mobile" : "Full");
+             },
+             [](const DeviceRowContext&) { return std::string("title_art.effects_quality"); }, ""},
             {"html_ui_edges", "HTML UI Edges", "Rounded and rotated edges of HTML screens are less smooth", Kind::Look,
              [](const DeviceRowContext& c) {
                  const int set = c.settings.htmlUiSamples;
@@ -408,7 +418,7 @@ std::vector<DeviceDifference> editor::compareDevice(const Project& project, cons
     const std::vector<DeviceRow>& rows = deviceRows();
     for (size_t i = 0; i < rows.size(); i++) {
         const DeviceRow& row = rows[i];
-        out.push_back({row.id, row.label, row.what, row.kind, here.rows[i], there.rows[i], there.settings[i], row.notInPlay});
+        out.push_back({row.id, row.label, row.what, row.kind, here.rows[i], there.rows[i], there.settings[i], here.settings[i], row.notInPlay});
     }
     for (int f = 0; f < DEVICE_OVERRIDE_COUNT; f++) {
         const DeviceOverride field = (DeviceOverride)f;
@@ -417,8 +427,11 @@ std::vector<DeviceDifference> editor::compareDevice(const Project& project, cons
         if (!mine && !theirs) continue;
         const DeviceOverrideInfo& info = DeviceOverrides::info(field);
         auto text = [field](const AppliedDeviceOverride* cell) { return cell ? DeviceOverrides::format(field, cell->value) : std::string("The project's"); };
+        // a fixed resolution draws at the same size at every scale
+        const bool unused = field == DeviceOverride::RenderScale && QualityResolver::getSettings().fixedResolution.height > 0;
         out.push_back({std::string("tier_") + info.key, info.label, info.tooltip, Kind::Look, text(mine), text(theirs),
-                       theirs ? there.tierSetting : here.tierSetting, ""});
+                       theirs ? there.tierSetting : here.tierSetting, here.tierSetting,
+                       unused ? "The project's Fixed Resolution is used instead, unless the scene turns it off" : ""});
     }
     std::stable_sort(out.begin(), out.end(), [](const DeviceDifference& a, const DeviceDifference& b) { return a.kind < b.kind; });
     return out;
@@ -447,6 +460,33 @@ std::shared_ptr<const DeviceComparison> editor::latestDeviceDifferences(const Pr
         comparison = std::move(fresh);
     }
     return comparison;
+}
+
+std::vector<std::pair<std::string, mcp::Json>> editor::equalizeDeviceDifference(Project& project, const DeviceDifference& row, const DeviceTarget& target) {
+    if (!target.platform || !row.isDifferent() || row.setting.empty()) return {};
+    if (row.kind == DeviceDifferenceKind::Memory || row.kind == DeviceDifferenceKind::Speed) return {};
+    const SettingRow* there = SettingsRegistry::get().find(row.setting);
+    const SettingRow* here = SettingsRegistry::get().find(row.settingHere);
+    if (!there || !here) return {};
+    SettingsContext context{&project};
+    const mcp::Json before = there->get(context);
+    mcp::Json value;
+    if (row.setting != row.settingHere) {
+        value = here->get(context);
+    } else if (row.id == "material_effects") {
+        value = "full";     // computers always draw them all
+    } else if (row.id == "title_3d") {
+        value = {{DeviceNames::platform(*target.platform), before.at(DeviceNames::platform(Engine::getPlatform()))}};
+        if (value.begin().value() == before.at(value.begin().key())) return {};
+    } else if (row.id == "title_effects") {
+        const char* there = DeviceNames::group(QualityResolver::platformGroupOf((int)*target.platform));
+        value = {{there, before.at(DeviceNames::group(QualityResolver::platformGroupOf((int)Engine::getPlatform())))}};
+        if (value.at(there) == before.at(there)) return {};
+    } else {
+        return {};
+    }
+    if (value == before) return {};
+    return {{row.setting, value}};
 }
 
 const char* editor::deviceDifferenceKindName(DeviceDifferenceKind kind) {
@@ -479,6 +519,138 @@ std::string editor::deviceTargetLabel(const DeviceTarget& target) {
     return label;
 }
 
+bool editor::sceneFixedResolution(const Project& project, const Scene& scene, int& width, int& height) {
+    const FixedResolution& usual = project.settings().getDeviceSettings().fixedResolution;
+    const bool own = scene.isFixedResolutionEnabled();
+    width = own ? (int)scene.getFixedResolutionWidth() : usual.width;
+    height = own ? (int)scene.getFixedResolutionHeight() : usual.height;
+    if (height <= 0) return false;
+    if (width <= 0) {
+        const int canvasWidth = project.settings().getCanvasWidth(), canvasHeight = project.settings().getCanvasHeight();
+        width = std::max(1, (int)std::lround((double)height * std::max(1, canvasWidth) / std::max(1, canvasHeight)));
+    }
+    return true;
+}
+
+const DeviceDetectionSettings& editor::projectDeviceDetection(const Project& project) {
+    return project.settings().getDeviceSettings().detection;
+}
+
 const char* editor::deviceNotShownText() {
     return "Not shown here: the device's speed, driver differences, and features its GPU lacks.";
+}
+
+// ---------------------------------------------------------------- project/PlatformDefaultValues.h
+
+namespace {
+
+    using terraincore::TerrainQuality;
+    static_assert(terraincore::TerrainQualitySettings::PLATFORM_COUNT == ShadowTiers::PLATFORM_COUNT);
+    static_assert(equaldefaults::TERRAIN_MATERIAL == static_cast<int>(TerrainQuality::MEDIUM));
+
+    // what every new project was given before Platform Defaults (Engine::Platform: MacOS, iOS, Web, Android, Linux, Windows)
+    constexpr std::array<TerrainQuality, terraincore::TerrainQualitySettings::PLATFORM_COUNT> kWrittenTerrainQuality = {
+        TerrainQuality::HIGH, TerrainQuality::LOW, TerrainQuality::MEDIUM, TerrainQuality::LOW, TerrainQuality::HIGH, TerrainQuality::HIGH};
+    constexpr std::array<FoliageQuality, 3> kWrittenFoliageQuality = {FoliageQuality::HIGH, FoliageQuality::LOW, FoliageQuality::LOW};
+
+    constexpr const char* kDefaultsPlatforms[] = {"windows", "linux", "macos", "ios", "android", "web"};
+    constexpr const char* kDefaultsGroups[] = {"desktop", "mobile", "web"};
+
+}
+
+PlatformDefaultValues PlatformDefaultValues::defaults(PlatformDefaultsMode mode) {
+    PlatformDefaultValues values;
+    values.mode = mode;
+    const bool equal = mode == PlatformDefaultsMode::EQUAL;
+    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) values.shadowTiers[platform] = ShadowTiers::defaultTier(platform, mode);
+    values.atmosphereQuality = ProjectSettings::defaultAtmosphereQuality;
+    values.foliageQuality = ProjectSettings::defaultFoliageQuality;
+    values.terrainQuality.fill(equal ? static_cast<TerrainQuality>(equaldefaults::TERRAIN_MATERIAL) : TerrainQuality::HIGH);
+    values.mobilePbrTier = equal ? equaldefaults::MATERIAL_EFFECTS : ProjectSettings::defaultMobilePbrTier;
+    if (equal) {
+        values.atmosphereQuality.fill(equaldefaults::FOG_AND_CLOUDS);
+        values.foliageQuality.fill(equaldefaults::FOLIAGE);
+        // (a project without the keys draws foliage uncapped and every terrain at High)
+        values.foliageDeclared = values.terrainWritten = true;
+        for (const char* platform : kDefaultsPlatforms) *values.realtime3DQuality.find(platform) = equaldefaults::TITLES_3D;
+        for (const char* group : kDefaultsGroups) *values.titleEffects.find(group) = equaldefaults::TITLE_EFFECTS_FULL;
+    }
+    return values;
+}
+
+PlatformDefaultValues PlatformDefaultValues::replaced(const PlatformDefaultValues& from, const PlatformDefaultValues& to) const {
+    PlatformDefaultValues values = *this;
+    if (mode == from.mode) values.mode = to.mode;
+    for (size_t platform = 0; platform < shadowTiers.size(); platform++) {
+        if (shadowTiers[platform] == from.shadowTiers[platform]) values.shadowTiers[platform] = to.shadowTiers[platform];
+    }
+    for (size_t group = 0; group < atmosphereQuality.size(); group++) {
+        if (atmosphereQuality[group] == from.atmosphereQuality[group]) values.atmosphereQuality[group] = to.atmosphereQuality[group];
+    }
+    // foliage and terrain are written whole or not at all, so they move whole
+    if (foliageDeclared == from.foliageDeclared && foliageQuality == from.foliageQuality) {
+        values.foliageQuality = to.foliageQuality;
+        values.foliageDeclared = to.foliageDeclared;
+    }
+    if (terrainWritten == from.terrainWritten && terrainQuality == from.terrainQuality) {
+        values.terrainQuality = to.terrainQuality;
+        values.terrainWritten = to.terrainWritten;
+    }
+    if (mobilePbrTier == from.mobilePbrTier) values.mobilePbrTier = to.mobilePbrTier;
+    for (const char* platform : kDefaultsPlatforms) {
+        if (realtime3DQuality.of(platform) == from.realtime3DQuality.of(platform)) *values.realtime3DQuality.find(platform) = to.realtime3DQuality.of(platform);
+    }
+    for (const char* group : kDefaultsGroups) {
+        if (titleEffects.of(group) == from.titleEffects.of(group)) *values.titleEffects.find(group) = to.titleEffects.of(group);
+    }
+    return values;
+}
+
+PlatformDefaultValues PlatformDefaultValues::withMode(PlatformDefaultsMode wanted) const {
+    if (wanted == mode) return *this;
+    const PlatformDefaultValues from = defaults(mode);
+    PlatformDefaultValues unset = *this;
+    if (mode == PlatformDefaultsMode::PER_PLATFORM) {
+        if (foliageQuality == kWrittenFoliageQuality) {
+            unset.foliageQuality = from.foliageQuality;
+            unset.foliageDeclared = from.foliageDeclared;
+        }
+        if (terrainQuality == kWrittenTerrainQuality) {
+            unset.terrainQuality = from.terrainQuality;
+            unset.terrainWritten = from.terrainWritten;
+        }
+    }
+    return unset.replaced(from, defaults(wanted));
+}
+
+PlatformDefaultValues PlatformDefaultValues::of(const Project& project) {
+    const ProjectSettings& settings = project.settings();
+    PlatformDefaultValues values;
+    values.mode = settings.getPlatformDefaults();
+    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) values.shadowTiers[platform] = settings.getShadowTier(platform);
+    values.atmosphereQuality = settings.getAtmosphereQuality();
+    values.foliageQuality = settings.getFoliageQuality();
+    values.foliageDeclared = settings.isFoliageQualityDeclared();
+    for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++)
+        values.terrainQuality[platform] = settings.getTerrainQualityTier(platform);
+    values.terrainWritten = settings.isTerrainQualityWritten();
+    values.mobilePbrTier = settings.getMobilePbrTier();
+    values.realtime3DQuality = settings.getTitleArtSettings().realtime3DQuality;
+    values.titleEffects = settings.getTitleArtSettings().effectsQuality;
+    return values;
+}
+
+void PlatformDefaultValues::apply(Project& project) const {
+    ProjectSettings& settings = project.settings();
+    settings.setPlatformDefaults(mode);
+    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) settings.setShadowTier(platform, shadowTiers[platform]);
+    settings.setAtmosphereQuality(atmosphereQuality);
+    settings.setFoliageQuality(foliageQuality, foliageDeclared);
+    for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) settings.setTerrainQualityTier(platform, terrainQuality[platform]);
+    settings.setTerrainQualityWritten(terrainWritten);
+    settings.setMobilePbrTier(mobilePbrTier);
+    TitleArtProjectSettings titles = settings.getTitleArtSettings();
+    titles.realtime3DQuality = realtime3DQuality;
+    titles.effectsQuality = titleEffects;
+    settings.setTitleArtSettings(titles);
 }

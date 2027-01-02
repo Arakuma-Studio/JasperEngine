@@ -79,6 +79,7 @@ private:
 
     static EM_BOOL renderLoop(double time, void* userdata);
 
+    static void fitCanvas();
     static void unregisterCallbacks();
     static void syncFileSystemNow(bool closing = false);
 
@@ -102,9 +103,13 @@ public:
     static bool isEnabledIDB() { return enabledIDB; }
     static bool hasProjectStarted() { return projectStarted; }
     static void storeClosing();
+    // The browser's settings of this game, with those of an older name when it has none
+    static void openUserSettings();
+    static bool hasUnstoredFiles();
 
     static int init(int argc, char **argv);
     static void changeCanvasSize(int width, int height);
+    static void resizeFromPage(int width, int height);
     // a pause source turned on or off (CrazyGames ads, the WebGL context)
     static void setAdPlaying(bool playing);
     static void setContextLost(bool lost);
@@ -116,6 +121,7 @@ public:
     virtual int getSampleCount() override;
 
     virtual bool isTouchDevice() override;
+    virtual bool hasTouchScreen() override;
 
     virtual bool isFullscreen() override;
     virtual void requestFullscreen() override;

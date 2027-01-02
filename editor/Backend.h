@@ -28,6 +28,10 @@ namespace jasperengine::editor{
             // Platform backends release a captured cursor on focus loss.
             static void setMouseControlSuspended(bool suspended);
             static void setGameCursorInSceneRect(bool inSceneRect);
+            // While the game holds a captured mouse, ImGui's pointer stays at `at`, a place in the Game view:
+            // a click or the wheel reaches the game however far the mouse turned it. `moved` is the mouse's
+            // movement since the last call. False, and nothing done, while the pointer is not captured.
+            static bool holdGamePointer(ImVec2 at, ImVec2& moved);
             static void closeWindow();
 
             // True when the windowing platform can't reposition OS windows at runtime
@@ -41,6 +45,10 @@ namespace jasperengine::editor{
 
             // What the keyboard layout prints on the key at a D_KEY_* position (System::getKeyLabel)
             static std::string keyLabel(int key);
+
+            // One of the editor's windows has the focus now (an undocked panel's too). What the game is told of
+            // it is Engine::isFocused, which a headless editor leaves alone (Platform::forwardHostFocus)
+            static bool hasFocus();
 
             // The latest pointer event's pen pressure: 0..1 for a pen or stylus, -1 for a mouse
             // (each reading also goes to Input::setPenPressure, for a game in Play)

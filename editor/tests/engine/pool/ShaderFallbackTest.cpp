@@ -9,6 +9,7 @@
 
 #include "pool/ShaderPool.h"
 
+#include <algorithm>
 #include <set>
 #include <string>
 #include <vector>
@@ -26,23 +27,28 @@ namespace {
         return mask;
     }
 
-    // MESH: Lpt Bk1 Bk2 (S105: the baked lighting, bound by reflection) Lst (S78: the smooth 2D light
+    // MESH: Lim (the general variant draws the Low shadow tier the same) Lpt Bk1 Bk2 (S105: the baked lighting, bound by reflection) Lst (S78: the smooth 2D light
     // reads the same block) Wwk Wex Dlo (draw-perf: the general Lit draws a directional-only scene the
     // same) Sao Fog S2d Shw Mir Ibl Nmp Tan Uv2 Uv1
-    const uint64_t meshDroppable = shaderFallbackBits({62, 60, 61, 55, 43, 42, 44, 21, 12, 23, 4, 20, 19, 7, 8, 2, 1});
+    const uint64_t meshDroppable = shaderFallbackBits({63, 62, 60, 61, 55, 43, 42, 44, 21, 12, 23, 4, 20, 19, 7, 8, 2, 1});
     // DEPTH: Ams Tex; GBUFFER: Occ Uv2 Mrt Bct
     const uint64_t depthDroppable = shaderFallbackBits({7, 0});
     const uint64_t gbufferDroppable = shaderFallbackBits({16, 17, 8, 0});
 
     // every candidate a subset of properties, the bits outside droppable kept, none repeated,
-    // one per non-empty subset of the droppable bits present
-    void expectWellFormed(ShaderType type, uint64_t properties, uint64_t droppable) {
-        const std::vector<uint64_t> candidates = ShaderPool::getFallbackProperties(type, properties);
+    // one per non-empty subset of the droppable bits present, none the one-light variant; `low`: with the
+    // Low shadow tier's own variant among them, which alone adds a bit
+    void expectWellFormed(ShaderType type, uint64_t properties, uint64_t droppable, bool low = false) {
+        std::vector<uint64_t> candidates = ShaderPool::getFallbackProperties(type, properties);
+        EXPECT_EQ(std::count(candidates.begin(), candidates.end(), properties | ShaderPool::getShadowsLowProperty()), low ? 1 : 0);
+        if (low)
+            candidates.erase(std::remove(candidates.begin(), candidates.end(), properties | ShaderPool::getShadowsLowProperty()), candidates.end());
         std::set<uint64_t> seen;
         for (uint64_t candidate : candidates) {
             EXPECT_EQ(candidate & ~properties, 0u) << std::hex << candidate;
             EXPECT_EQ(candidate & ~droppable, properties & ~droppable) << std::hex << candidate;
             EXPECT_NE(candidate, properties);
+            EXPECT_FALSE(type == ShaderType::MESH && ShaderPool::isSingleLight(candidate)) << std::hex << candidate;
             EXPECT_TRUE(seen.insert(candidate).second) << std::hex << candidate;
         }
         int present = 0;
@@ -50,7 +56,11 @@ namespace {
             if (properties & droppable & shaderPropertyBit(bit))
                 present++;
         }
-        EXPECT_EQ(candidates.size(), (size_t(1) << present) - 1);
+        size_t expected = (size_t(1) << present) - 1;
+        // a lit Low shadow key: not the subsets that keep 'Lim' (63) without 'Shw' (4), the one-light variants
+        if (type == ShaderType::MESH && (properties & shaderFallbackBits({3, 28})) && (properties & shaderFallbackBits({4, 63})) == shaderFallbackBits({4, 63}))
+            expected -= size_t(1) << (present - 2);
+        EXPECT_EQ(candidates.size(), expected);
         // fewest dropped first
         int previous = 0;
         for (uint64_t candidate : candidates) {
@@ -70,18 +80,20 @@ TEST(ShaderFallback, NearestFirstInTheGiveUpOrder) {
     // Uv1 Puc Shw Nor Fog Ibl
     const uint64_t properties = shaderFallbackBits({1, 3, 4, 6, 12, 19});
     const std::vector<uint64_t> candidates = ShaderPool::getFallbackProperties(ShaderType::MESH, properties);
-    ASSERT_EQ(candidates.size(), 15u);
+    ASSERT_EQ(candidates.size(), 16u);
+    // nothing given up but the Medium shadow tier's softer edge: the Low tier's own variant
+    EXPECT_EQ(candidates[0], properties | shaderFallbackBits({63}));
     // one feature: Fog, Shw, Ibl, Uv1
-    EXPECT_EQ(candidates[0], properties & ~shaderFallbackBits({12}));
-    EXPECT_EQ(candidates[1], properties & ~shaderFallbackBits({4}));
-    EXPECT_EQ(candidates[2], properties & ~shaderFallbackBits({19}));
-    EXPECT_EQ(candidates[3], properties & ~shaderFallbackBits({1}));
+    EXPECT_EQ(candidates[1], properties & ~shaderFallbackBits({12}));
+    EXPECT_EQ(candidates[2], properties & ~shaderFallbackBits({4}));
+    EXPECT_EQ(candidates[3], properties & ~shaderFallbackBits({19}));
+    EXPECT_EQ(candidates[4], properties & ~shaderFallbackBits({1}));
     // then two, the earlier ones first: Fog+Shw
-    EXPECT_EQ(candidates[4], properties & ~shaderFallbackBits({12, 4}));
+    EXPECT_EQ(candidates[5], properties & ~shaderFallbackBits({12, 4}));
     // and last all of them
     EXPECT_EQ(candidates.back(), shaderFallbackBits({3, 6}));
-    EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::MESH, candidates[0]), "mesh_Uv1PucShwNorIbl");
-    expectWellFormed(ShaderType::MESH, properties, meshDroppable);
+    EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::MESH, candidates[1]), "mesh_Uv1PucShwNorIbl");
+    expectWellFormed(ShaderType::MESH, properties, meshDroppable, true);
 }
 
 TEST(ShaderFallback, LayoutBitsAreNeverDropped) {
@@ -130,6 +142,15 @@ TEST(ShaderFallback, DepthAndGBufferGiveUpTheirTextures) {
     EXPECT_EQ(gbufferCandidates[1], shaderFallbackBits({1, 8, 10}));
     EXPECT_EQ(gbufferCandidates[2], shaderFallbackBits({1, 10}));
     expectWellFormed(ShaderType::GBUFFER, ShaderPool::getValidPropertyMask(ShaderType::GBUFFER), gbufferDroppable);
+}
+
+// a build without the HTML UI's simple program (its list named by hand before #1891) draws with the
+// general one, which draws every instance the simple one does; never the other way round
+TEST(ShaderFallback, HtmlUISimpleShapesFallBackToTheGeneralProgram) {
+    const uint64_t simple = ShaderPool::getHtmlUIPrimProperties(true);
+    EXPECT_EQ(ShaderPool::getFallbackProperties(ShaderType::HTMLUI_PRIM, simple),
+              std::vector<uint64_t>{ShaderPool::getHtmlUIPrimProperties(false)});
+    EXPECT_TRUE(ShaderPool::getFallbackProperties(ShaderType::HTMLUI_PRIM, ShaderPool::getHtmlUIPrimProperties(false)).empty());
 }
 
 TEST(ShaderFallback, GBufferGivesUpOcclusionFirst) {

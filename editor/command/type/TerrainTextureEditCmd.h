@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,8 @@ namespace jasperengine::editor{
         TerrainMapRef ref;
         PackedSnapshot beforePacked;
         PackedSnapshot afterPacked;
+        // the maps' files an undo or a redo only binds again
+        std::vector<std::unique_ptr<TerrainMapFileHold>> holds;
         bool wasModified = false;
         PrefabEditUndo prefabUndo;
         // the step's verb when it is not a sculpt or a paint ("Convert Heightmap to 16-bit")

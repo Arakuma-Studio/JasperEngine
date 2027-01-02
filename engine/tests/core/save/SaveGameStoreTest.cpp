@@ -12,6 +12,7 @@
 #include "jobs/JobSystem.h"
 #include "jobs/Primitives.h"
 #include "save/SaveGameStore.h"
+#include "thread/GameCallbacks.h"
 #include "support/AsyncReceipts.h"
 #include "util/ContentHash.h"
 
@@ -404,6 +405,56 @@ TEST_F(SaveGameStoreTest, AFlushLeavesNoLandingForALaterDrain){
     jobs::drainMainQueue();
 }
 
+// A slow disk at quit: past the limit no further slot is begun, and the error names it. Any other flush writes them
+TEST_F(SaveGameStoreTest, AFlushPastItsLimitBeginsNoFurtherSlot){
+    store.setHold(true);
+    for (const char* slot : {"slot1", "slot2"})
+        ASSERT_TRUE(store.write(slot, "main", storePayload(R"({"a":1})"), savegame::WriteOptions(), nullptr).ok());
+    const savegame::SaveError late = store.flush({}, std::chrono::milliseconds(0), "the app quit", savegame::PastLimit::LeaveTheRest);
+    EXPECT_EQ(late.code, savegame::SaveErrorCode::Io);
+    EXPECT_NE(late.message.find("\"slot2\" was not written before the app quit"), std::string::npos) << late.message;
+    EXPECT_TRUE(fs::exists(dir.path() / "saves" / "slot1.g1.jsave"));
+    EXPECT_FALSE(fs::exists(dir.path() / "saves" / "slot2.g1.jsave"));
+    EXPECT_TRUE(store.flush({}, std::chrono::milliseconds(0)).ok());
+    EXPECT_TRUE(fs::exists(dir.path() / "saves" / "slot2.g1.jsave"));
+}
+
+// Play stops while a worker has the write in hand and a second one waits: the callbacks (the code of a C++
+// script library that is unloaded next) are destroyed then, not when the worker is done; both saves land
+TEST_F(SaveGameStoreTest, CallbacksEndWithTheGameAndTheSavesLand){
+    ASSERT_FALSE(jobs::system().isSingleThreaded());
+    ASSERT_TRUE(writeAndFlush("other", R"({"b":1})").ok());
+    store.unload();
+    testsupport::SingleBackgroundSlot background;
+    savegame::setAfterWorkerWriteForTesting([hold = pause]{ hold->stop(); });
+    auto script = std::make_shared<int>(0);
+    const auto onComplete = [script](const savegame::SaveError&){ ++*script; };
+    ASSERT_TRUE(store.write("slot1", "main", storePayload(R"({"a":1})"), savegame::WriteOptions(), onComplete).ok());
+    ASSERT_TRUE(pause->reached.waitFor(10000.0)) << "a worker ran the write";
+    ASSERT_TRUE(store.write("slot1", "main", storePayload(R"({"a":2})"), savegame::WriteOptions(), onComplete).ok());
+    store.readSlotAsync("other", [script](const savegame::SaveError&, const savegame::SlotData&){ ++*script; });
+    EXPECT_EQ(GameCallbacks::count(), 3u);
+
+    GameCallbacks::endAll();
+    EXPECT_EQ(script.use_count(), 2) << "only the test's own copy is left"; // (script and onComplete)
+    savegame::setAfterWorkerWriteForTesting(nullptr);
+    pause->resume.set();
+    EXPECT_TRUE(store.flush("slot1").ok());
+    background.drain();
+    while (jobs::drainMainQueue() != 0) {}
+    EXPECT_EQ(*script, 0);
+    store.unload();
+    EXPECT_EQ(readJson("slot1"), R"({"a":2})");
+
+    // a refused write keeps nothing
+    EXPECT_FALSE(store.write("Not A Name", "main", storePayload("{}"), savegame::WriteOptions(), onComplete).ok());
+    savegame::SaveSettings small;
+    small.maxSlotMiB = 1;
+    savegame::configure(small);
+    EXPECT_FALSE(store.write("slot1", "main", storePayload("\"" + std::string(2u << 20, 'x') + "\""), savegame::WriteOptions(), onComplete).ok());
+    EXPECT_EQ(GameCallbacks::count(), 0u);
+}
+
 TEST_F(SaveGameStoreTest, TooLargeNamesTheNamespaces){
     savegame::SaveSettings small;
     small.maxSlotMiB = 1;
@@ -629,6 +680,40 @@ TEST_F(SaveGameStoreTest, DeleteWhileAWriteRunsIsRefused){
     EXPECT_EQ(readJson("slot1"), R"({"i":2})");
 }
 
+// An empty saves/ tells the next start that the player deleted every save (io/UserDataHome.h)
+TEST_F(SaveGameStoreTest, AFolderThatGotNoSaveIsRemovedAgain){
+    const fs::path saves = dir.path() / "saves";
+    for (const bool other : {false, true}){
+        SCOPED_TRACE(other ? "the write beside it lands" : "both writes fail");
+        auto hold = std::make_shared<WritePause>();
+        io::setAtomicFileFaultInjector([hold, other](std::string_view step, const fs::path& path) -> std::error_code {
+            // the first stops after it looked for its folder and before it has a file there
+            const bool first = path.string().find("first") != std::string::npos;
+            if (step != (first ? "open" : "write")) return {};
+            if (first) hold->stop();
+            return first || !other ? std::make_error_code(std::errc::no_space_on_device) : std::error_code();
+        });
+        ASSERT_TRUE(store.write("first", "main", storePayload(R"({"i":1})"), {}, nullptr).ok());
+        const bool reached = hold->reached.waitFor(10000.0);
+        // this thread writes the second one while the worker is in the first
+        const bool landed = writeAndFlush("second", R"({"i":2})").ok();
+        const bool there = fs::exists(saves);
+        hold->resume.set();
+        EXPECT_TRUE(reached);
+        EXPECT_EQ(landed, other);
+        EXPECT_TRUE(there) << "the first write still needs it";
+        EXPECT_FALSE(store.flush("first").ok());
+        io::setAtomicFileFaultInjector(nullptr);
+        EXPECT_EQ(fs::exists(saves), other);
+    }
+    // the player deletes the only save: the empty folder stays, whatever fails later
+    ASSERT_TRUE(store.remove("second").ok());
+    ASSERT_TRUE(storeFileNames(saves).empty());
+    io::setAtomicFileFaultInjector([](std::string_view, const fs::path&) { return std::make_error_code(std::errc::no_space_on_device); });
+    EXPECT_FALSE(writeAndFlush("third", R"({"i":3})").ok());
+    EXPECT_TRUE(fs::exists(saves));
+}
+
 // A kill between a write's temporary file and its rename leaves the temporary: opening the folder
 // deletes them, storage() counts one left meanwhile, and deleting the slot takes it too
 TEST_F(SaveGameStoreTest, LeftoverTempFilesAreSwept){
@@ -841,7 +926,7 @@ TEST(SaveGameStore, DISABLED_NothingExistsUntilFirstUseChild){
     ASSERT_EQ(savegame::SaveGameStore::existing(), nullptr);
     {
         testsupport::ThreadAllocationCount allocations;
-        for (int i = 0; i < 100; i++) savegame::flushForLifecycle("the app paused");
+        for (int i = 0; i < 100; i++) savegame::flushForLifecycle("the app paused", savegame::PastLimit::WriteTheRest);
         EXPECT_EQ(allocations.count(), 0u) << "the hooks test one pointer";
     }
     Engine::systemPause();

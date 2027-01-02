@@ -94,8 +94,8 @@ every background mesh BVH build pending that long (the wait runs on a blocking t
 Background gate slot other loads queue for). With `JASPER_PICK_BUILD_DELAY_MS=until-wait`, only
 a blocking ray can claim the queued build. The MCP tests use this for the Scene view's waiting
 click and refused drop (`tools/mcp/tests/test_scene_view*.py`).
-`JASPER_TEXTURE_LOAD_DELAY_MS=<ms>` holds every async texture decode that long: a screenshot must
-then wait for the texture, never show its stand-in (`tools/mcp/tests/test_screenshot_waits.py`).
+`JASPER_TEXTURE_LOAD_DELAY_MS=<ms>` holds every async texture decode that long, a load's, the one of a
+hot reload or a cook's swap, and that of a terrain's layers: a screenshot must then wait for the texture, never show its stand-in (`tools/mcp/tests/test_screenshot_waits.py`).
 `JASPER_TEST_CAPTURE_LOAD_LIMIT_MS=<ms>` replaces the 30 s a contact sheet capture waits for its target's
 sprites and models to load before it fails naming them (same test).
 `JASPER_COVERED_FRAMES=none|fixed` turns the creation budget of frames under a held screen transition cover off, or
@@ -221,13 +221,18 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
 - `GATE=web-pointer` (after `WEB_PROJECT=web-pointer tools/build.sh web`) drags mouse presses off a
   canvas smaller than the window (`drags`: trusted CDP mouse events): each release reaches the game
   once, clamped to the canvas (S93 R2). `GATE=web-no-webgl2` runs the same build in a browser that
-  gives no WebGL 2 context: the page says why the game does not start.
+  gives no WebGL 2 context: the page says why the game does not start. `GATE=web-pixel-ratio` runs it at a
+  device scale factor of 3 with Max Pixel Ratio 2: two canvas pixels a side for a CSS pixel, the same CSS size
+  and the same pointer positions.
 - `GATE=pixel-perfect` (after
   `WEB_PROJECT=pixel-perfect tools/build.sh web`) runs at a device scale factor of 3 and checks that
   a Pixel Perfect Camera sizes the canvas backing store at its CSS size times `devicePixelRatio` and
   draws it pixelated (S41 AC13), that `Screen.uiScale` and `Screen.dpi` count the canvas's own pixels with
   and without the component, and that a Constant Physical Size element keeps its size in CSS pixels;
   `GATE=pixel-perfect-ratio-1` checks the same size at a ratio of 1.
+- `GATE=pixel-perfect-keyboard` and `GATE=pixel-perfect-keyboard-ratio-1` run that build at a device
+  scale factor of 3 and 1 with a simulated on-screen keyboard: `Screen.keyboardArea` covers the same
+  share of the canvas in both, with the Pixel Perfect Camera and once it is off.
 
 ### Compiled and prebuilt game builds (MCP, `JASPER_SLOW_BUILD=1`)
 
@@ -615,7 +620,10 @@ each to the hook once. The rules (limits, no repeats, the summary) are
   unit and HTML UI test binaries for C++ under `engine/` or `editor/` (web for the engine, Android for its own
   code), the gtest suites whose test units include a changed file (Ninja's dependency database:
   a changed `Foo.cpp` counts through `Foo.h` and everything that includes it), and the MCP test
-  files the coverage map ties to the change (below). Everything for the root CMake, `docker/`,
+  files the coverage map ties to the change (below). `engine/tests/support/TestMain.cpp` and the test files it
+  includes (the listeners) run around every test, so a change of one runs every unit and HTML UI test. Another
+  test source without a suite runs by the suites that include its header, or, when none does, runs the
+  test binaries that compile it whole; the plan names the file. Everything for the root CMake, `docker/`,
   `tools/build.sh`, the toolchain and the lockfiles; the whole MCP suite for a change of its harness
   (`harness.py`, `run_tests.py`, `build_cache.py`); nothing for docs. A header under `engine/core` or
   `engine/CMakeLists.txt` also builds the engine with every optional module off
@@ -653,8 +661,8 @@ tools/build.sh exec linux tools/check-changed # inside the Linux image (no web o
 - The area lints run first, each when a path it reads changes: what it scans (editor and engine
   C++ outside tests and vendored libraries, the decoders and reflection tables for
   `check_stream_keys.py`) or its allow-list. A change of the lint, or of its self-test's fixtures,
-  also runs its `--self-test`. `tools/check_event_clears.py` runs for any engine source outside
-  `engine/libs`, `engine/tests` and `engine/workspaces`: every `FunctionSubscribe` member is in its
+  also runs its `--self-test`. `tools/check_event_clears.py` runs for any engine or editor source outside
+  their libraries, tests and `engine/workspaces`: every `jobs::postToMain` call names its `MainPost` kind, every `FunctionSubscribe` member is in its
   holder's `forEachEvent`, every component holder in `ComponentEvents.h`, every other holder in the
   lint's `WALKS` or `TRANSIENT`, and every static event in Engine's clears, so the clears at Stop
   reach it; `Ease` members count; `tools/build.sh linux` runs it too.
@@ -917,6 +925,10 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
 - `PhysicsJobsWait` (installed by `TestMain.cpp`): each test ends with the Jolt job envelopes its 3D
   worlds' steps left queued (`PhysicsSystem::waitForPhysicsJobs`; nothing before a world made the shared
   job system); one left after 10 s fails the test.
+- `OnlyBackgroundSlot` (`BackgroundSlots.h`): holds the shared job system's only Background slot, so
+  that no Background job or asset read starts. It waits for the slot: a worker gives one back only after
+  its job's result is ready, so a job the test waited for can still hold it. A test that takes slots of
+  that gate itself calls `waitForFreeBackgroundSlots` first.
 - `HeapTrimWait` (installed by `TestMain.cpp`): each test ends with the heap trim its scene loads asked
   for (`test::waitForHeapTrim`, unit-test trees); one pending after 10 s fails the test. In the editor
   suite, `editor::test::waitForBackgroundReleases` does the same for what the test handed to
@@ -932,6 +944,13 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
 - `LuaStackCheck` (installed by `TestMain.cpp`): a test that ends with another number of values on the
   engine's Lua stack than it started with fails, with their types; the next test starts from the old
   height. Pop what a C++ helper of the test pushed, also on its early returns.
+- `MainQueueCheck` (installed by `TestMain.cpp`): a test that ends with callbacks of `jobs::postToMain`
+  that no drain ran fails; the check then runs them, so the next test's drain does not. The fixture is gone
+  by then: a crash right after this failure is a callback that used it. Wait for the work that
+  posts them (a SaveGame `flush()` waits for the write, not for its callback), then call
+  `jobs::drainMainQueue()`.
+- `FocusReset` (installed by `TestMain.cpp`): each test starts with the window's focus and the game's, which
+  an earlier test's `Engine::systemPause` or `systemFocus(false)` took and `systemResume` does not give back.
 - `CrashStack` (installed by `TestMain.cpp`, Linux): a fatal signal (SIGSEGV, SIGBUS, SIGILL, SIGFPE,
   SIGABRT) prints `[ CRASH    ] <signal> ... in <Suite.Test>` and the crashing thread's stack, named by
   `addr2line`, to stderr and to `<xml>.crash.txt` beside `--gtest_output`'s XML (CI keeps
@@ -952,7 +971,8 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
   false and the counts stay 0). `AllocationCountScope` counts the whole process,
   `ThreadAllocationCount` only the calling thread: a zero-allocation test counts the threads its
   work runs on, since others may allocate meanwhile (the logger's drain thread, the workers, the scan of
-  the compiled-shader cache that an earlier GPU test started); `perfSlack()` is the factor wall-clock budgets are
+  the compiled-shader cache that an earlier GPU test started); one that compares the allocations of drawn
+  frames calls `GpuEnvironment::drawRecorderTurn()` before its first count; `perfSlack()` is the factor wall-clock budgets are
   enforced with: `JASPER_TEST_PERF_SLACK`, unset (0) by default and under a sanitizer, where the
   budgets are only printed. `*Bench` suites (`LoggerBench`, `SchedulerBench`, `SignalBench`, S10's
   `ShadowBench`, S03's `AtomicFileBench` Document write), `SchedulerTest.Process10kUnder2ms`, `JobsPriority.BackgroundProgressGuarantee`'s latency and S12's `AtmosphereNoise` bake budgets check
@@ -1125,7 +1145,7 @@ the option errors.
 | `JASPERENGINE_UNITY_BUILD` | OFF | unity builds of our own targets, 16 sources per unit |
 | `JASPERENGINE_PCH` | ON (editor tree), OFF (`engine/`) | precompiled headers of our own targets, GCC and Clang (below) |
 | `JASPERENGINE_LINKER` | AUTO | lld for Debug and RelWithDebInfo builds that ship nothing; `DEFAULT`, `LLD`, `MOLD`, `GOLD` |
-| `JASPERENGINE_DEBUG_INFO` | `full` (a first configure: the environment's `JASPERENGINE_DEBUG_INFO`) | `lines`: line tables only wherever the tree has debug information (below) |
+| `JASPERENGINE_DEBUG_INFO` | `full`, `lines` with `JASPERENGINE_SANITIZE` (a first configure: the environment's `JASPERENGINE_DEBUG_INFO`) | `lines`: line tables only wherever the tree has debug information (below) |
 | `JASPERENGINE_VENDORED_UNITY` | ON, OFF for a shipped game | Jolt unity-built |
 
 `engine/CMakeLists.txt` is also the top-level file of every exported game, so all of these default
@@ -1166,7 +1186,7 @@ tools/build.sh exec linux tools/check-physics-off.sh dialogue-off
 
 ```sh
 SANITIZE=address,undefined tools/build.sh unit-tests   # build/linux/core-tests-address-undefined, Debug
-SANITIZE=thread UNIT_PROCESSES=6 UNIT_TEST_ARGS='--gtest_filter=-*Gpu*' tools/build.sh unit-tests
+SANITIZE=thread UNIT_PROCESSES=16 UNIT_TEST_ARGS='--gtest_filter=-*Gpu*' tools/build.sh unit-tests
 SANITIZE=address,undefined tools/build.sh linux        # an instrumented editor: build/linux/editor-address-undefined(-install)
 SANITIZE=address,undefined tools/build.sh mcp-tests tools/mcp/tests/test_protocol.py   # MCP tests on that install
 SANITIZE=address,undefined HTMLUI_TEST_ARGS='--gtest_filter=-*Golden*' tools/build.sh htmlui-tests
@@ -1179,6 +1199,7 @@ Clang), `-O1` in Debug (at `-O0` the editor test binary's instrumentation data a
 2 GB that x86-64's small code model reaches, and it did not link; GCC's ASan pads and describes
 every UBSan check's record, and the pointer-overflow checks, about a third of them, took it past again
 at `-O1`), and defines `JASPERENGINE_SANITIZE_ADDRESS`, `_UNDEFINED` and `_THREAD` so tests can relax time budgets.
+The objects have line tables only unless `JASPERENGINE_DEBUG_INFO=full` is set ("Build speed").
 `thread` with `address` is a configure error, as are `thread` and `undefined` on MSVC and any
 sanitizer on Emscripten, Android or iOS. On MSVC, `address` switches to the DLL runtime, drops `/RTC1`,
 links with `/INCREMENTAL:NO`, defines `_DISABLE_STL_ANNOTATION`, and copies
@@ -1310,11 +1331,14 @@ edit rebuilds of one tree, with the host's load recorded) and `tools/perf/build_
   sanitizer reports still name each frame's function, file and line (the logger's backtraces use the
   dynamic symbols, `dladdr`); a debugger sees no types or local variables. CI builds every tree with
   it (`JASPERENGINE_DEBUG_INFO=lines` in `ci.yml`; `tools/build.sh` passes `-DJASPERENGINE_DEBUG_INFO`
-  to each tree it configures, `full` when unset, and the variable into the image, where the games the
+  to each tree it configures, `full` when unset without `SANITIZE`, and the variable into the image, where the games the
   editor configures take it as their default; `tools/smoke-test.sh` passes it too), so the lanes'
-  ccache entries fit the budget ("CI"). Nothing else sets it: local builds, `build-release.yml`'s
-  editors and players, and the games users export keep full debug information. Set it to reproduce
-  a lane exactly.
+  ccache entries fit the budget ("CI"). A sanitizer build has it by default, also outside CI
+  (`tools/run-sanitizer-tests.sh` too): with full debug information the ASan editor test binary does
+  not link, its debug sections pass the 4 GB that DWARF's 32-bit offsets reach. Nothing else sets it:
+  other local builds, `build-release.yml`'s editors and players, and the games users export keep full
+  debug information. Set it to reproduce a lane exactly, or to `full` to see types and local
+  variables in a debugger.
 - **Linker** (`JASPERENGINE_LINKER=AUTO`): lld (the Linux image installs it) for Debug and
   RelWithDebInfo builds that ship nothing, where GNU ld spent 20-53 s per link; Release builds,
   the editor release and every shipped game keep the toolchain's linker.
@@ -1613,6 +1637,12 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   they meet in the middle and each finds the rest there. The editor job is unchanged and still builds
   everything. No job needs the second one and `Check` does not know it: late, failed or cancelled, it only
   leaves the editor job as slow as it was.
+- **A lost graphics device on Windows** (`tools/ci/device_loss.py`, the editor job's last step): the
+  Direct3D 11 game its Compile build made runs with a `d3d11.dll` beside it (`tools/ci/d3d11/`) whose
+  device answers from a given frame on as one that Windows removed, for that game alone, as a driver
+  restart removes it for every program.
+  It must go on with the same picture, without counting the time it had no device, and give up at the 4th
+  loss within a minute. Its frames are drawn offscreen: a window's swapchain is checked by hand.
 - **macOS in the merge queue** builds and tests for any change the macOS build compiles or links
   (`tools/ci/plan_lanes.py` `macos_inputs`), and the lane's reason names the first such path:
   - `MACOS_PATHS`, what an Apple build alone reads: `APPLE_INPUTS`, Objective-C sources (`*.mm`, `*.m`),
@@ -1917,7 +1947,7 @@ what widened the plan and the plan inputs' commits and when they were published)
 |---|---|
 | `owner` | its own source changed (a test unit, an MCP test file) |
 | `dependency` | it includes what changed (Ninja's deps), or runs, calls or loads it (the coverage map, a tool's name, a path) |
-| `policy` | a rule watches the changed path: a shader's `*Gpu` suites, the compile and game-build files, the save guard, the agent-docs and guide checks |
+| `policy` | a rule watches the changed path: a shader's `*Gpu` suites and the check of the list generated from `mesh.vert`, the compile and game-build files, the save guard, the agent-docs and guide checks |
 | `smoke` | it is one of the 10 quickest files that run code nearly every editor runs, of those a PR shard runs a test of |
 | `full` | the event runs the whole suite (merge queue and advisory run units, a full run, the nightly) |
 | `fallback` | a widening ran the whole suite, and says which (no map, a stale map, a new source, CMake, a test's data, `.github/`) |
@@ -2089,7 +2119,8 @@ it; the next run's `changes` reads it.
   is never read as a build error: a passing test that prints an expected `error: ...` is no failure.
 - **A failed MCP test**: the last 256 KiB of its editor's `editor.log` and `editor.stderr.log` go to
   `mcp-failed-logs/<test>/` of `test-results-mcp-<k>` (`editor-log.txt`, `editor-stderr.txt`, and
-  `test.txt` naming the test; `JASPER_MCP_LOG_DIR`, `save_failed_logs`), with the `*_diff.png` and
+  `test.txt` naming the test; `JASPER_MCP_LOG_DIR`, `save_failed_logs`), with the output of the last two
+  players `run_build` started (`run-<n>-log.txt`) and the `*_diff.png` and
   `*_actual.png` the test wrote to its scratch directory when an image comparison failed, saved when the test fails on the
   file's editor or as the test's own editor closes; at most 16 MiB a shard. A passing test keeps nothing.
   The comment names them under the failure. Its excerpt leaves out the lines the audio backends print on a
@@ -2477,7 +2508,8 @@ A one-off network failure while fetching something does not fail a job: the imag
 Gradle retries through `systemProp.org.gradle.internal.*` in
 `engine/workspaces/androidstudio/gradle.properties` (Gradle 9.6 ignores the keys without
 `systemProp.`), and the NDK is installed before Gradle with a retry; a workflow's download commands
-(`brew`, `choco`, `curl`, `gh release download`) run through `tools/ci/retry.sh`, and the Vulkan SDK
+(`brew`, `choco`, `curl`, `gh release download`) run through `tools/ci/retry.sh`, as does one upload, a
+release's files in groups (`tools/ci/release.sh upload`), and the Vulkan SDK
 action gets a second step when the first fails. Windows ccache comes from its release zip
 (`tools/ci/ccache_windows.sh`: pinned version and sha256, cached, `ccache --version` checked), not
 Chocolatey, which exited 0 with nothing installed during an outage. Nothing else is retried: a flaky test gets `DISABLED_`

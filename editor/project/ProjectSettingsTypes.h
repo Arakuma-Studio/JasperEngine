@@ -19,12 +19,15 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
-#include <set>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace jasperengine::editor{
+
+    // Input > Touch Screens on Linux
+    enum class LinuxTouch { NotChosen, MouseClick, Touches };
 
     // project.yaml versionControl (docs/specs/S29-version-control.md R7, R21, D2); MCP
     // editor.vcs.provider, editor.vcs.lfs, editor.vcs.lock_scenes
@@ -329,6 +332,24 @@ namespace jasperengine::editor{
         // the page's viewport covers the whole screen (viewport-fit=cover): the canvas reaches
         // under a phone's notch and env(safe-area-inset-*) reports it (Screen.safeArea)
         bool viewportFitCover = true;
+        // the page shows through where the scene's background colour has an alpha below 1; off, the
+        // game is as solid as on every other platform. Empty (off): a project made before the setting,
+        // which was see-through and whose developer has not chosen yet
+        std::optional<bool> transparentCanvas;
+        // one notch of the mouse wheel is 1, as on desktop; off: 4. Empty (off): a project made before
+        // the setting, whose web game was tuned to 4
+        std::optional<bool> oneStepPerWheelNotch;
+        // the game draws at the screen's own pixels, up to this many a side for one of the page's. Empty
+        // (1): a project made before the setting, whose web game the browser enlarges on dense screens
+        static constexpr float NEW_PROJECT_MAX_PIXEL_RATIO = 2.0f, PIXEL_RATIO_LIMIT = 4.0f;
+        std::optional<float> maxPixelRatio;
+        // the browser smooths the edges of a scene drawn straight to the canvas, which no other platform does.
+        // Empty (on): a project made before the setting
+        std::optional<bool> canvasAntialiasing;
+        // MB of WebAssembly memory at 90 % of which the game gets its low-memory warning; 0: 768 on
+        // phones and tablets, elsewhere all a page may have
+        static constexpr unsigned int maxMemoryBudgetMB = 2048;
+        unsigned int memoryBudgetMB = 0;
     };
 
     struct LinuxProjectSettings {

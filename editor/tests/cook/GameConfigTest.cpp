@@ -29,6 +29,7 @@
 #include "registry/SortingLayers.h"
 #include "save/SaveGameStore.h"
 #include "shader/ShaderBuildTypes.h"
+#include "shader/ShaderManifest.h"
 #include "subsystem/GamepadCursor.h"
 
 #include <algorithm>
@@ -107,6 +108,12 @@ namespace {
         }
     };
 
+    // applySettings tells the engine what the export found of the forks; the editor (and the other tests)
+    // find it in their sources
+    struct CookedForksRestore {
+        ~CookedForksRestore() { ShaderManifests::setCookedVertexStages(std::nullopt); }
+    };
+
     // what the craftsman settings change in the engine, at its defaults while a test runs and put
     // back after it
     struct CraftsmanSettingsRestore {
@@ -126,6 +133,7 @@ namespace {
         TextureStrategy textureStrategy = Engine::getTextureStrategy();
         int vsyncCount = Engine::getVSyncCount();
         bool developmentBuild = Engine::isDevelopmentBuild();
+        CookedForksRestore cookedForks;
         CraftsmanSettingsRestore() { reset(); }
         ~CraftsmanSettingsRestore() {
             Engine::setCanvasSize(canvasWidth, canvasHeight);
@@ -213,6 +221,7 @@ TEST(GameConfig, CarriesWhatTheGeneratedInitSet) {
     project.settings().getPresentationSettings().targetFrameRate = 30;
     project.settings().getPresentationSettings().keepScreenOn = false;
     project.settings().getApplicationSettings().allowInsecureHttp = true;
+    project.settings().getLoadingSettings().shaderBar = false;
 
     editor::cook::GameConfigTarget target;
     target.fallbackName = "game";
@@ -241,9 +250,14 @@ TEST(GameConfig, CarriesWhatTheGeneratedInitSet) {
     EXPECT_EQ(game.targetFrameRate, 30);
     EXPECT_FALSE(game.keepScreenOn);
     EXPECT_TRUE(game.allowInsecureHttp);
+    EXPECT_FALSE(game.shaderLoadingBar);
     // a source export's native plugins go per target: none here
     EXPECT_TRUE(game.nativePlatformOnly.empty());
     EXPECT_EQ(game.uiDefaultFont, "fonts/Title.ttf") << "Project Settings > UI > Default Font";
+    EXPECT_FALSE(game.uiKeyboardAvoidance) << "a project from before Keyboard Avoidance plays as it did";
+    project.settings().setUIKeyboardAvoidance(true);
+    EXPECT_TRUE(throughJson(editor::cook::makeGameConfig(project, target)).uiKeyboardAvoidance);
+    project.settings().setUIKeyboardAvoidance(std::nullopt);
     project.settings().setUIDefaultFont("");
     EXPECT_FALSE(editor::cook::makeGameConfig(project, target).toJson().contains("ui")) << "no Default Font: the config it had";
 }
@@ -286,6 +300,11 @@ TEST(GameConfig, NamesTheDataFolderACompiledBuildUses) {
     project.setName("My Game");
     project.settings().getApplicationSettings().identifier = "com.studio.my-game";
     check("com.studio.my-game", "My_Game");
+    // a web build also knows the name a compiled one had, which nobody else reads
+    target.platform = BuildPlatform::Web;
+    EXPECT_EQ(throughJson(editor::cook::makeGameConfig(project, target)).olderStorageIds, "com.studio.my-game");
+    target.platform = BuildPlatform::Linux;
+    EXPECT_EQ(throughJson(editor::cook::makeGameConfig(project, target)).olderStorageIds, "");
     // a game.json of an older editor names none
     player::PlayerConfig older;
     std::string error;
@@ -543,6 +562,7 @@ TEST(GameConfig, NewSceneSweepsReachTheRuntimeScenes) {
     const player::PlayerConfig game = throughJson(editor::cook::makeGameConfig(project, target));
     EXPECT_TRUE(game.newSceneContinuousChains);
     EXPECT_TRUE(game.newSceneContinuousPairs);
+    CookedForksRestore cookedForks;
     // the editor's own project is closed in between: the player alone decides
     Physics2D::setNewSceneSweeps(false, false);
 
@@ -561,11 +581,29 @@ TEST(GameConfig, NewSceneSweepsReachTheRuntimeScenes) {
     Physics2D::setNewSceneSweeps(false, false);
 }
 
+// #1901: game.json names the shader forks whose vertices are the engine's; one without any stays as it
+// was, and one of an older editor names none
+TEST(GameConfig, CarriesTheForksWithTheEnginesVertexShader) {
+    player::PlayerConfig game;
+    ForkVertexStage& fork = game.engineVertexForks["assets/shaders/lit"];
+    fork.engine = fork.lodFade = true;
+    const player::PlayerConfig read = throughJson(game);
+    ASSERT_EQ(read.engineVertexForks.size(), 1u);
+    const ForkVertexStage& stage = read.engineVertexForks.at("assets/shaders/lit");
+    EXPECT_TRUE(stage.engine);
+    EXPECT_FALSE(stage.instancing);
+    EXPECT_TRUE(stage.lodFade);
+
+    EXPECT_FALSE(player::PlayerConfig().toJson().contains("engineVertexForks"));
+    EXPECT_TRUE(throughJson(player::PlayerConfig()).engineVertexForks.empty());
+}
+
 // A build that cooked the High shadow filters for every backend: the game may draw them on a platform
 // whose own tier is lower (GLES3's, Android and the web); any other build only where a tier is High
 TEST(GameConfig, ABuildWithTheHighShadowFiltersLetsEveryPlatformUseThem) {
     const int gles3 = static_cast<int>(ShaderBackend::GLES3);
     ASSERT_FALSE(ShadowTiers::cooksHighFilters(gles3));
+    CookedForksRestore cookedForks;
     player::PlayerConfig game;
     game.highShadowFilters = true;
     game.shadowMemoryMiB[3] = 40;
@@ -592,6 +630,7 @@ namespace {
 // scene, whose scripts held the closed Lua state's references (red before the fix: the second run
 // started no scene, and the first one's scripts were never released)
 TEST(GameConfig, AGameEndedAtShutdownStartsAgainFromNothing) {
+    CookedForksRestore cookedForks;
     player::PlayerConfig game;
     player::GameScene scene;
     scene.id = 7;

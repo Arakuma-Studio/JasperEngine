@@ -1,4 +1,4 @@
-formatVersion: 13
+formatVersion: 14
 guid: 6ae1376c14107d910f5730d8479f6f78
 id: 2026080800
 name: AllComponents
@@ -120,6 +120,8 @@ shaderKeys:
   - type: particles
     properties: 66048
   - type: htmluiprim
+  - type: htmluiprim
+    properties: 1
   - type: mesh
     properties: 12587096
     customShader: builtin:lit#HAS_VOXEL,VOXEL_TIER_LOW

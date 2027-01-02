@@ -170,8 +170,13 @@ namespace jasperengine::editor::mcp {
         // The changes as the components' reflection tables see them (docs/specs/S08-reflection.md
         // R26): a property named by an alias is renamed to its field, with a warning ("light.old
         // is now light.new"); one that is read-only, or a value outside its hard range, is refused.
-        // Properties no table describes are left to the edit.
-        static bool checkReflectedChanges(std::vector<Change>& changes, std::vector<std::string>& warnings, std::string& error);
+        // Properties no table describes are left to the edit. `asRead`: a read-only value it is true for
+        // is taken when the component stores it; one the running editor computes stays refused
+        static bool checkReflectedChanges(std::vector<Change>& changes, std::vector<std::string>& warnings, std::string& error,
+                                          const std::function<bool(const Change&)>& asRead = nullptr);
+        // What get_entity returns of a property, given back as the only change of it in `changes`: no change, also of
+        // one that cannot be set (a UI camera's type) or that has no key while it is empty
+        static bool isAsRead(Project* project, SceneProject* scene, Entity entity, const Change& change, const std::vector<Change>& changes);
         // The anchor rules of a write of RectTransform anchor points or offsets (#601, #983): the
         // preset goes to none and usingAnchors on in the same command so they hold; with a preset
         // other than none or usingAnchors false in the same call it is refused (error names the fix)
@@ -286,6 +291,9 @@ namespace jasperengine::editor::mcp {
         // {"fluid": ...} value is a plain texture bound to the fluid's output)
         static bool textureFromJson(Project* project, SceneProject* scene, const Json& value, Texture& out,
                                     Entity& camera, std::string& error);
+        // What a camera needs to be a texture's source, as the Inspector's camera picker does it: it renders to
+        // its texture, and is not the scene's main camera
+        static void addRenderToTexture(Project* project, SceneProject* scene, Entity camera, MultiPropertyCmd& multi);
         static Json materialToJson(Project* project, SceneProject* scene, const Material& material, const std::string& linkedFile = {});
         // Inline values onto `out` (holding the current material); "file" is not handled here
         static bool materialFromJson(Project* project, SceneProject* scene, const Json& value, Material& out, std::string& error);

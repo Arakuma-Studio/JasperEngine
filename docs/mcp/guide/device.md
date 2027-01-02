@@ -19,7 +19,7 @@ The full reference is `docs/device-tiers.md`. This page is what an agent needs t
 ## Tools (group `device`)
 
 - `get_device_info`: `gpu`, `backend`, `vendor`, `memory_mb`, `cores`, `detected_tier`, `rule`
-  (`device`, `name`, `family`, `vendor`, `heuristic`), `reason`, `tier`, `tier_applied`,
+  (`project` a rule of the project, `device`, `name`, `family`, `vendor`, `heuristic`), `reason`, `tier`, `tier_applied`,
   `tier_source` (`none`, `simulated`, `forced`, `simulated_phone`, `set`, `detected`), `platform` (the family whose table
   applies), `quality_platform` (the platform whose quality defaults apply), `thermal_state`, `thermal_response`, `thermal_response_enabled`, `recovery_seconds`,
   `low_memory_warnings`, `texture_mip_drop`, `applied_overrides` (`{setting, value | factor |
@@ -40,6 +40,14 @@ The full reference is `docs/device-tiers.md`. This page is what an agent needs t
 A simulated platform also brings, with no tier, the quality the project gives it: shadows, Light Mode's
 Automatic, fog and clouds, foliage, terrain layers, Mobile PBR Tier, HTML UI MSAA's Auto and 3D titles.
 
+## Platform Defaults
+
+`quality.platform_defaults` is what a quality setting nobody set is worth: `equal` (new projects: one value on
+every platform, chosen with phones in mind) or `per_platform` (projects from before it: phones and the web get less
+than computers). To make an existing game look the same everywhere, set `equal`: one undo step, and what
+the project set itself stays. A row of `differences` that names a `setting` can be equalized alone: give that key
+the value this computer's key has. Memory limits stay per platform; build_project names the scenes over them.
+
 ## Editing the table
 
 `get_project_settings` / `set_project_settings`, each change one undo step (`undo` scope `project`):
@@ -48,13 +56,16 @@ Automatic, fog and clouds, foliage, terrain layers, Mobile PBR Tier, HTML UI MSA
 |---|---|
 | `quality.device_preset` | `off` (default: every cell empty, no thermal response, no mip on low memory) or `recommended` (fills the empty cells of Low and Medium on every family, thermal response on for mobile, `quality.low_memory_mips` 1; cells already set stay); reads `custom` otherwise |
 | `quality.device_tiers.<desktop|mobile|web>.<low|medium|high|ultra>` | object of cells, merged in; `null` inherits |
+| `quality.device_detection.rules` | the whole ordered list; the first rule that holds picks the tier, before the engine's GPU list: `{"tier": "low", "platform": "android", "gpu": "adreno 6[0-3]\\d, mali g57", "vendor": "qualcomm", "memory_from_mb": 0, "memory_to_mb": 3800, "cores_from": 0, "cores_to": 0}`; only `tier` is required, with a platform or a condition. Check it with `get_device_info` `test` |
+| `quality.device_detection.thresholds.*` | an unknown GPU: `mobile_low_mb` 3072, `mobile_medium_mb` 6144, `mobile_unknown` `medium`, `web_low_mb` 4096, `desktop_medium_cores` 2 |
 | `quality.lod_bias`, `quality.shadow_lod_bias` | 0.05..8, default 1 |
 | `quality.thermal_response.<family>` | bool; default off |
-| `project_notices.<id>` | answers a notice of an upgrade (`notices` in `editor_status`, `open_project`) once the user chose: `restore` presses its button, `dismiss` leaves the project as it is |
+| `project_notices.<id>` | answers a notice of an upgrade (`notices` in `editor_status`, `open_project`) once the user chose: `restore` presses its button (if it has one), `dismiss` leaves the project as it is |
+| `quality.fixed_resolution.height`, `.width`, `.filter` | pixels every scene without a `fixed_resolution_enabled` of its own draws at; height 0 (default) is off, width 0 follows the view; `linear` or `nearest` |
 | `quality.low_memory_mips` | 0..2, default 0: mips streamed textures give up at most after low-memory warnings |
 | `graphics.upload_budget_mb.<family>` | 1..1024 MB; 32 desktop, 8 mobile, 6 web |
 
-Cells: `render_scale` (0.5..1), `msaa_samples` (1, 2, 4), `shadow_quality` (`low`..`ultra`),
+Cells: `render_scale` (0.1..1), `msaa_samples` (1, 2, 4), `shadow_quality` (`low`..`ultra`),
 `shadow_distance` (m), `lod_bias`, `shadow_lod_bias` (factors), `lit_quality` (`standard`, `high`),
 `texture_quality` (mips dropped, 0..3), `bloom`, `ssao`, `volumetrics` (`false` turns off; `true` is
 refused), `target_frame_rate`, `max_pixel_lights`, `particle_budget`, `cavity_samples` (4, 8, 16:
@@ -84,7 +95,8 @@ Check what ran with `get_render_stats {view:"game"}` under `ssao` (`jasper://doc
 Thermal: with `quality.thermal_response.<family>` on, `set_device_simulation {thermal_state: "serious"}` applies `quality.thermal_serious.*`,
 `critical` `quality.thermal_critical.*`: `render_scale` (per cent, default 80; 0 leaves it),
 `max_frame_rate` (default 30; 0 caps nothing), `lower_tier` (bool, on at Critical: the tier below's shadow
-and post-processing cells). Going back to `nominal` recovers one state per `quality.recovery_seconds`
+and post-processing cells); heat never goes under `quality.thermal_min_render_scale` (per cent, default
+50). Going back to `nominal` recovers one state per `quality.recovery_seconds`
 (default 30), and so does a mip lost to a memory warning.
 
 ## Lua
@@ -100,7 +112,7 @@ end
 ```
 
 `Device.tier`, `Device.gpuName`, `Device.tierReason`, `Device.tierApplied`, `Device.tierForced`, `Device.thermalState`,
-`Device.setTier`, `Device.resetTier`, `Device.onThermalStateChanged`, `Device.onLowMemory`.
+`Device.setTier`, `Device.resetTier`, `Device.setFixedResolution`, `Device.resetFixedResolution`, `Device.onThermalStateChanged`, `Device.onLowMemory`.
 
 ## Players and builds
 

@@ -8,20 +8,31 @@
 
 #include "Project.h"
 #include "Stream.h"
+#include "asset/AssetIndex.h"
 #include "asset/AssetMap.h"
 #include "buildprofile/BuildProfile.h"
 #include "command/CommandHistory.h"
 #include "command/type/EditBuildProfileCmd.h"
 #include "cook/GameConfig.h"
+#include "export/AssetStripping.h"
+#include "export/ExportFiles.h"
+#include "export/SizeBudgetRow.h"
+#include "players/ModuleUsage.h"
 #include "render/LightingTiers.h"
 #include "save/SaveGameStore.h"
 #include "render/shadow/ShadowTiers.h"
 #include "settings/SettingsRegistry.h"
 #include "support/EditorTestSupport.h"
+#include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
+#include "project/ProjectCook.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectShaders.h"
 #include "organisation/AssetLabels.h"
+#include "util/AssetDatabase.h"
+#include "util/PngWriter.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -146,7 +157,8 @@ namespace {
                                            mcp::Json{{"name", "Firebase/Analytics"}},
                                            mcp::Json{{"url", "https://github.com/example/pkg"}, {"version", "1.0.0"}, {"products", {"Pkg"}}},
                                            mcp::Json{{"platform", "all"}, {"category", "total"}, {"limit_mb", 100}},
-                                           mcp::Json{{"name", "_ProfileTint"}, {"type", "float"}, {"default", 1.0}}})
+                                           mcp::Json{{"name", "_ProfileTint"}, {"type", "float"}, {"default", 1.0}},
+                                           mcp::Json{{"platform", "web"}, {"tier", "low"}}})
                 values.push_back(mcp::Json::array({entry}));
         } else if (row.type == "object" && current.is_object()) {
             // each member changed in turn, through the member's own type
@@ -165,6 +177,222 @@ namespace {
             if (current.empty()) values.push_back(mcp::Json{{"NSCameraUsageDescription", "The camera takes photos"}});
         }
         return values;
+    }
+
+    // the keys a fixture here cannot give a changed value, each for its reason; any other key must
+    // change in the snapshot, so a new key is audited too (or named here)
+    const std::map<std::string, const char*> unchangeable = {
+        {"player.loading_scene", "names a saved scene; the fixture has none"},
+        {"graphics.shipped_terrain_tiers", "follows from the terrain settings; it refuses a value"},
+        {"graphics.screen_transitions.ramp", "names a .palette ramp; the fixture has none"},
+        {"windows.signing.certificate", "a .pfx outside the project folder; the candidates name none"},
+        {"windows.signing.endpoint", "an https:// URL; the candidates are not"},
+        {"windows.signing.timestamp_url", "an http(s) URL or none; the candidates are not"},
+        {"windows.signing.description_url", "an http(s) URL; the candidates are not"},
+    };
+
+    // the settings rows a profile of `platform` may override, by the rule validateProfile goes by, minus those it keeps for itself
+    std::vector<const SettingRow*> overridableRows(Project& project, BuildPlatform platform) {
+        std::vector<const SettingRow*> rows;
+        const std::vector<std::string> categories = buildprofiles::allowedCategories(platform);
+        for (const SettingRow& row : SettingsRegistry::get().rows()) {
+            if (!row.mcp || row.scope != SettingsScope::Project || !row.set) continue;
+            if (std::find(categories.begin(), categories.end(), row.key.substr(0, row.key.find('.'))) == categories.end()) continue;
+            BuildProfile profile;
+            profile.name = "Rule";
+            profile.platform = platform;
+            profile.overrides[row.key] = nullptr;
+            const std::vector<std::string> findings = validateProfile(project, profile);
+            // a key the profile owns is refused by name; any other refusal here is of the value
+            if (std::any_of(findings.begin(), findings.end(), [&](const std::string& f) { return f.rfind(row.key + " ", 0) == 0; })) continue;
+            rows.push_back(&row);
+        }
+        return rows;
+    }
+
+    // ---- what a build makes of its settings, in parts: by file or by field, no player and no toolchain needed
+
+    using Plan = std::map<std::string, std::string>;
+
+    struct PlanPart {
+        const char* name;
+        // the open project and the settings of its build; `dir` is the part's own, new for each platform
+        Plan (*make)(Project& project, Project& settings, BuildPlatform platform, const fs::path& dir);
+        // reads the project's files and scenes, which a settings snapshot does not have
+        bool ofContent = false;
+        std::vector<BuildPlatform> platforms = {};   // none: every platform's
+    };
+
+    template <class T>
+    std::string listed(const T& names) {
+        std::string text;
+        for (const std::string& name : names) text += name + " ";
+        return text;
+    }
+
+    Plan choicesPlan(Project& project, Project& settings, BuildPlatform, const fs::path&) {
+        const ExportConfig player = ExporterTestAccess::takenBuildSettings(&project, &settings, ExportMode::Player);
+        const ExportConfig web = ExporterTestAccess::takenBuildSettings(&project, &settings, ExportMode::Web);
+        return {{"method", std::to_string(static_cast<int>(player.method))},
+                {"engine library", std::to_string(static_cast<int>(player.engineLibrary))},
+                {"content pack", std::to_string(player.packNativeResources)},
+                {"development", std::to_string(player.developmentBuild)},
+                {"web threads", std::to_string(web.webMultithreaded)},
+                {"tests", std::to_string(ExporterTestAccess::includesTests(&project, &settings))}};
+    }
+
+    Plan gameConfigPlan(Project& project, Project& settings, BuildPlatform platform, const fs::path&) {
+        Plan plan;
+        player::PlayerConfig config;
+        ExporterTestAccess::gameConfig(&project, &settings, platform, config);
+        nlohmann::json game = config.toJson();
+        // the open project's whatever the settings say, so a snapshot made the project would have others:
+        game.erase("scenes");                       // its scenes (GameConfigHasTheSceneListAndTheProfilesSettings)
+        game.erase("startScene");                   // one of them
+        game["window"].erase("storageId");          // where a prebuilt web game saves (webSaves below: the same with a profile)
+        game["window"].erase("olderStorageIds");    // where it saved before
+        for (const auto& [key, value] : game.items()) plan[key] = value.dump();
+        return plan;
+    }
+
+    // the folder a web build of the settings saves in, and those it looks for older saves in
+    std::string webSaves(Project& project, Project& settings) {
+        player::PlayerConfig config;
+        ExporterTestAccess::gameConfig(&project, &settings, BuildPlatform::Web, config);
+        return config.storageId + " < " + config.olderStorageIds;
+    }
+
+    Plan enginePlan(Project& project, Project& settings, BuildPlatform, const fs::path&) {
+        Exporter exporter;
+        return {{"modules", listed(Exporter::settingsModules(settings, project))},
+                {"compile tree", ExporterTestAccess::sharedBuildCacheDir(exporter, &project, {}, &settings).generic_string()}};
+    }
+
+    Plan contentPlan(Project& project, Project& settings, BuildPlatform platform, const fs::path&) {
+        const ModuleScan scan = ModuleUsageDetector::collect(&project, &settings);
+        Exporter exporter;
+        project.cook().beginTerrainExport(ExporterTestAccess::terrainPlatforms(exporter, ExportMode::Player, platform), 0, &settings);
+        const uint32_t tiers = project.cook().getShippedTerrainTiers();
+        project.cook().endTerrainExport();
+        return {{"strip engine code", std::to_string(scan.stripEngineCode)},
+                {"kept modules", listed(scan.alwaysIncludeModules)},
+                {"protected", std::to_string(scan.protectContent)},
+                {"terrain tiers", std::to_string(tiers)}};
+    }
+
+    Plan pagePlan(Project& project, Project& settings, BuildPlatform, const fs::path& dir) {
+        std::string error;
+        EXPECT_TRUE(ExporterTestAccess::writeExportSettingsScript(&project, &settings, dir, error)) << error;
+        return folderContents(dir);
+    }
+
+    Plan windowsPlan(Project& project, Project& settings, BuildPlatform, const fs::path&) {
+        Exporter exporter;
+        const platform::WindowsVersionInfo info = ExporterTestAccess::windowsVersionInfo(exporter, &project, &settings);
+        return {{"product", info.productName}, {"company", info.companyName}, {"file version", info.fileVersion}, {"product version", info.productVersion}};
+    }
+
+    Plan iosPlan(Project& project, Project& settings, BuildPlatform, const fs::path&) {
+        Exporter exporter;
+        std::vector<BuildWarning> warnings;
+        const platform::IosProjectSettings ios = ExporterTestAccess::iosProjectSettings(exporter, &project, warnings, &settings);
+        return {{"name", ios.displayName}, {"identifier", ios.bundleIdentifier}, {"version", ios.version}, {"build", ios.build}, {"team", ios.teamId},
+                {"export method", ios.exportMethod}, {"icon", ios.iconPng.generic_string()}, {"hide status bar", std::to_string(ios.hideStatusBar)},
+                {"hide home indicator", std::to_string(ios.hideHomeIndicator)}, {"high refresh rate", std::to_string(ios.highRefreshRate)}};
+    }
+
+    Plan macOSPlan(Project& project, Project& settings, BuildPlatform, const fs::path& dir) {
+        Exporter exporter;
+        fs::path bundle;
+        std::string error;
+        EXPECT_TRUE(ExporterTestAccess::finalizeMacOS(exporter, &project, dir, bundle, error, &settings)) << error;
+        return folderContents(dir);
+    }
+
+    // a source export's platform project: the engine's template, then the settings written into it
+    fs::path templateIn(const fs::path& dir, const std::vector<fs::path>& parts) {
+        for (const fs::path& part : parts) {
+            const fs::path from = fs::path(JASPER_TEST_REPO_DIR) / "engine" / part;
+            std::string error;
+            fs::create_directories((dir / part).parent_path());
+            if (!fs::is_directory(from)) {
+                fs::copy_file(from, dir / part);
+                continue;
+            }
+            EXPECT_TRUE(exportfiles::mirrorTree(from, dir / part, false, error)) << error;
+        }
+        return dir;
+    }
+
+    Plan gradlePlan(Project& project, Project& settings, BuildPlatform, const fs::path& dir) {
+        templateIn(dir, {"workspaces/androidstudio", "platform/android/java/com/jaspergameengine/jasperengine/MainActivity.java"});
+        Exporter exporter;
+        std::string error;
+        EXPECT_TRUE(ExporterTestAccess::writeAndroidProjectSettings(exporter, &project, dir, error, false, &settings)) << error;
+        return folderContents(dir);
+    }
+
+    Plan xcodePlan(Project& project, Project& settings, BuildPlatform, const fs::path& dir) {
+        templateIn(dir, {"workspaces/xcode", "platform/apple/macos/JasperEngine_macOS.entitlements"});
+        fs::create_directories(dir / "project" / "assets");
+        Exporter exporter;
+        std::string error;
+        EXPECT_TRUE(ExporterTestAccess::writeAppleProjectSettings(exporter, &project, dir, error, false, &settings)) << error;
+        return folderContents(dir);
+    }
+
+    // a finished build whose engine is 2 MB
+    Plan budgetPlan(Project& project, Project& settings, BuildPlatform platform, const fs::path& dir) {
+        fs::create_directories(dir);
+        std::ofstream(dir / "jasperengine-player", std::ios::binary) << std::string(2u << 20, 'x');
+        ExportResult result;
+        const bool goesOn = ExporterTestAccess::reportBudgets(&project, &settings, platform, dir, result);
+        std::string budgets;
+        for (const BuildReportBudget& budget : result.sizeBudgets) budgets += budget.category + " " + std::to_string(budget.limitBytes) + " ";
+        return {{"goes on", std::to_string(goesOn)}, {"size budgets", budgets}, {"download budget", std::to_string(result.downloadBudgetBytes)}};
+    }
+
+    // the cheap parts first: a row is done at the first one that shows it
+    const std::vector<PlanPart>& planParts() {
+        static const std::vector<PlanPart> parts = {
+            {"game.json", gameConfigPlan},
+            {"build choices", choicesPlan},
+            {"engine", enginePlan},
+            {"version resource", windowsPlan, false, {BuildPlatform::Windows}},
+            {"iOS settings", iosPlan, false, {BuildPlatform::IOS}},
+            {"page and desktop entry", pagePlan, false, {BuildPlatform::Web, BuildPlatform::Linux}},
+            {"macOS bundle", macOSPlan, false, {BuildPlatform::MacOS}},
+            {"content", contentPlan, true},
+            {"Gradle project", gradlePlan, false, {BuildPlatform::Android}},
+            {"Xcode project", xcodePlan, false, {BuildPlatform::IOS, BuildPlatform::MacOS}},
+            {"budgets", budgetPlan, true},
+        };
+        return parts;
+    }
+
+    bool isOf(const PlanPart& part, BuildPlatform platform) {
+        return part.platforms.empty() || std::find(part.platforms.begin(), part.platforms.end(), platform) != part.platforms.end();
+    }
+
+    // the rows no part shows, each with what reads it instead; a key ending in '.' stands for its group
+    const std::map<std::string, const char*> readElsewhere = {
+        {"player.asset_stripping", "one record with Exclude From Build: BuildProfileCompile.TheExportFollowsTheProfilesPlayerSettings"},
+        {"player.always_include", "the same record"},
+        {"player.exclude_from_build", "the same record"},
+        {"player.strip_lua_line_numbers", "part of Protect Content's plan (Exporter::prepareProtection), which needs the project's secret key"},
+        {"player.pack_native_resources", "a Desktop export's, which takes no Build Profile"},
+        {"graphics.compress_terrain_layers", "TerrainSliceCookTest.TheSettingOffCooksNothing"},
+        {"quality.shader_cost.", "ShaderCostBudgetRunTest.ABuildProfilesOwnTiersAreMeasured"},
+        {"quality.render_budgets.", "check_render_budgets reads them in the editor; no build does"},
+        {"windows.signing.", "one record, which signWindowsBuild gives the signing tool whole"},
+        {"android.allowed_signing_certificates", "part of Protect Content's plan, as Strip Lua Line Numbers"},
+        {"android.package_format", "BuildCommandConfig.TakesTheAndroidPackageFormatOfTheBuildProfile"},
+    };
+
+    const char* whoElseReads(const std::string& key) {
+        for (const auto& [name, why] : readElsewhere)
+            if (key == name || (name.back() == '.' && key.rfind(name, 0) == 0)) return why;
+        return nullptr;
     }
 
 }
@@ -280,6 +508,29 @@ TEST(BuildProfileResolve, WithoutAProfileTheSnapshotIsTheProject) {
     EXPECT_EQ(snapshot.get(), &project);
     EXPECT_TRUE(warnings.empty());
     EXPECT_TRUE(error.empty());
+}
+
+// A texture only a profile's Shader Globals name ships with Referenced Only (red before: nothing named it, and it was left out)
+TEST(BuildProfileResolve, ATextureOfAProfilesShaderGlobalsShips) {
+    editor::test::ensureEngine();
+    jasperengine::test::TestTempDir dir("build-profile-globals");
+    Project project;
+    openProjectWithIcon(dir, project);
+    BuildProfile profile;
+    profile.name = "Demo";
+    profile.overrides["player.asset_stripping"] = "referenced_only";
+    const auto reason = [&]() {
+        std::vector<BuildWarning> warnings;
+        std::string error;
+        const std::shared_ptr<Project> settings = resolveBuildSettings(project, &profile, warnings, error);
+        EXPECT_NE(settings, nullptr) << error;
+        return settings ? AssetStrippingPlan::make(project, settings->settings().getAssetStripping()).leftOutReason("art/icon.png") : error;
+    };
+    EXPECT_EQ(reason(), "unreferenced");
+    profile.overrides["graphics.shader_globals"] = mcp::Json::array({{{"name", "_Icon"}, {"type", "texture2d"}, {"default", "art/icon.png"}}});
+    EXPECT_EQ(reason(), "");
+    EXPECT_TRUE(project.settings().getAssetStripping().alwaysInclude.empty()) << "the project's list is its own";
+    editor::test::closeProject(project);
 }
 
 TEST(BuildProfileResolve, TypedFieldsWriteThePlatformKeys) {
@@ -490,13 +741,16 @@ TEST(BuildProfileResolve, EveryOverridableKeyLeavesTheProjectFilesAlone) {
     Project project;
     openProjectWithIcon(dir, project);
     ASSERT_TRUE(project.saveProjectFile());
+    // opening and saving it write its caches on workers (deps.json, the asset database's own): not a key's work
+    project.getAssetIndex().waitUntilReady();
+    project.getAssetDatabase().waitForBackgroundWork();
     const std::map<std::string, std::string> filesBefore = folderContents(dir.path());
     const std::string before = encoded(project);
     const size_t historyBefore = project.getProjectCommandHistory()->position();
     // what the editor's own engine runs with (Saved Data: the store the game view's Play writes)
     const savegame::SaveSettings saveSettingsBefore = savegame::settings();
     static const std::set<std::string> owned = {"player.product_name", "player.start_scene", "player.target_platforms",
-                                                "player.development_build"};
+                                                "player.development_build", "quality.platform_defaults"};
 
     size_t overridable = 0, applied = 0;
     std::vector<std::string> notChanged;
@@ -538,17 +792,6 @@ TEST(BuildProfileResolve, EveryOverridableKeyLeavesTheProjectFilesAlone) {
     for (const std::string& key : notChanged) skipped += (skipped.empty() ? "" : ", ") + key;
     std::printf("[ audit ] %zu overridable keys, %zu applied with a changed value; not changed by any candidate: %s\n", overridable,
                 applied, skipped.empty() ? "none" : skipped.c_str());
-    // the keys this fixture cannot give a changed value, each for its reason; any other key must
-    // change in the snapshot, so a new key is audited too (or named here)
-    static const std::map<std::string, const char*> unchangeable = {
-        {"player.loading_scene", "names a saved scene; the fixture has none"},
-        {"graphics.shipped_terrain_tiers", "follows from the terrain settings; it refuses a value"},
-        {"graphics.screen_transitions.ramp", "names a .palette ramp; the fixture has none"},
-        {"windows.signing.certificate", "a .pfx outside the project folder; the candidates name none"},
-        {"windows.signing.endpoint", "an https:// URL; the candidates are not"},
-        {"windows.signing.timestamp_url", "an http(s) URL or none; the candidates are not"},
-        {"windows.signing.description_url", "an http(s) URL; the candidates are not"},
-    };
     EXPECT_GE(overridable, 150u);
     for (const std::string& key : notChanged)
         EXPECT_TRUE(unchangeable.count(key)) << key << ": no candidate changed it in the snapshot (the override was refused or ignored)";
@@ -637,10 +880,12 @@ TEST(BuildProfileValidate, RefusesKeysOfOtherCategories) {
     profile.platform = BuildPlatform::Android;
     profile.overrides["physics.max_bodies"] = 1000;
     profile.overrides["ios.icon"] = "art/icon.png";
+    profile.overrides["quality.platform_defaults"] = "equal";
     const std::vector<std::string> findings = validateProfile(project, profile);
-    ASSERT_EQ(findings.size(), 2u);
+    ASSERT_EQ(findings.size(), 3u);
     std::string all;
     for (const std::string& finding : findings) all += finding + "\n";
+    EXPECT_NE(all.find("quality.platform_defaults is the project's"), std::string::npos) << all;
     EXPECT_NE(all.find("ios.icon is an iOS key; this profile builds for Android: use android.* or player.* keys"), std::string::npos) << all;
     EXPECT_NE(all.find("physics.max_bodies is a physics setting, which a Build Profile cannot change: overrides take player, graphics, quality, android keys"),
               std::string::npos) << all;
@@ -750,6 +995,186 @@ TEST(BuildProfileCompile, GameConfigHasTheSceneListAndTheProfilesSettings) {
     EXPECT_EQ(game.startScene, menu);
     EXPECT_NE(game.canvasWidth, 320u);
     EXPECT_NE(game.lightMode, LightMode::TILED);
+    editor::test::closeProject(project);
+}
+
+// What a build leaves out and how it is made follow the profile's settings too (red before: the open project's were read)
+TEST(BuildProfileCompile, TheExportFollowsTheProfilesPlayerSettings) {
+    editor::test::ensureEngine();
+    jasperengine::test::TestTempDir dir("build-profile-export"), out("build-profile-export-out");
+    Project project;
+    openProjectWithIcon(dir, project);
+    project.settings().setBuildMethod("prebuilt");
+    const std::shared_ptr<Project> snapshot = Project::makeSettingsSnapshot(project);
+    snapshot->settings().setBuildMethod("compile");
+    AssetStrippingSettings stripping;
+    stripping.exclude = {"art/icon.png"};
+    snapshot->settings().setAssetStripping(stripping);
+
+    EXPECT_FALSE(ExporterTestAccess::compiles(&project, &project));
+    EXPECT_TRUE(ExporterTestAccess::compiles(&project, snapshot.get()));
+
+    // the engine modules the profile's switches keep, none of which the empty project needs
+    struct Switch {
+        const char* name;
+        const char* module;
+        void (*set)(ProjectSettings&);
+    };
+    const auto ships = [&](Project* settings, const std::string& module) {
+        Exporter exporter;
+        const std::vector<std::string> modules = ExporterTestAccess::compiledModules(exporter, &project, out / "modules", ExportMode::Desktop, settings);
+        return std::find(modules.begin(), modules.end(), module) != modules.end();
+    };
+    for (const Switch& own : {Switch{"Strip Engine Code", "video", [](ProjectSettings& s) { s.setStripEngineCode(false); }},
+                              Switch{"Protect Content", "bundles", [](ProjectSettings& s) { s.setProtectContent(true); }},
+                              Switch{"Development Build", "htmlui", [](ProjectSettings& s) { s.setDevelopmentBuild(true); }}}) {
+        EXPECT_FALSE(ships(&project, own.module)) << own.name;
+        const std::shared_ptr<Project> switched = Project::makeSettingsSnapshot(project);
+        own.set(switched->settings());
+        EXPECT_TRUE(ships(switched.get(), own.module)) << own.name;
+    }
+
+    // Runtime Shader Compilation ships an include file with the shaders' sources, not with the assets
+    std::ofstream(dir.path() / "art" / "shared.glsl") << "// shared\n";
+    project.shaders().setRuntimeShadersEnabled(false);
+    snapshot->shaders().setRuntimeShadersEnabled(true);
+    const auto shipsAssets = [&](Project* settings, const std::string& name) {
+        Exporter exporter;
+        std::string error;
+        EXPECT_TRUE(ExporterTestAccess::copyAssets(exporter, &project, out / name, error, {}, settings)) << error;
+        const fs::path art = out / name / "project" / "assets" / "art";
+        return std::pair(fs::exists(art / "icon.png"), fs::exists(art / "shared.glsl"));
+    };
+    EXPECT_EQ(shipsAssets(&project, "project-assets"), std::pair(true, true));
+    EXPECT_EQ(shipsAssets(snapshot.get(), "profile-assets"), std::pair(false, false));
+    editor::test::closeProject(project);
+}
+
+// Every row a Build Profile may override reaches the build: with a profile that gives it another value, one part of
+// what the build makes differs from the project's own build and is what a project with that value gets. A row no part
+// shows is on the named list (readElsewhere), and one that is named and does show is taken off it
+TEST(BuildProfileCompile, EveryOverridableRowReachesTheBuild) {
+    editor::test::ensureEngine();
+    jasperengine::test::TestTempDir dir("build-profile-every-row"), scratch("build-profile-every-row-out");
+    Project project;
+    openProjectWithIcon(dir, project);
+    const std::vector<unsigned char> pixels(64 * 64 * 4, 200);
+    ASSERT_TRUE(writePng(dir.path() / "art" / "icon.png", 64, 64, 4, pixels.data(), 64 * 4, io::Durability::Cache));
+    // what some rows only matter beside: a keystore for its alias, each half of an adaptive icon for the other, a budget for
+    // its action, a game that uses the microphone for its voice processing
+    project.settings().getApplicationSettings().identifier = "com.studio.base";
+    project.settings().getApplicationSettings().microphoneUsageDescription = "Voice chat";
+    AndroidProjectSettings& android = project.settings().getAndroidProjectSettings();
+    android.keystorePath = "art/icon.png";
+    android.keystoreAlias = "release";
+    android.adaptiveIconForeground = android.adaptiveIconBackground = "art/icon.png";
+    project.settings().setSizeBudgets({{"all", "total", 1.0}});
+    project.getAssetIndex().waitUntilReady();
+    project.getAssetDatabase().waitForBackgroundWork();
+
+    int made = 0;
+    const auto planOf = [&](const PlanPart& part, Project& of, Project& settings, BuildPlatform platform) {
+        made++;
+        const fs::path out = scratch.path() / "plan";   // (one place: a path in what it writes is no difference)
+        const Plan plan = part.make(of, settings, platform, out);
+        std::error_code ec;
+        fs::remove_all(out, ec);
+        return plan;
+    };
+    std::map<std::pair<std::string, BuildPlatform>, Plan> own;
+    const auto ownPlan = [&](const PlanPart& part, BuildPlatform platform) -> const Plan& {
+        const auto [it, added] = own.try_emplace({part.name, platform});
+        if (added) it->second = planOf(part, project, project, platform);
+        return it->second;
+    };
+
+    struct Row {
+        std::vector<BuildPlatform> platforms;   // whose profiles may override it
+        std::string shownBy;
+    };
+    std::map<std::string, Row> rows;
+    std::map<BuildPlatform, std::map<std::string, mcp::Json>> every;   // one changed value of each row, for the profile of them all
+    const std::vector<BuildPlatform> platforms = {BuildPlatform::Linux, BuildPlatform::Windows, BuildPlatform::MacOS,
+                                                  BuildPlatform::Web,   BuildPlatform::Android, BuildPlatform::IOS};
+    for (const BuildPlatform platform : platforms)
+        for (const SettingRow* row : overridableRows(project, platform)) rows[row->key].platforms.push_back(platform);
+
+    for (auto& [key, found] : rows) {
+        const SettingRow& row = *SettingsRegistry::get().find(key);
+        SettingsContext projectCtx;
+        projectCtx.projectPtr = &project;
+        const mcp::Json current = row.get ? row.get(projectCtx) : mcp::Json();
+        const bool named = whoElseReads(key) != nullptr;
+        bool changed = false;
+        for (const mcp::Json& value : otherValues(row, current)) {
+            bool used = false;
+            for (const BuildPlatform platform : found.platforms) {
+                BuildProfile profile;
+                profile.name = "Every";
+                profile.platform = platform;
+                profile.overrides[key] = value;
+                std::vector<BuildWarning> warnings;
+                std::string error;
+                const std::shared_ptr<Project> settings = resolveBuildSettings(project, &profile, warnings, error);
+                SettingsContext ctx;
+                ctx.projectPtr = settings.get();
+                if (!settings || (row.get && row.get(ctx) == current)) break;
+                used = changed = true;
+                for (const BuildPlatform of : found.platforms) every[of].try_emplace(key, value);
+                for (const PlanPart& part : planParts()) {
+                    if (!isOf(part, platform)) continue;
+                    const Plan plan = planOf(part, project, *settings, platform);
+                    if (plan == ownPlan(part, platform)) continue;
+                    found.shownBy = part.name;
+                    if (!part.ofContent) {
+                        const Plan alone = planOf(part, *settings, *settings, platform);
+                        EXPECT_EQ(changedFiles(alone, plan), "") << key << " = " << value.dump() << ": the " << part.name << " of a "
+                                                                 << buildPlatformName(platform) << " build still reads the open project's";
+                    }
+                    break;
+                }
+                // (a named row is asked once: it is expected to show nowhere)
+                if (!found.shownBy.empty() || named) break;
+            }
+            if (!found.shownBy.empty() || (named && used)) break;
+        }
+        if (!changed) {
+            EXPECT_TRUE(unchangeable.count(key)) << key << ": no candidate changed it";
+        } else if (named) {
+            EXPECT_EQ(found.shownBy, "") << key << " does show: take it off readElsewhere";
+        } else {
+            EXPECT_NE(found.shownBy, "") << key << ": a build with a profile that overrides it is the project's own build";
+        }
+    }
+
+    // all of them at once: what reads two rows together reads both from the profile
+    for (const BuildPlatform platform : platforms) {
+        BuildProfile profile;
+        profile.name = "Every";
+        profile.platform = platform;
+        profile.overrides = every[platform];
+        std::vector<BuildWarning> warnings;
+        std::string error;
+        const std::shared_ptr<Project> settings = resolveBuildSettings(project, &profile, warnings, error);
+        ASSERT_NE(settings, nullptr) << error;
+        EXPECT_EQ(webSaves(project, *settings), webSaves(project, project)) << buildPlatformName(platform) << ": the profile moves the players' web saves";
+        for (const PlanPart& part : planParts()) {
+            if (part.ofContent || !isOf(part, platform)) continue;
+            const Plan profiled = planOf(part, project, *settings, platform), alone = planOf(part, *settings, *settings, platform);
+            EXPECT_EQ(changedFiles(alone, profiled), "") << "the " << part.name << " of a " << buildPlatformName(platform)
+                                                         << " build still reads the open project's";
+        }
+    }
+
+    std::map<std::string, int> counts;
+    for (const auto& [key, row] : rows) counts[row.shownBy.empty() ? "named" : row.shownBy]++;
+    std::string audit;
+    for (const auto& [part, count] : counts) audit += (audit.empty() ? "" : ", ") + part + " " + std::to_string(count);
+    std::printf("[ audit ] %zu overridable rows: %s; %d plans made\n", rows.size(), audit.c_str(), made);
+    EXPECT_GE(rows.size(), 150u);
+    // a name that stands for no row any more goes
+    for (const auto& [name, why] : readElsewhere)
+        EXPECT_TRUE(std::any_of(rows.begin(), rows.end(), [&](const auto& row) { return whoElseReads(row.first) == why; })) << name;
     editor::test::closeProject(project);
 }
 

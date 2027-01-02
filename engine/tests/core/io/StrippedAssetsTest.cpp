@@ -12,6 +12,8 @@
 #include "LogCapture.h"
 #include "TestSystem.h"
 
+#include "Engine.h"
+
 #include "io/File.h"
 #include "io/FileData.h"
 #include "io/StrippedAssets.h"
@@ -24,6 +26,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace StrippedAssetsTest_cpp {
@@ -162,6 +165,45 @@ TEST(StrippedAssets, PlayCheckIgnoresReadsOutsideTheScope) {
         StrippedAssets::noteLoad("left/b.png");
     }
     EXPECT_EQ(check.checker->heard.size(), 1u);
+}
+
+// The editor's Play with Async Loading off: the game loads in the call, what the editor loads beside it does not
+TEST(StrippedAssets, OnlyTheGameLoadsInTheCallInPlay) {
+    const bool wasAsync = Engine::isAsyncLoading();
+    Engine::setAsyncLoading(false);
+    EXPECT_FALSE(Engine::isAsyncLoading()) << "an exported game has no scope and reads its setting";
+    Engine::setAsyncLoadingOutsideGame(true);
+    EXPECT_TRUE(Engine::isAsyncLoading());
+    {
+        StrippedAssets::GameScope game;
+        EXPECT_FALSE(Engine::isAsyncLoading());
+        Engine::setAsyncLoading(true);
+        EXPECT_TRUE(Engine::isAsyncLoading()) << "what a script sets counts";
+    }
+    Engine::setAsyncLoadingOutsideGame(false);
+    Engine::setAsyncLoading(wasAsync);
+}
+
+// What must load now does in Play too, and leaves the game's setting as it was
+TEST(StrippedAssets, LoadingInTheCallChangesNoSetting) {
+    const bool wasAsync = Engine::isAsyncLoading();
+    for (const bool setting : {false, true}) {
+        Engine::setAsyncLoading(setting);
+        Engine::setAsyncLoadingOutsideGame(true);
+        {
+            const Engine::LoadInCallScope outer;
+            { const Engine::LoadInCallScope inner; }
+            EXPECT_FALSE(Engine::isAsyncLoading());
+            bool other = false;
+            std::thread([&other] { other = Engine::isAsyncLoading(); }).join();
+            EXPECT_TRUE(other) << "another thread's loads stay in the background";
+        }
+        EXPECT_TRUE(Engine::isAsyncLoading());
+        StrippedAssets::GameScope game;
+        EXPECT_EQ(Engine::isAsyncLoading(), setting);
+    }
+    Engine::setAsyncLoadingOutsideGame(false);
+    Engine::setAsyncLoading(wasAsync);
 }
 
 TEST(StrippedAssets, NoCheckNoReport) {

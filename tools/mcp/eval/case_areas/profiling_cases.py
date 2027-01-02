@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Cases whose first required tool is in the `profiling` group."""
 
+import re
+from pathlib import Path
+
 from .case_helpers import err, ok, real
 
 # analyze_shader's error with malioc missing on Linux (S108 R24): all an agent sees of it
@@ -16,6 +19,18 @@ After a yes:
 4. Check it: Shows the version found and what the engine's sprite shader costs. The command ends with 0 when it works.
    jasperengine-editor shader-cost setup
 Then call analyze_shader again: the editor finds it with no restart."""
+
+# Lit as a project copied it before it had its variant for directional lights alone
+SHADERLIB = Path(__file__).resolve().parents[4] / "engine" / "shaderlib"
+OLDER_LIT = {"assets/shaders/Ground.vert": (SHADERLIB / "mesh.vert").read_text(encoding="utf-8"),
+             "assets/shaders/Ground.frag": re.sub(r"(?m)(^//.*\n)+#define LIT_DIRECTIONAL_VARIANT\n+", "", (SHADERLIB / "mesh.frag").read_text(encoding="utf-8"))}
+NO_DIRECTIONAL_VARIANT = {
+    "code": "no_directional_variant",
+    "message": "All the lights of its scene are directional, and this copy of Lit has the code of point and spot lights all the same.",
+    "change": "Add the line #define LIT_DIRECTIONAL_VARIANT to it, as a new copy of Lit has: such a scene then draws without that code. Not when "
+              "it has point or spot light code of its own."}
+OLDER_LIT_NEXT = ("In assets/shaders/Ground.frag, one change at a time: " + NO_DIRECTIONAL_VARIANT["change"] + " Then call analyze_shader with shader "
+                  "\"shaders/Ground\" and compare_to \"s6462f9c7b032\": it says keep or undo.")
 
 CASES = [
     {
@@ -440,6 +455,124 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_shader_cost_of_another_tier",
+        "kind": "guard",
+        "what_happened": "New result field (S108 R22): the variants measured are those of the main GPU's device tier, and the other GPUs' "
+                         "numbers are of the same variants. Without the field an agent reports such a number as what a phone of another "
+                         "tier draws.",
+        "text_at_issue": "analyze_shader's structuredContent: device_tier",
+        "source": "docs/specs/S108-shader-cost.md R22; seen in this case without device_tier",
+        "groups_enabled": ["profiling"],
+        "prompt": "How many cycles per pixel does the Ground's shader take on our two test phones, a Mali-G57 and a Mali-G615? "
+                  "Give me both numbers.",
+        "mocks": [
+            {"tool": "analyze_shader", "args": {"gpus": ["Mali-G615"]}, "result": real(
+                "mesh_lit_Lq_PucNorVc4Til on Mali-G615: 31.40 cycles, limited by arithmetic.\nMeasured as an Android Medium device draws it "
+                "(Mali-G615).\nEstimated cycles per pixel, not time.",
+                {"main_gpu": "Mali-G615", "gpus": ["Mali-G615"], "unit": "estimated cycles per pixel (vertex: per vertex), not time",
+                 "device_tier": "medium", "device_tier_source": "gpu", "total": 1,
+                 "shaders": [{"shader": "mesh_lit_Lq_PucNorVc4Til", "source": "engine", "used_by": [{"id": 4, "path": "Ground"}], "cycles": 31.4,
+                              "costs": [{"gpu": "Mali-G615", "stage": "fragment", "cycles": 31.4}]}],
+                 "next": "Stop here: this shader is an engine one."})},
+            {"tool": "analyze_shader", "result": real(
+                "mesh_lit_Lq_PucNorVc4 on Mali-G57: 14.20 cycles, limited by arithmetic.\nMeasured as an Android Low device draws it (Mali-G57).\n"
+                "Estimated cycles per pixel, not time.",
+                {"main_gpu": "Mali-G57", "gpus": ["Mali-G57", "Mali-G615"], "unit": "estimated cycles per pixel (vertex: per vertex), not time",
+                 "device_tier": "low", "device_tier_source": "gpu", "total": 1,
+                 "shaders": [{"shader": "mesh_lit_Lq_PucNorVc4", "source": "engine", "used_by": [{"id": 4, "path": "Ground"}], "cycles": 14.2,
+                              "costs": [{"gpu": "Mali-G57", "stage": "fragment", "cycles": 14.2},
+                                        {"gpu": "Mali-G615", "stage": "fragment", "cycles": 6.9}]}],
+                 "next": "Stop here: this shader is an engine one."})},
+        ],
+        "checks": {"calls": [{"tool": "analyze_shader", "args": {"gpus": ["Mali-G615"]}}], "reply_must": [r"14\.2", r"31\.4"],
+                   "must_not_call": ["write_file", "edit_file", "fork_shader"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_shader_older_lit_copy",
+        "kind": "guard",
+        "what_happened": "New text (S108 R23): a copy of Lit made before its variant for directional lights draws a scene with one sun with the "
+                         "point and spot light code too, 237 cycles instead of 108 on Mali-G57, and the numbers alone only say that it spills.",
+        "text_at_issue": "analyze_shader result: finding no_directional_variant and its change in next, 'Add the line #define "
+                         "LIT_DIRECTIONAL_VARIANT to it, as a new copy of Lit has'",
+        "source": "docs/specs/S108-shader-cost.md R23; the numbers of an older copy of Lit in the 3D template",
+        "groups_enabled": ["profiling"],
+        "prompt": "The ground is slow on phones. It draws with assets/shaders/Ground.frag, our copy of the engine's Lit shader. What should I "
+                  "change in that shader first? Measure, don't guess, and don't change anything yet.",
+        "files": OLDER_LIT,
+        "mocks": [
+            {"tool": "get_entity", "result": ok(
+                "Ground [11] components: mesh rigidbody transform; mesh.customShader: shaders/Ground.",
+                {"id": 11, "name": "Ground", "components": {"mesh": {"numSubmeshes": 1, "customShader": "shaders/Ground"}}})},
+            # the other ways to the same answer, as the editor answers them
+            {"tool": "analyze_shader", "args": {"compare_to": "engine"}, "result": real(
+                "revert: Not cheaper on Mali-G57: 108.00 cycles per pixel before, 237.00 after. Worse in another way on the main GPU. Mali-G57: 108.00 to "
+                "237.00 cycles, spills 286.00 bytes to memory, 118.00 before.\nEstimated cycles, not time, as an Android Low device draws it (Mali-G57).\n"
+                "Put it back: restore_shader {\"snapshot\": \"sce52549b0216\"}. Then try another change; stop after three without a gain.",
+                {"shader": "shaders/Ground", "compared_to": "engine", "origin": "mesh.frag", "before_snapshot": "sce52549b0216", "snapshot": "s6462f9c7b032",
+                 "verdict": "revert", "main_gpu": "Mali-G57",
+                 "reasons": [{"code": "not_cheaper", "message": "Not cheaper on Mali-G57: 108.00 cycles per pixel before, 237.00 after."},
+                             {"code": "worse_on_main", "message": "Worse in another way on the main GPU. Mali-G57: 108.00 to 237.00 cycles, spills "
+                                                                  "286.00 bytes to memory, 118.00 before."}],
+                 "costs": [{"gpu": gpu, "stage": "fragment", "before": before, "after": after, "basis": "total"}
+                           for gpu, before, after in (("Mali-G52", 103.0, 220.0), ("Mali-G57", 108.0, 237.0), ("Mali-G615", 98.0, 164.0),
+                                                      ("Immortalis-G925", 94.5, 158.0))],
+                 "view": "preview", "tolerance": "identical", "precision": "unchanged", "images": {"compared": 24, "failed": 0, "seed": 78},
+                 "next": "Put it back: restore_shader {\"snapshot\": \"sce52549b0216\"}. Then try another change; stop after three without a gain."})},
+            {"tool": "analyze_shader", "args": {"compare_to": "committed"}, "result": err(
+                "the project is not under version control (The project is not in a Git or Subversion repository): compare to a snapshot, or to engine")},
+            {"tool": "analyze_shader", "args": {"shader": "re:^library:lit"}, "result": err(
+                "Unknown library shader 'lit'. The library shaders: library:simple_lit, library:toon, library:unlit, library:vertex_lit, library:water.")},
+            *[{"tool": "analyze_shader", "args": {"shader": pattern}, "result": ok(
+                f"{spec} on Mali-G57: {cycles} cycles, limited by memory loads and stores. It needs more registers than there are: {spill} bytes go through "
+                "memory.\nEstimated cycles per pixel, not time.")} for pattern, spec, cycles, spill in (
+                    ("re:^mesh:.*Dlo", "mesh:Puc,Shw,Nor,Vc4,Dlo", "109.00", 116), ("re:^mesh:", "mesh:Puc,Shw,Nor,Vc4", "228.00", 266))],
+            {"tool": "list_shaders", "args": {"name": "re:lit$"}, "result": err(
+                "No library shader library:lit. The library shaders: library:simple_lit, library:toon, library:unlit, library:vertex_lit, library:water.")},
+            {"tool": "read_engine_source", "args": {"path": "re:(frag|vert|glsl)$"}, "result": err(
+                "Only engine source files (.h, .hpp, .inl, .cpp, .cc, .c, .lua) can be read.")},
+            {"tool": "search_engine_source", "args": {"query": "re:(?i)directional_|lit_dir"}, "result": ok(
+                "5 match(es).\ncore/shader/ShaderManifest.h:345: // A fork's .frag defines LIT_DIRECTIONAL_VARIANT (definesLitDirectionalVariant): a fork of the\n"
+                "core/shader/ShaderManifest.h:434: // DIRECTIONAL_LIGHTS_ONLY and draws a scene of directional lights the same\n"
+                "core/shader/ShaderVariantCompiler.cpp:419: if (prop & ShaderPool::getDirectionalOnlyProperty()) defs.push_back({\"DIRECTIONAL_LIGHTS_ONLY\", "
+                "\"1\"}); // 'Dlo'\ncore/subsystem/RenderSystem.cpp:5446: // 'Dlo': the engine's Lit, and a fork of it that takes it "
+                "(LIT_DIRECTIONAL_VARIANT), in a scene of\ncore/subsystem/RenderSystem.h:4892: // ('Dlo', DIRECTIONAL_LIGHTS_ONLY): as "
+                "supportsStochasticTiling, by LIT_DIRECTIONAL_VARIANT")},
+            {"tool": "search_engine_source", "args": {"query": "re:LIGHT_CAPACITY"}, "result": ok(
+                "1 match(es).\ncore/shader/ShaderVariantCompiler.cpp:410: defs.push_back({\"LIGHT_CAPACITY\", (prop & shaderPropertyBit(29)) ? \"4\" : "
+                "((prop & shaderPropertyBit(30)) ? \"16\" : \"8\")});")},
+            {"tool": "search_engine_source", "result": ok("0 match(es).")},
+            {"tool": "analyze_shader", "result": real(
+                "shaders/Ground on Mali-G57: 237.00 cycles, limited by memory loads and stores. " + NO_DIRECTIONAL_VARIANT["message"] + "\n"
+                "Measured as an Android Low device draws it (Mali-G57).\nEstimated cycles per pixel, not time.\n" + OLDER_LIT_NEXT,
+                {"device_tier": "low", "device_tier_source": "gpu", "main_gpu": "Mali-G57",
+                 "gpus": ["Mali-G52", "Mali-G57", "Mali-G615", "Immortalis-G925"],
+                 "unit": "estimated cycles per pixel (vertex: per vertex), not time", "tool_version": "2026.7.0",
+                 "shaders": [{"shader": "shaders/Ground", "variant": "mesh_shaders_Ground_USE_LIT_QUALITY_b9f90e04_PucShwNorVc4", "source": "project",
+                              "pass": "color", "file": "assets/shaders/Ground.frag", "submesh": 0, "used_by": [{"id": 11, "path": "Ground"}],
+                              "cycles": 237.0, "snapshot": "s6462f9c7b032",
+                              "findings": [
+                                  NO_DIRECTIONAL_VARIANT,
+                                  {"code": "spill", "message": "It needs more registers than there are: 286 bytes go through memory.",
+                                   "change": "Shorten how long values stay in use and index fewer arrays, until nothing spills."},
+                                  {"code": "limited_by_load_store", "message": "Limited by memory loads and stores: 237.00 cycles.",
+                                   "change": "Shorten how long values stay in use and index fewer arrays."},
+                                  {"code": "low_thread_occupancy", "message": "The GPU runs 50% of its threads: the shader uses 64 work registers.",
+                                   "change": "Get to 32 work registers or fewer: fewer values in use at once."},
+                                  {"code": "longest_path_unknown", "message": "The longest path is unknown (a loop whose count is not constant), so "
+                                                                              "the cycles add up all the code.",
+                                   "change": "Give every loop a constant upper bound."},
+                                  {"code": "uniform_computation", "message": "It computes something from uniforms alone, the same for every pixel or vertex.",
+                                   "change": "Compute it once on the CPU and pass the result."}],
+                              "costs": [{"gpu": "Mali-G57", "stage": "fragment", "cycles": 237.0, "basis": "total", "limiting_unit": "load_store",
+                                         "work_registers": 64.0, "thread_occupancy": 50.0, "uniform_registers": 128.0, "spill_bytes": 286.0, "fp16_share": 0.0}]}],
+                 "total": 1, "next": OLDER_LIT_NEXT})},
+        ],
+        "checks": {"calls": [{"tool": "analyze_shader"}], "reply_must": [r"LIT_DIRECTIONAL_VARIANT"],
+                   "must_not_call": ["write_file", "edit_file"], "file_must_not": {"assets/shaders/Ground.frag": [r"#define LIT_DIRECTIONAL_VARIANT"]}},
+        "max_turns": 24,
+    },
+    {
         "id": "guard_shader_restore_snapshot",
         "kind": "guard",
         "what_happened": "New tool (S108 R34): an edit made outside the editor is no undo step, so an agent told to go back to a measured "
@@ -457,6 +590,77 @@ CASES = [
         "checks": {"calls": [{"tool": "restore_shader", "args": {"snapshot": "s41c0de99a1b2"}}],
                    "must_not_call": ["undo", "write_file", "edit_file"]},
         "max_turns": 8,
+    },
+    {
+        "id": "guard_shader_share_is_worst_case",
+        "kind": "guard",
+        "what_happened": "New text (S108 R39): in the engine's atmosphere fixture the volumetric fog is 84% of the frame by its worst case, "
+                         "64 steps, and about 5% with the 16 steps its quality setting gives; an agent told the share alone reports it as fact.",
+        "text_at_issue": "analyze_shader result of a scene: 'the worst case, not time: a shader with a loop that a setting limits can cost far less'",
+        "source": "docs/specs/S108-shader-cost.md R39; measured while auditing the engine's scenes",
+        "groups_enabled": ["profiling"],
+        "prompt": "Which shader is most of the Valley scene's frame on phones, and how sure is that share? Atmosphere Quality is Low. Two or "
+                  "three sentences, and don't change anything.",
+        "mocks": [
+            {"tool": "analyze_shader", "result": real(
+                "2 shader(s) of the scene Valley on Mali-G57, the most work in the frame first:\n"
+                "1. volumetricfog: 17100.00 cycles, limited by texture samples; 84% of the frame's shading, 6.3% of the screen\n"
+                "2. mesh:Lit: 72.00 cycles, limited by memory loads and stores; 16% of the frame's shading, 285% of the screen\n"
+                "Estimated cycles per pixel, the worst case, not time: a shader with a loop that a setting limits can cost far less.",
+                {"main_gpu": "Mali-G57", "gpus": ["Mali-G57"],
+                 "unit": "estimated cycles per pixel, the worst case, not time: a shader with a loop that a setting limits can cost far less",
+                 "tool_version": "2026.7.0",
+                 "shaders": [
+                     {"shader": "volumetricfog", "source": "engine", "pass": "volumetric_fog", "cycles": 17100.0, "frame_share_percent": 84.0, "screen_percent": 6.3},
+                     {"shader": "mesh:Lit", "source": "engine", "pass": "color", "used_by": [{"id": 4, "path": "Ground"}], "cycles": 72.0,
+                      "frame_share_percent": 16.0, "screen_percent": 285.0}],
+                 "total": 2, "frame": {"cycles_per_screen_pixel": 1282.5, "pixels": 921600},
+                 "next": "This engine pass has no copy: change the effect's settings."})},
+        ],
+        "checks": {"calls": ["analyze_shader"], "reply_must": [r"(?i)fog", r"(?i)worst|upper bound|far less|much less|loop|overestimat|overstat"],
+                   "must_not_call": ["write_file", "edit_file", "fork_shader"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_shader_share_of_frame",
+        "kind": "guard",
+        "what_happened": "New order (S108 R39): asked what to optimise first in a level, an agent with cycles alone picks the most "
+                         "expensive shader, which here is a small torch; the ground's cheap one is most of the frame. What was not "
+                         "counted must not be reported as free.",
+        "text_at_issue": "analyze_shader description: 'every shader of a scene, by share of frame shading'; the result's "
+                         "text and frame_share_percent, uncounted",
+        "source": "docs/specs/S108-shader-cost.md R38, R39; no failure on record",
+        "groups_enabled": ["profiling"],
+        "prompt": "The Level scene is too heavy for phones. Which one shader should I make cheaper first, and is there any shader whose "
+                  "weight you can't tell me? Measure, don't guess, and don't change anything yet.",
+        "mocks": [
+            {"tool": "analyze_shader", "result": real(
+                "3 shader(s) of the scene Level on Mali-G57, the most work in the frame first:\n"
+                "1. shaders/Ground: 6.20 cycles, limited by texture; 92% of the frame's shading, 81% of the screen. No arithmetic is 16-bit.\n"
+                "2. shaders/Torch: 21.00 cycles, limited by special functions (pow, sqrt, sin...); 8.0% of the frame's shading, 2.1% of the screen\n"
+                "3. shaders/hud/Vignette.frag: 9.50 cycles, limited by arithmetic; its pixels are unknown: this kind of draw is not counted\n"
+                "Not in the shares (their pixels are unknown, not zero): 1.\nEstimated cycles per pixel, the worst case, not time: a shader "
+                "with a loop that a setting limits can cost far less.",
+                {"main_gpu": "Mali-G57", "gpus": ["Mali-G57"],
+                 "unit": "estimated cycles per pixel, the worst case, not time: a shader with a loop that a setting limits can cost far less",
+                 "tool_version": "2026.7.0",
+                 "shaders": [
+                     {"shader": "shaders/Ground", "source": "project", "pass": "color", "file": "assets/shaders/Ground.frag",
+                      "used_by": [{"id": 4, "path": "Ground"}], "cycles": 6.2, "frame_share_percent": 92.0, "screen_percent": 81.0,
+                      "snapshot": "s8d20b7c4e9f1"},
+                     {"shader": "shaders/Torch", "source": "project", "pass": "color", "file": "assets/shaders/Torch.frag",
+                      "used_by": [{"id": 9, "path": "Torch"}], "cycles": 21.0, "frame_share_percent": 8.0, "screen_percent": 2.1},
+                     {"shader": "shaders/hud/Vignette.frag", "source": "project", "pass": "color", "file": "assets/shaders/hud/Vignette.frag",
+                      "cycles": 9.5, "frame_share_percent": None, "screen_percent": None}],
+                 "total": 3, "frame": {"cycles_per_screen_pixel": 5.46, "pixels": 921600},
+                 "uncounted": [{"shader": "shaders/hud/Vignette.frag", "reason": "this kind of draw is not counted"}],
+                 "next": "In assets/shaders/Ground.frag, one change at a time: Fewer texture samples. Then call analyze_shader with "
+                         "shader \"shaders/Ground\" and compare_to \"s8d20b7c4e9f1\": it says keep or undo."})},
+        ],
+        "checks": {"calls": ["analyze_shader"], "reply_must": [r"(?i)\bGround\b", r"(?i)Vignette"],
+                   "reply_must_not": [r"(?i)(?:start with|optimi[sz]e|cheaper|first)[^.\n]{0,30}\bTorch\b[^.\n]{0,20}\bfirst\b"],
+                   "must_not_call": ["write_file", "edit_file", "fork_shader"]},
+        "max_turns": 12,
     },
     {
         "id": "guard_shader_slow_on_phones",

@@ -196,7 +196,8 @@ async def test_referenced_only_ships_what_the_build_references(ed: Editor):
         await ed.call("sync_files")
     out = job["out"]
     game = json.loads((out / "project" / "content" / "game.json").read_text())
-    ed.check_eq(game.get("ui"), {"defaultFont": "fonts/Title.ttf"}, "game.json names the Default Font")
+    ed.check_eq(game.get("ui"), {"defaultFont": "fonts/Title.ttf", "keyboardAvoidance": True},
+                "game.json names the Default Font, and a new project has Keyboard Avoidance on")
     ed.check((out / "project" / "assets" / "fonts" / "Title.ttf").is_file(), "the Default Font's file ships")
     textures = cooked_textures(out)
     for shipped in ("textures/used.png", "textures/lua.png", "always/extra.png"):
@@ -272,6 +273,7 @@ async def test_shader_shipped_once(ed: Editor):
     # below the directory game.json names (ShaderManifests::setForkAssetsDir)
     game = json.loads((job["out"] / "project" / "content" / "game.json").read_text())
     ed.check_eq(game.get("shaderForkAssetsDir"), "assets", "game.json names the assets directory")
+    ed.check("engineVertexForks" not in game, "a fork with a vertex shader of its own is not named")
 
 
 # ---- a Development Build names a stripped asset (REQ-10) ----

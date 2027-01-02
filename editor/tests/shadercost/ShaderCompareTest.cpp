@@ -49,6 +49,14 @@ namespace {
         return out;
     }
 
+    // the same, and the cycles of the cheapest path
+    CompareCost paths(const std::string& gpu, double before, double after, double cheapestBefore, double cheapestAfter, CostStage stage = CostStage::Fragment) {
+        CompareCost out = cost(gpu, before, after, stage);
+        out.cheapestBefore = cheapestBefore;
+        out.cheapestAfter = cheapestAfter;
+        return out;
+    }
+
     CompareImage view(double largest, bool sixteenBits = false) {
         CompareImage image;
         image.view = sixteenBits ? "quad at 16 bits" : "sphere";
@@ -84,6 +92,7 @@ namespace {
     ShaderStageCost stageCost(std::optional<double> longest, double total, double spill, double occupancy) {
         ShaderStageCost cost;
         cost.gpu = "Mali-G57";
+        cost.loops.emplace();   // read, and there are none
         CostProgram program;
         HardwareUnit unit;
         unit.id = "arith_sfu";
@@ -117,6 +126,7 @@ TEST(ShaderCompare, WhatIsNotKept) {
         std::function<void(ShaderCompareReport&)> change;
         CompareVerdict verdict;
         const char* code;
+        const char* text = "";
     };
     const Case cases[] = {
         {"not cheaper", [](ShaderCompareReport& r) { r.costs[0].after = 1.5; }, CompareVerdict::Revert, "not_cheaper"},
@@ -134,6 +144,23 @@ TEST(ShaderCompare, WhatIsNotKept) {
         {"unverified precision", [](ShaderCompareReport& r) { r.precision = ShaderPrecision::Unverified; }, CompareVerdict::Review, "precision_unverified"},
         {"no pictures", [](ShaderCompareReport& r) { r.images.clear(); }, CompareVerdict::Review, "not_looked_at"},
         {"another variant was drawn", [](ShaderCompareReport& r) { r.otherVariant = "without Fog"; }, CompareVerdict::Review, "other_variant"},
+        // what every pixel pays at least
+        {"a cheaper cheapest path", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 442, 18, 10); }, CompareVerdict::Keep, "cheapest_path_cheaper",
+         "Mali-G57: 18.00 to 10.00 cycles (-44%). The longest path: 442.00 before, 442.00 after."},
+        {"and a longest path within 1%", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 446, 18, 10); }, CompareVerdict::Keep, "cheapest_path_cheaper"},
+        {"and a dearer longest path", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 474, 18, 10); }, CompareVerdict::Review, "worse_on_main", "Mali-G57: 442.00 to 474.00 cycles."},
+        {"and it spills", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 442, 18, 10); r.costs[0].spillBefore = 0; r.costs[0].spillAfter = 16; r.costs[0].spillWorse = true; },
+         CompareVerdict::Review, "worse_on_main", "spills 16.00 bytes"},
+        {"and fewer threads", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 442, 18, 10); r.costs[0].occupancyBefore = 100; r.costs[0].occupancyAfter = 50; r.costs[0].occupancyWorse = true; },
+         CompareVerdict::Review, "worse_on_main", "runs 50.00% of its threads"},
+        {"and a dearer one on another GPU", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 442, 18, 10); r.costs[2] = paths("Mali-G710", 400, 400, 8, 9); }, CompareVerdict::Review,
+         "worse_elsewhere", "its cheapest path takes 9.00 cycles, 8.00 before"},
+        {"and another picture", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 442, 18, 10); r.images[1] = view(0.4); }, CompareVerdict::Revert, "looks_different"},
+        {"and nobody looked", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 442, 18, 10); r.images.clear(); }, CompareVerdict::Review, "not_looked_at"},
+        {"a cheapest path within 1%", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 442, 18, 17.9); }, CompareVerdict::Revert, "not_cheaper"},
+        {"a dearer cheapest path", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 442, 18, 20); }, CompareVerdict::Revert, "not_cheaper"},
+        {"a cheaper longest path, whatever the cheapest", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 400, 18, 20); }, CompareVerdict::Keep, "cheaper"},
+        {"a cheaper cheapest path of a vertex", [](ShaderCompareReport& r) { r.costs[0].after = 1.5; r.costs[1] = paths("Mali-G57", 10, 10, 8, 4, CostStage::Vertex); }, CompareVerdict::Revert, "not_cheaper"},
     };
     for (const Case& test : cases) {
         ShaderCompareReport report = spriteFix();
@@ -141,7 +168,119 @@ TEST(ShaderCompare, WhatIsNotKept) {
         decide(report);
         EXPECT_EQ(report.verdict, test.verdict) << test.name << ": " << verdictText(report);
         EXPECT_TRUE(hasCode(report, test.code)) << test.name << ": " << verdictText(report);
+        EXPECT_NE(verdictText(report).find(test.text), std::string::npos) << test.name << ": " << verdictText(report);
     }
+}
+
+// What a scene draws is what is measured: the engine's defines are in no manifest, and a fork of Lit has none
+TEST(ShaderCompare, AForkKeepsTheDefinesItDrawsWith) {
+    ShaderManifests::setForkReader([](const std::string& path, std::string& content) {
+        content = path.find("glow") == std::string::npos ? "#version 450\nvoid main() {}\n"
+                                                         : "#version 450\n// @shader mesh\n// @state blend=additive\n// @feature RIM \"Rim\" default=on\nvoid main() {}\n";
+        return path == "shaders/lit.frag" || path == "shaders/glow.frag";
+    });
+    const auto variantOf = [](const std::string& name, ShaderType type = ShaderType::MESH) {
+        const ShaderKey key = comparedVariant(ShaderPool::getShaderKey(type, 5, ShaderPool::registerCustomShader(name)));
+        EXPECT_EQ(ShaderPool::getPropertiesFromKey(key), 5u) << name;
+        return ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key));
+    };
+    struct Variant {
+        const char* asked;
+        const char* measured;
+    };
+    const Variant variants[] = {
+        {"shaders/lit", "shaders/lit"},
+        {"shaders/lit#USE_LIT_QUALITY", "shaders/lit#USE_LIT_QUALITY"},
+        {"shaders/lit#FOG_SLICES,PBR_CLEARCOAT,USE_AREA_LIGHTS,USE_LIT_QUALITY", "shaders/lit#FOG_SLICES,PBR_CLEARCOAT,USE_AREA_LIGHTS,USE_LIT_QUALITY"},
+        // by name alone: as its manifest says
+        {"shaders/glow", "shaders/glow#BLEND_ADDITIVE,RIM"},
+        {"shaders/glow#FOG_SLICES", "shaders/glow#BLEND_ADDITIVE,FOG_SLICES,RIM"},
+        {"shaders/glow#BLEND_NONE", "shaders/glow#BLEND_NONE"},
+        {"library:unlit", "library:unlit"},
+    };
+    for (const Variant& variant : variants) EXPECT_EQ(variantOf(variant.asked), variant.measured);
+    EXPECT_EQ(variantOf("shaders/glow", ShaderType::UI), "shaders/glow") << "no mesh shader";
+
+    // two that differ in nothing else have two names in the answer
+    ShaderCompareRequest request;
+    for (const char* name : {"shaders/lit#USE_LIT_QUALITY", "shaders/lit#PBR_CLEARCOAT,USE_LIT_QUALITY"})
+        request.shaders.push_back(ShaderPool::getShaderKey(ShaderType::MESH, 0, ShaderPool::registerCustomShader(name)));
+    request.compareTo = "s000000000000";
+    request.view = CompareView::None;
+    const std::shared_ptr<ShaderComparison> comparison = ShaderComparison::start(nullptr, request);
+    const std::vector<std::string> names = comparison->report().variants;
+    comparison->cancel();
+    ASSERT_EQ(names.size(), 2u);
+    EXPECT_NE(names[0].find("#USE_LIT_QUALITY"), std::string::npos) << names[0];
+    EXPECT_NE(names[1].find("#PBR_CLEARCOAT,USE_LIT_QUALITY"), std::string::npos) << names[1];
+    ShaderManifests::setForkReader(nullptr);
+}
+
+// Loops counted at another maximum: the cycles alone are never a gain, and never a keep
+TEST(ShaderCompare, AnotherLoopMaximum) {
+    using Loops = std::vector<ShaderLoop>;
+    struct Numbers {
+        double cycles, cheapest, spill, occupancy;
+        std::optional<Loops> loops;
+    };
+    const Loops eight = {{LoopCount::Uniform, 8}}, one = {{LoopCount::Uniform, 1}}, two = {{LoopCount::Uniform, 8}, {LoopCount::Uniform, 4}},
+                crossed = {{LoopCount::Uniform, 16}, {LoopCount::Uniform, 2}}, unknown = {{LoopCount::Unknown, {}, 7}}, other = {{LoopCount::Unknown, {}, 9}};
+    struct TurnsCase {
+        const char* name;
+        Numbers before, after;
+        CompareVerdict verdict;
+        const char* code;
+        const char* text;
+    };
+    const auto keep = CompareVerdict::Keep, review = CompareVerdict::Review, revert = CompareVerdict::Revert;
+    const TurnsCase cases[] = {
+        {"the same maximum", {64, 3, 48, 50, eight}, {40, 3, 48, 50, eight}, keep, "cheaper", "64.00 to 40.00 cycles per pixel"},
+        {"lower, and nothing else moved", {64, 3, 48, 50, eight}, {12, 3, 48, 50, one}, review, "loop_maximum_changed", "8 turns before, 1 turn after."},
+        {"lower, and registers came free", {64, 3, 48, 50, eight}, {12, 3, 0, 100, one}, review, "better_in_the_rest", "spills 0.00 bytes to memory, 48.00 before, runs 100.00% of its threads"},
+        {"lower, and a cheaper cheapest path", {64, 3, 48, 50, eight}, {12, 2, 48, 50, one}, review, "better_in_the_rest", "its cheapest path takes 2.00 cycles, 3.00 before"},
+        {"lower, and it spills", {64, 3, 0, 50, eight}, {12, 3, 48, 50, one}, revert, "not_cheaper", "something got worse, and nothing better"},
+        {"lower, and a dearer cheapest path", {64, 3, 0, 50, eight}, {12, 4, 0, 50, one}, revert, "worse_on_main", "its cheapest path takes 4.00 cycles, 3.00 before"},
+        {"lower, and still dearer", {64, 3, 48, 50, eight}, {70, 3, 0, 100, one}, revert, "not_cheaper", "although its loops are counted at fewer turns: 64.00 cycles before, 70.00 after"},
+        {"higher, and cheaper", {64, 3, 0, 100, one}, {40, 3, 0, 100, eight}, review, "loop_maximum_changed", "1 turn before, 8 turns after"},
+        {"higher, cheaper and it spills", {64, 3, 0, 100, one}, {40, 3, 16, 100, eight}, review, "worse_on_main", "spills 16.00 bytes"},
+        {"higher, and dearer", {12, 3, 0, 100, one}, {64, 3, 0, 100, eight}, review, "loop_maximum_changed", "cannot be compared"},
+        {"mixed", {64, 3, 48, 100, eight}, {12, 3, 0, 50, one}, review, "worse_on_main", "runs 50.00% of its threads"},
+        {"one lower, one higher", {64, 3, 0, 100, two}, {30, 3, 0, 100, crossed}, review, "loop_maximum_changed", "8 and 4 turns before, 16 and 2 turns after"},
+        {"a loop less", {64, 3, 0, 100, eight}, {12, 3, 0, 100, Loops{}}, review, "loop_maximum_changed", "8 turns before, no such loop after"},
+        {"the same loop, its maximum unknown", {64, 3, 0, 100, unknown}, {40, 3, 0, 100, unknown}, keep, "cheaper", "64.00 to 40.00"},
+        {"another loop, its maximum unknown", {64, 3, 0, 100, unknown}, {40, 3, 0, 100, other}, review, "loop_maximum_changed", "what ends its loops changed"},
+        {"a version nobody read", {64, 3, 0, 100, std::nullopt}, {40, 3, 0, 100, Loops{}}, review, "loop_maximum_changed", "cannot be compared"},
+    };
+    const auto costOf = [](const Numbers& n) {
+        ShaderStageCost cost = stageCost(n.cycles, n.cycles, n.spill, n.occupancy);
+        cost.programs.front().units.front().shortest = n.cheapest;
+        cost.loops = n.loops;
+        return cost;
+    };
+    for (const TurnsCase& c : cases) {
+        ShaderCompareReport report = spriteFix();
+        const ShaderStageCost before = costOf(c.before), after = costOf(c.after);
+        report.costs[0] = compareCost("Mali-G57", CostStage::Fragment, 0, &before, &after);
+        decide(report);
+        EXPECT_EQ(report.verdict, c.verdict) << c.name << ": " << verdictText(report);
+        EXPECT_TRUE(hasCode(report, c.code)) << c.name << ": " << verdictText(report);
+        EXPECT_NE(verdictText(report).find(c.text), std::string::npos) << c.name << ": " << verdictText(report);
+        // whatever the count fell by, no reason sells it
+        EXPECT_EQ(hasCode(report, "cheaper"), c.verdict == keep) << c.name << ": " << verdictText(report);
+        EXPECT_EQ(toJson(report)["costs"][0].value("cycles_comparable", true), c.verdict == keep) << c.name;
+        // a percentage only for the same maximum, and for more cycles in fewer turns
+        const CompareCost& cost = report.costs[0];
+        EXPECT_EQ(changeText(cost).find("not comparable") != 0, c.verdict == keep || cost.costWorse) << c.name << ": " << changeText(cost);
+    }
+
+    // a vertex shader's loops leave a cheaper pixel to a person too
+    ShaderCompareReport report = spriteFix();
+    const ShaderStageCost before = costOf({20, 3, 0, 100, eight}), after = costOf({5, 3, 0, 100, one});
+    report.costs[1] = compareCost("Mali-G57", CostStage::Vertex, 0, &before, &after);
+    decide(report);
+    EXPECT_EQ(report.verdict, review) << verdictText(report);
+    EXPECT_NE(verdictText(report).find("The cycles of Mali-G57 vertex cannot be compared"), std::string::npos) << verdictText(report);
+    EXPECT_NE(verdictText(report).find("Mali-G57: 1.50 to 0.75 cycles"), std::string::npos) << verdictText(report);
 }
 
 TEST(ShaderCompare, TheSamePixelCostMayGainInTheVertexShader) {
@@ -165,6 +304,12 @@ TEST(ShaderCompare, CostsCompareOnOneBasisAndUnknownIsNotZero) {
     EXPECT_FALSE(compareCost("", CostStage::Fragment, 0, &before, &close).worse()) << "within 1%";
     EXPECT_TRUE(compareCost("", CostStage::Fragment, 0, &before, &over).costWorse);
     EXPECT_FALSE(compareCost("", CostStage::Fragment, 0, &before, nullptr).after.has_value());
+
+    ShaderStageCost dear = stageCost(442.0, 500.0, 0.0, 100.0), cheap = dear;
+    dear.programs[0].units[0].shortest = 18.0;
+    EXPECT_FALSE(cheapestBetter(compareCost("", CostStage::Fragment, 0, &dear, &cheap))) << "unknown is no gain";
+    cheap.programs[0].units[0].shortest = 10.0;
+    EXPECT_TRUE(cheapestBetter(compareCost("", CostStage::Fragment, 0, &dear, &cheap)));
 }
 
 TEST(ShaderCompare, IdenticalAllowsOneStepAndTheNoise) {

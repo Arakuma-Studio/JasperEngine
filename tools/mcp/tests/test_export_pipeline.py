@@ -13,7 +13,9 @@ checks what landed:
 - a never-saved scene is cooked (game.json loads it), with W-SCENE-UNSAVED;
 - what a build leaves out is in its warnings, each with a code: a scene that could not be read when the project
   opened too. One damaged since fails the build, unless allow_missing_assets leaves it out;
+- a .meta that can't be read stops a build as a missing asset does, and is not written over;
 - the web page step (export-settings/apply.cmake) writes index.html and always links a favicon;
+- textures larger than many phones and browsers take are named in W-TEXTURE-SIZE;
 - a source export in a folder named with spaces, @ and glob characters configures with every source.
 
 Build Report (docs/specs/build-size-tools.md): what an export left out and why, why each file ships
@@ -410,12 +412,63 @@ async def test_what_a_build_leaves_out_is_in_its_warnings(ed: Editor):
     ed.check_in("No scene of the build can be read", proc.stdout + proc.stderr)
 
 
+async def test_an_unreadable_meta_is_a_missing_asset(ed: Editor):
+    """A texture whose .meta holds a merge conflict has default import settings in the editor: the build stops and names
+    it, or warns with allow_missing_assets, one nothing references too. The file stays as it is, and is taken once fixed.
+    Red control: the .meta is written over with a new GUID and the build succeeds without a word"""
+    textures = ed.project / "textures"
+    textures.mkdir(parents=True, exist_ok=True)
+    for name in ("conflicted", "unused"):
+        (textures / f"{name}.png").write_bytes(tiny_png())
+    await ed.call("sync_files", paths=["textures/conflicted.png", "textures/unused.png"])
+    await ed.call("create_material", path="materials/conflicted.material", values={"baseColorTexture": "textures/conflicted.png"})
+    scene = (await ed.call("create_scene", name="Conflicted", path="scenes/Conflicted.scene"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, name="Conflicted", type="cube")
+    await ed.call("link_material", scene=scene, entity="Conflicted", material="materials/conflicted.material")
+    await ed.call("save_project", untitled_scene_dir="scenes")
+    good, bad = {}, {}
+    for name in ("conflicted", "unused"):
+        meta = textures / f"{name}.png.meta"
+        good[meta] = meta.read_text()
+        bad[meta] = good[meta] + "labels:\n<<<<<<< HEAD\n  - a\n=======\n  - b\n>>>>>>> theirs\n"
+        meta.write_text(bad[meta])
+        # not one another program is writing now
+        os.utime(meta, (meta.stat().st_mtime - 60,) * 2)
+    guid = (await ed.call("resolve_asset", asset="textures/conflicted.png"))["guid"]
+    ed.check_in(guid, good[textures / "conflicted.png.meta"], "the asset keeps its GUID")
+
+    out = ed.scratch.root / "export-unreadable-meta"
+    message = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", backends=["opengl"], overwrite=True,
+                            timeout_seconds=900, expect_error=True)
+    ed.check_in("textures/conflicted.png, whose .meta can't be read (an unresolved merge conflict)", message)
+    job = await source_export(ed, out, allow_missing_assets=True)
+    ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
+    said = "\n".join(w["message"] for w in job["result"]["warnings"] if w.get("code") == "W-MISSING-ASSET")
+    for name in ("conflicted", "unused"):
+        ed.check_in(f"textures/{name}.png", said)
+    for meta, text in bad.items():
+        ed.check_eq(meta.read_text(), text, f"{meta.name} is left as it is")
+
+    for meta, text in good.items():
+        meta.write_text(text)
+    job = await source_export(ed, out)
+    ed.check_eq(job["status"], "succeeded", f"once fixed, without a restart: {job.get('message')}")
+    ed.check("W-MISSING-ASSET" not in warning_codes(job), f"{job['result']['warnings']}")
+
+
 def tiny_png() -> bytes:
     """A valid 1x1 RGBA PNG (the texture cook decodes the project's images)."""
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
     header = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\x00\xff\x80\x00\xff")) + chunk(b"IEND", b"")
+
+
+def red_bmp() -> bytes:
+    """A 2x2 24-bit BMP, all red."""
+    rows = (b"\x00\x00\xff" * 2 + b"\x00\x00") * 2
+    header = struct.pack("<IiiHHIIiiII", 40, 2, 2, 1, 24, 0, len(rows), 2835, 2835, 0, 0)
+    return b"BM" + struct.pack("<IHHI", 14 + len(header) + len(rows), 0, 0, 14 + len(header)) + header + rows
 
 
 def tiny_gltf() -> str:
@@ -474,6 +527,26 @@ async def test_web_page_and_favicon(ed: Editor):
     ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
     ed.check_eq((out / "project" / "export-settings" / "favicon.png").read_bytes(), tiny_png())
     await ed.call("set_project_settings", values={"web.favicon": ""})
+
+    # Player > Default Icon is the window's icon and the page's whatever its format (red control: only a file
+    # named .png was; any other was dropped without a word)
+    (ed.project / "web" / "icon.bmp").write_bytes(red_bmp())
+    await ed.call("set_project_settings", values={"player.window_icon": "web/icon.bmp"})
+    job = await source_export(ed, out)
+    ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
+    content = out / "project" / "content"
+    ed.check_eq(json.loads((content / "game.json").read_text())["window"].get("icon"), "icon.png")
+    icon = (content / "icon.png").read_bytes()
+    ed.check(icon.startswith(b"\x89PNG") and icon[16:24] == struct.pack(">II", 2, 2), f"the 2x2 image as a PNG: {icon[:24]!r}")
+    ed.check_eq((out / "project" / "export-settings" / "favicon.png").read_bytes(), icon, "the page's icon too")
+    ed.check("W-ICON" not in warning_codes(job), f"no warning: {job['result'].get('warnings')}")
+
+    (ed.project / "web" / "icon.ico").write_bytes(b"\0\0\1\0")
+    await ed.call("set_project_settings", values={"player.window_icon": "web/icon.ico"})
+    job = await source_export(ed, out)
+    ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
+    ed.check_in("W-ICON", warning_codes(job), "an icon the build cannot read is named")
+    await ed.call("set_project_settings", values={"player.window_icon": ""})
 
 
 async def test_export_paths_with_special_characters(ed: Editor):
@@ -622,7 +695,7 @@ async def test_build_report_compare(ed: Editor):
 
 async def test_build_report_history_survives_restart(ed: Editor):
     """AC5: after a restart the Build Report window and get_build_info report: last open the newest export, and
-    get_build_info's next names get_build_report"""
+    get_build_info's next names get_build_report. Then the note on Linux touch screens, once in a project's life"""
     # a still copy: the running editor writes its caches meanwhile
     still = ed.scratch.root / "report-restart-project"
     shutil.copytree(ed.project, still, symlinks=True, ignore=shutil.ignore_patterns("*.je-tmp", ".git"))
@@ -641,6 +714,18 @@ async def test_build_report_history_survives_restart(ed: Editor):
             await again.call("wait", frames=2)
         else:
             again.fail("the Build Report window shows no report after the restart")
+        # an opened project that never chose what a finger does on Linux hears it at its first export that serves
+        # Linux: a note, no warning; from then on it is an open notice, until somebody chooses
+        touch = "Touch Screens on Linux"
+        for export, notes in (("first", 1), ("second", 0), ("chosen", 0)):
+            if export == "chosen":
+                await again.call("set_project_settings", values={"input.linux_touch": "mouse_click"})
+            job = await source_export(again, again.scratch.root / f"export-touch-{export}")
+            again.check_eq(job["status"], "succeeded", f"{export}: {job.get('message')}")
+            again.check_eq(len([n for n in job["result"].get("notes", []) if touch in n]), notes, f"{export}: {job['result'].get('notes')}")
+            again.check(not any(touch in w.get("message", "") for w in job["result"]["warnings"]), f"{export}: no warning")
+            notices = [n["id"] for n in (await again.call("editor_status")).get("notices", [])]
+            again.check_eq("linux-touch" in notices, export != "chosen", f"{export}: the notice with its button: {notices}")
 
 
 async def install_stand_in_runtime(ed: Editor, variant: str = "full") -> None:
@@ -707,6 +792,51 @@ async def test_cli_build_json_budget(ed: Editor):
     ed.check(report.get("build_report_id", "").endswith("-prebuilt"), f"{report.get('build_report_id')}")
     ed.check(report["size_budgets"] and report["size_budgets"][0]["over_bytes"] > 0, f"{report.get('size_budgets')}")
     await ed.call("set_project_settings", values={"player.size_budgets": [], "player.size_budget_action": "warn"})
+
+
+def wide_aseprite(width: int, height: int) -> bytes:
+    """An .aseprite of one opaque RGBA frame: header, one layer chunk, one raw cel chunk"""
+    def chunk(kind: int, data: bytes) -> bytes:
+        return struct.pack("<IH", len(data) + 6, kind) + data
+    chunks = (chunk(0x2004, struct.pack("<HHHHHHB3xH", 3, 0, 0, 0, 0, 0, 255, 4) + b"Back")
+              + chunk(0x2005, struct.pack("<HhhBHh5xHH", 0, 0, 0, 255, 0, 0, width, height) + bytes((200, 40, 40, 255)) * (width * height)))
+    frame = struct.pack("<IHHH2xI", len(chunks) + 16, 0xF1FA, 2, 100, 2) + chunks
+    header = struct.pack("<IHHHHHIH8xB3xHBBhhHH84x", 128 + len(frame), 0xA5E0, 1, width, height, 32, 1, 100, 0, 0, 1, 1, 0, 0, 16, 16)
+    return header + frame
+
+
+async def test_textures_larger_than_phones_take_are_a_warning(ed: Editor):
+    """W-TEXTURE-SIZE names what phones and browsers get past 4096: a cooked texture, and an import's
+    page, which ships as an image. A terrain's height map is named as such. A texture whose Max Size keeps it
+    below is not named"""
+    files = {"terrain/land.png": noise_png(5000, 8, 13), "textures/wide.png": noise_png(5000, 8, 11), "textures/capped.png": noise_png(5000, 8, 12),
+             "art/panorama.aseprite": wide_aseprite(5000, 4)}
+    for rel, data in files.items():
+        (ed.project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (ed.project / rel).write_bytes(data)
+    await ed.call("tool_groups", enable=["assets_pipeline", "sprites"])
+    await ed.call("sync_files", paths=list(files))
+    await ed.call("set_texture_import_settings", paths=["textures/wide.png"], settings={"max_size": 8192})
+    await ed.call("set_sprite_import_settings", paths=["art/panorama.aseprite"], output=True,
+                  settings={"texture": {"max_size": 8192, "compression": "none"}})
+    await ed.call("set_texture_import_settings", paths=["terrain/land.png"], settings={"max_size": 8192})
+    await ed.call("create_entity", scene="Main", name="Land", type="terrain")
+    await ed.call("set_terrain_maps", scene="Main", entity="Land", heightmap="terrain/land.png")
+    for name in ("wide", "capped"):
+        await ed.call("create_material", path=f"materials/{name}.material", values={"baseColorTexture": f"textures/{name}.png"})
+        await ed.call("create_entity", scene="Main", name=name, type="cube")
+        await ed.call("link_material", scene="Main", entity=name, material=f"materials/{name}.material")
+    await ed.call("set_sprite_frames", scene="Main", create={"name": "Panorama", "position": [0, 0, 0]}, sheet="art/panorama.aseprite")
+    await ed.call("save_project")
+    job = await source_export(ed, ed.scratch.root / "export-large-textures")
+    ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
+    said = [w["message"] for w in job["result"]["warnings"] if w.get("code") == "W-TEXTURE-SIZE"]
+    ed.check_eq(len(said), 1, f"one warning: {job['result']['warnings']}")
+    ed.check_in("textures/wide.png (5000 x 8)", said[0])
+    ed.check_in("There a Terrain is drawn from a smaller copy of its Height Map and still collides with the whole one: ", said[0])
+    ed.check_in("terrain/land.png (5000 x 8, in ", said[0])
+    ed.check_in("art/panorama.aseprite#image#0 (500", said[0])
+    ed.check("capped" not in said[0], said[0])
 
 
 async def test_a_map_the_editor_just_wrote_is_not_missing():

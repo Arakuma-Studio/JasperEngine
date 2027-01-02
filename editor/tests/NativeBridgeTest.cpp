@@ -16,6 +16,7 @@
 #include "support/JobsTestUtil.h"
 #include "native/NativeBridge.h"
 #include "native/NativePlatform.h"
+#include "io/watch/SharedFileReader.h"
 #include "support/AsyncReceipts.h"
 #include "support/ManualClock.h"
 #include "script/AsyncOwner.h"
@@ -982,6 +983,11 @@ TEST_F(NativeBridgeTest, AndroidExportRegistryAndGradleText) {
     EXPECT_NE(error.find("a/Device.java"), std::string::npos);
     EXPECT_NE(error.find("b/Device.kt"), std::string::npos);
     fs::remove(android / "b" / "Device.kt");
+    // (a file that cannot be read whole may lack a class)
+    setReadFaultInjector([](const fs::path& path, uint64_t) { return path.filename() == "Device.java"; });
+    EXPECT_FALSE(NEA::collectClasses(android, classes, error));
+    setReadFaultInjector(nullptr);
+    EXPECT_NE(error.find("Cannot read"), std::string::npos) << error;
     ASSERT_TRUE(NEA::collectClasses(android, classes, error)) << error;
     const std::string registry = NEA::registrySource(classes);
     EXPECT_NE(registry.find("classes.put(\"Device\", \"a.Device\");"), std::string::npos);

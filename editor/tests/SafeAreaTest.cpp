@@ -1010,4 +1010,55 @@ TEST(SafeAreaDevices, RasterizedOverlay) {
     EXPECT_EQ(landscape[((size_t)holeY * lw + (lw - holeX)) * 4], 255);
 }
 
+// ---- the on-screen keyboard (Screen.keyboardArea, Project Settings > UI > Keyboard Avoidance)
+
+TEST(KeyboardAvoidance, TheImageMovesOnlyAsFarAsTheFieldNeeds) {
+    // field top, field bottom, caret line's bottom, keyboard top, screen height, margin
+    EXPECT_EQ(Screen::computeKeyboardShift(100, 150, 150, 1200, 2000, 8), 0.0f) << "over the keyboard";
+    EXPECT_EQ(Screen::computeKeyboardShift(1500, 1600, 1600, 1200, 2000, 8), 408.0f) << "its bottom and the margin";
+    EXPECT_EQ(Screen::computeKeyboardShift(1950, 2100, 2100, 1200, 2000, 8), 800.0f) << "never more than the keyboard covers";
+    EXPECT_EQ(Screen::computeKeyboardShift(400, 1900, 500, 1200, 2000, 8), 400.0f) << "a tall field: from its top";
+    EXPECT_EQ(Screen::computeKeyboardShift(400, 1900, 1800, 1200, 2000, 8), 608.0f) << "typing far down in it: the caret's line";
+    EXPECT_EQ(Screen::computeKeyboardShift(-50, 1900, 40, 1200, 2000, 8), 0.0f) << "a tall field the screen starts in";
+}
+
+TEST_F(SafeAreaTest, KeyboardAreaIsInCanvasUnitsAndFiresOncePerChange) {
+    view(1000, 2000, 500, 1000, Scaling::FITWIDTH);
+    std::vector<Rect> seen;
+    Engine::onKeyboardAreaChanged.add("test_keyboard", [&seen]() { seen.push_back(Screen::getKeyboardArea()); });
+    Screen::updateKeyboard(0.016);
+    EXPECT_TRUE(seen.empty());
+    const Rect safe = Screen::getSafeArea();
+
+    Screen::setPlatformKeyboardArea(Rect(0, 1200, 1000, 800));
+    Screen::setPlatformKeyboardArea(Rect(0, 1200, 1000, 800));
+    Screen::updateKeyboard(0.016);
+    ASSERT_EQ(seen.size(), 1u);
+    safeAreaExpectRect(seen[0], 0, 600, 500, 400);
+    safeAreaExpectRect(Screen::getSafeArea(), safe.getX(), safe.getY(), safe.getWidth(), safe.getHeight());
+
+    // letterbox: the bar under the canvas takes its share
+    view(1000, 2000, 1000, 1000, Scaling::LETTERBOX);
+    Screen::updateKeyboard(0.016);
+    ASSERT_EQ(seen.size(), 2u) << "the canvas changed under an open keyboard";
+    safeAreaExpectRect(seen[1], 0, 700, 1000, 300);
+
+    Screen::setPlatformKeyboardArea(Rect(0, 2000, 1000, 0));
+    Screen::updateKeyboard(0.016);
+    ASSERT_EQ(seen.size(), 3u);
+    safeAreaExpectRect(seen[2], 0, 0, 0, 0);
+}
+
+TEST(KeyboardAvoidance, TheShotShowsTheImageHigherAndTheKeyboardOverIt) {
+    const int w = 4, h = 100;
+    std::vector<uint8_t> image((size_t)w * h * 4);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w * 4; x++) image[(size_t)(y * w * 4 + x)] = (uint8_t)y;
+    rasterizeKeyboard(image.data(), w, h, 20, 60);
+    EXPECT_EQ(image[0], 20) << "row 20 is the first";
+    EXPECT_EQ(image[(size_t)59 * w * 4], 79) << "the last row over the keyboard";
+    EXPECT_EQ(image[(size_t)60 * w * 4], 209) << "the keyboard";
+    EXPECT_EQ(image[(size_t)99 * w * 4], 209);
+}
+
 }  // namespace SafeAreaTest_cpp

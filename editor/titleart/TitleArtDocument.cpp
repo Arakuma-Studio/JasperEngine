@@ -514,17 +514,8 @@ TitleOpsResult TitleArtDocument::edit(const TitleJson& ops, const TitleArtEditOp
         return failed;
     }
     // the personal library lives outside the project: written once the step is in
-    for (const TitleOpFile& f : result.files) {
-        if (f.undoable) continue;
-        std::error_code ec;
-        if (f.remove) {
-            fs::remove(f.path, ec);
-            continue;
-        }
-        fs::create_directories(f.path.parent_path(), ec);
-        if (!io::writeFileAtomic(f.path, f.content).ok()) {
-            result.problems.push_back(TitleOpProblem{"warning", "write_failed", -1, f.path.generic_string(), "could not write '" + f.path.generic_string() + "'"});
-        }
+    if (std::string error; !TitleArtOps::writeFilesOutsideUndo(result.files, error)) {
+        result.problems.push_back(TitleOpProblem{"warning", "write_failed", -1, {}, error});
     }
     return result;
 }

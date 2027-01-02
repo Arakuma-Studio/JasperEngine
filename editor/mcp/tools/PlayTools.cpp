@@ -948,6 +948,11 @@ Json playStateJson(McpContext& ctx) {
                       {"bytes_sent", sockets.bytesSent}, {"bytes_received", sockets.bytesReceived},
                       {"offline", Http::isOfflineSimulated()}};
     out["safe_area"] = safeAreaJson();
+    // the on-screen keyboard over the game (canvas units), while one is open
+    if (const Rect keyboard = Screen::getKeyboardArea(); keyboard.getHeight() > 0.0f) {
+        out["keyboard"] = {{"area", {round3(keyboard.getX()), round3(keyboard.getY()), round3(keyboard.getWidth()), round3(keyboard.getHeight())}},
+                           {"avoidance", Screen::isKeyboardAvoidance()}, {"image_moved_up_px", Screen::getKeyboardShift()}};
+    }
     if (s.last.serial != 0) out["last_session"] = sessionJson(s.last);
     // Play Mode Changes waiting after a Stop (get_play_changes)
     size_t pending = 0;

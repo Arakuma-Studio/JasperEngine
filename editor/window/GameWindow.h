@@ -127,6 +127,8 @@ namespace jasperengine::editor {
         // the simulated device's insets to Screen (scaled to the render size) when they change,
         // and in edit mode the project canvas the editor scenes lay UI out for (Scene view too)
         void syncSafeArea();
+        // a simulated device whose platform is Web draws at Project Settings > Web > Max Pixel Ratio
+        void syncWebPixelRatio();
         // the size the game renders at and edit mode lays UI out for (the drawn view's, or a
         // fixed resolution's), with the orientation and insets that go with it; true when it changed
         bool setViewSize(int newWidth, int newHeight);
@@ -245,6 +247,7 @@ namespace jasperengine::editor {
         // what Play simulates of the device (Device::setSimulation, applied each frame of Play):
         // the toolbar's Device Tier, platform and thermal state (gameViewSimulation)
         DeviceSimulation getDeviceSimulation() const;
+        std::string getDeviceTierNote() const;   // gameViewTierNote
         // the rows of the Tier menu's two choices, for the Device Preview window's menus too
         void drawDeviceTierChoices();
         void drawDevicePlatformItems();

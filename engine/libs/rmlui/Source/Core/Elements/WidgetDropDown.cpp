@@ -11,6 +11,8 @@
 #include "../../../Include/RmlUi/Core/Profiling.h"
 #include "../../../Include/RmlUi/Core/Property.h"
 #include "../DataModel.h"
+#include "../ElementReleaseDeferral.h"
+#include "../EventNesting.h"
 
 namespace Rml {
 
@@ -199,8 +201,7 @@ void WidgetDropDown::OnRender()
 			ElementUtilities::FormatElement(selection_element, parent_element->GetBox().GetSize(BoxArea::Border));
 
 			// Set the scroll offset back, since it may have been clamped during the first element formatting.
-			selection_element->SetScrollLeft(initial_scroll_offset.x);
-			selection_element->SetScrollTop(initial_scroll_offset.y);
+			selection_element->SetScrollOffset(initial_scroll_offset);
 
 			selection_element->SetOffset(Vector2f(offset_x, offset_y), parent_element);
 		}
@@ -292,9 +293,13 @@ void WidgetDropDown::OnValueChange(const String& value)
 			SetSelection(select_option);
 	}
 
-	Dictionary parameters;
-	parameters["value"] = value;
-	parent_element->DispatchEvent(EventId::Change, parameters);
+	EventNesting nesting(parent_element, "change");
+	if (!nesting.IsRefused())
+	{
+		Dictionary parameters;
+		parameters["value"] = value;
+		parent_element->DispatchEvent(EventId::Change, parameters);
+	}
 
 	value_rml_dirty = true;
 	value_changed_since_last_box_format = true;
@@ -302,6 +307,8 @@ void WidgetDropDown::OnValueChange(const String& value)
 
 void WidgetDropDown::SetSelection(Element* select_option, bool force)
 {
+	// (the change event's listeners may destroy the select)
+	const ElementReleaseDeferral deferral(parent_element->GetContext());
 	const String old_value = parent_element->GetAttribute("value", String());
 	const String new_value = select_option ? select_option->GetAttribute("value", String()) : String();
 
@@ -470,13 +477,23 @@ void WidgetDropDown::OnChildRemove(Element* element)
 void WidgetDropDown::AttachScrollEvent()
 {
 	if (ElementDocument* document = parent_element->GetOwnerDocument())
+	{
 		document->AddEventListener(EventId::Scroll, this, true);
+		scroll_document = document->Element::GetObserverPtr();
+	}
 }
 
 void WidgetDropDown::DetachScrollEvent()
 {
-	if (ElementDocument* document = parent_element->GetOwnerDocument())
+	if (Element* document = scroll_document.get())
 		document->RemoveEventListener(EventId::Scroll, this, true);
+	scroll_document.reset();
+}
+
+void WidgetDropDown::OnDetach(Element* element)
+{
+	if (element == scroll_document.get())
+		scroll_document.reset();
 }
 
 void WidgetDropDown::ProcessEvent(Event& event)

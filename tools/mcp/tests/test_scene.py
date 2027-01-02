@@ -280,6 +280,54 @@ async def test_set_properties_atomic(ed: Editor):
     ed.check_eq(await value(ed, sid, a, "transform", "position"), [1, 0, 0])
     ed.check_eq(await value(ed, sid, b, "transform", "position"), [2, 0, 0], "rejection leaves all targets unchanged")
 
+    # a value given back as it was read is no change: no undo step, and the answer says so
+    volume = await create(ed, sid, "Volume")
+    await ed.call("add_component", scene=sid, entity=volume, component="voxelvolume")
+    steps = len((await ed.call("get_undo_history", scene=sid, scope="scene"))["entries"])
+    slots = {"materialSlots": await value(ed, sid, volume, "voxelvolume", "materialSlots")}
+    given = await ed.call_raw("set_properties", {"scene": sid, "entity": volume, "values": {"voxelvolume": slots}})
+    ed.check(not given.is_error and "(no change, no undo step)" in given.text, given.text)
+    ed.check_eq(len((await ed.call("get_undo_history", scene=sid, scope="scene"))["entries"]), steps, "nothing to undo")
+    mixed = {"voxelvolume": {**slots, "enabled": False}}
+    given = await ed.call_raw("set_properties", {"scene": sid, "entity": volume, "values": mixed})
+    ed.check(not given.is_error and "(one undo step)" in given.text, given.text)
+    ed.check_eq(given.structured["values"], mixed, "the values given, changed or not")
+    ed.check_eq(len((await ed.call("get_undo_history", scene=sid, scope="scene"))["entries"]), steps + 1, "one step")
+    await ed.call("undo", scene=sid)
+    ed.check_eq(await value(ed, sid, volume, "voxelvolume", "enabled"), True)
+    # also what only the editor or a tool of its own sets. Another value of it refuses the whole call
+    steps = lambda: ed.call("get_undo_history", scene=sid, scope="scene")
+    spin = (await ed.call("create_script", kind="lua", name="AsReadProbe", content="return { properties = {} }\n"))["path"]
+    for component, prop, other in (("sprite", "frameName", "no such frame"), ("script", "scripts", [{"path": "x.lua"}]),
+                                   ("tilemaplayer", "valueTable", [{"name": "x"}])):
+        owner = await create(ed, sid, component, position=[1, 0, 0])
+        if component == "script":
+            await ed.call("attach_script", scene=sid, entity=owner, path=spin)
+        else:
+            await ed.call("add_component", scene=sid, entity=owner, component=component)
+        read = {prop: await value(ed, sid, owner, component, prop)}
+        before = (await steps())["entries"]
+        given = await ed.call_raw("set_properties", {"scene": sid, "entity": owner, "values": {component: read}})
+        ed.check(not given.is_error and "(no change, no undo step)" in given.text, f"{component} {read}: {given.text[:300]}")
+        await ed.check_error("set_properties", scene=sid, entity=owner, values={"transform": {"position": [5, 5, 5]}, component: {prop: other}})
+        ed.check_eq(await value(ed, sid, owner, "transform", "position"), [1, 0, 0], f"{component}.{prop} refuses the whole call")
+        ed.check_eq((await steps())["entries"], before, "no undo step")
+        await ed.call("set_properties", scene=sid, entity=owner, values={"transform": {"position": [5, 5, 5]}, component: read})
+        ed.check_eq(await value(ed, sid, owner, "transform", "position"), [5, 5, 5], f"{component}.{prop} as read beside a change")
+        ed.check_eq(len((await steps())["entries"]), len(before) + 1, "one undo step")
+        ed.check_eq(await value(ed, sid, owner, component, prop), read[prop])
+    # what the running editor computes may change after the read: a whole component given back is refused with
+    # the names of those values, and nothing of the call is set
+    owner = await create(ed, sid, "Pixels", "camera")
+    await ed.call("add_component", scene=sid, entity=owner, component="pixelperfectcamera")
+    read = (await ed.call("get_entity", scene=sid, entity=owner, components=["pixelperfectcamera"]))["components"]["pixelperfectcamera"]
+    before = (await steps())["entries"]
+    refused = await ed.call_raw("set_properties", {"scene": sid, "entity": owner, "values": {"transform": {"position": [5, 5, 5]}, "pixelperfectcamera": read}})
+    ed.check(refused.is_error and "pixelRatio" in refused.text and "baseWidth" in refused.text and "the editor computes them" in refused.text,
+             refused.text[:400])
+    ed.check((await value(ed, sid, owner, "transform", "position")) != [5, 5, 5], "nothing of the call is set")
+    ed.check_eq((await steps())["entries"], before, "no undo step")
+
 
 async def test_components(ed: Editor):
     sid = await scene(ed, "ComponentClipboard")
@@ -512,7 +560,7 @@ async def test_rotation_one_convention(ed: Editor):
 
     await ed.call("save_scene", scene=sid)
     text = (ed.project / "scenes/OldTurn.scene").read_text(encoding="utf-8")
-    ed.check(text.startswith("formatVersion: 13\n"), f"saved in format 13: {text[:40]}")
+    ed.check(text.startswith("formatVersion: 14\n"), f"saved in format 14: {text[:40]}")
     saved = yaml.safe_load(text)["entities"][0]["components"]
     ed.check(near(saved["transform"]["rotation"], TURN_NAMED), f"saved by name: {saved['transform']}")
     ed.check("            rotation: {x: 0.1215465, y: -0.8648481, z: -0.0677909, w: 0.4823573}\n" in text,
@@ -521,7 +569,7 @@ async def test_rotation_one_convention(ed: Editor):
     # E1211: a Rotate Tracks' values read in the file's order too. A whole list in the tools' [x, y, z, w]
     # stores what the keys set one by one store (red before: identities); its tangents (derivatives)
     # keep each component, a zero or non-unit one too; what the tools wrote comes back the same after
-    # a save in format 13 and a load
+    # a save in the current format and a load
     keys = [as_named(v) for v in await value(ed, sid, "Track", "rotatetracks", "values")]
     ed.check(near(keys[0], TURN_NAMED) and near(keys[1], IDENTITY_NAMED), f"the track's [w, x, y, z] read in that order: {keys}")
     await ed.call("set_properties", scene=sid, entity="Track", values={"rotatetracks": {"values[0]": YAW, "values[1]": TURN}})

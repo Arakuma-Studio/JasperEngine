@@ -96,6 +96,7 @@ void RmlTextInputHandler::OnActivate(Rml::TextInputContext* inputContext){
     this->inputContext = inputContext;
     activeHandler = this;
     keyboardPending = true;
+    caretArea = Rect(0, 0, 0, 0);
     // a field took the keyboard from the one that blurred: it stays open (R5)
     hidePending = false;
 }
@@ -217,9 +218,25 @@ void RmlTextInputHandler::setCaret(Rml::Vector2f position, float lineHeight){
         return;
 
     Rect area(position.x, position.y, 1.0f, lineHeight);
+    caretArea = area;
     if (canvasMapper)
         area = canvasMapper(area);
     Engine::setTextInputArea(area);
+}
+
+bool RmlTextInputHandler::getFieldArea(Rect& field, Rect& caret) const{
+    Rml::Element* element = (inputContext && context) ? context->GetFocusElement() : nullptr;
+    if (!element)
+        return false;
+    const Rml::Vector2f position = element->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const Rml::Vector2f size = element->GetBox().GetSize(Rml::BoxArea::Border);
+    const Rect box(position.x, position.y, size.x, size.y);
+    // a caret scrolled out of the field's box is not where the text shows
+    const bool caretInside = caretArea.getHeight() > 0.0f && caretArea.getY() + caretArea.getHeight() > box.getY() &&
+                             caretArea.getY() < box.getY() + box.getHeight();
+    field = canvasMapper ? canvasMapper(box) : box;
+    caret = caretInside ? (canvasMapper ? canvasMapper(caretArea) : caretArea) : field;
+    return true;
 }
 
 bool RmlTextInputHandler::setComposition(const std::string& utf8, int cursor){

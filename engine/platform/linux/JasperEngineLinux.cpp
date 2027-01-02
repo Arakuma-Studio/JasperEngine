@@ -37,6 +37,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 using namespace jasperengine;
 
@@ -53,6 +54,10 @@ bool glxContextError = false;
 #endif
 
 GamepadLinux gamepads;
+constexpr int FREE_FINGER = -1;
+// the server's touch of each finger number the game has: the server counts its touches up for ever,
+// the game gets the lowest free number
+std::vector<int> fingers;
 LinuxInputRouter inputRouter;
 // Engine.targetFrameRate without vsync (Engine::getFramePacing().limiterFps)
 FrameLimiter frameLimiter;
@@ -279,6 +284,25 @@ void endFrame() {
 
 #endif
 
+void handleTouch(X11Pen::TouchPhase phase, int id, float x, float y) {
+    auto slot = std::find(fingers.begin(), fingers.end(), id);
+    if (phase == X11Pen::TouchPhase::Begin && slot == fingers.end()) {
+        slot = std::find(fingers.begin(), fingers.end(), FREE_FINGER);
+        if (slot == fingers.end()) slot = fingers.insert(fingers.end(), FREE_FINGER);
+        *slot = id;
+    }
+    if (slot == fingers.end()) return;
+    const int finger = static_cast<int>(slot - fingers.begin());
+    switch (phase) {
+        case X11Pen::TouchPhase::Begin: Engine::systemTouchStart(finger, x, y); break;
+        case X11Pen::TouchPhase::Move: Engine::systemTouchMove(finger, x, y); break;
+        case X11Pen::TouchPhase::End:
+            *slot = FREE_FINGER;
+            Engine::systemTouchEnd(finger, x, y);
+            break;
+    }
+}
+
 void processEvents() {
     Display* display = WindowLinux::display();
     while (XPending(display)) {
@@ -317,6 +341,8 @@ void processEvents() {
                 // the window loses focus so it can never be trapped.
                 WindowLinux::releasePointerGrab();
                 inputRouter.setFocus(false);
+                // the engine cancels the fingers: what they still do on the glass is not the game's
+                fingers.clear();
                 // held keys and buttons come up, so none stays pressed (a grab's too: its
                 // key ups go to the window manager)
                 Engine::systemFocusChanged(false);
@@ -417,6 +443,7 @@ int JasperEngineLinux::init(int argc, char **argv) {
         // the window asked to be shown counts as shown until the server says otherwise
         visibility.attach(WindowLinux::display(), WindowLinux::handle(), true);
         inputRouter.openInputMethod(WindowLinux::display(), WindowLinux::handle());
+        if (platform.linuxTouch) X11Pen::setTouchHandler(handleTouch);
         X11Pen::start(WindowLinux::display(), WindowLinux::handle());
     }
 
@@ -488,6 +515,7 @@ int JasperEngineLinux::init(int argc, char **argv) {
         frameLimiter.wait(Engine::getFramePacing().limiterFps);
     }
 
+    Engine::systemProcessEnding();
     Engine::systemViewDestroyed();
     Engine::systemShutdown();
 

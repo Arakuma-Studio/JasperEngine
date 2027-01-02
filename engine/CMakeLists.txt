@@ -258,6 +258,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     list(APPEND JASPERENGINE_APP_DEFINITIONS "JASPERENGINE_WINDOW_RESIZABLE=${JASPERENGINE_WINDOW_RESIZABLE_VALUE}")
     list(APPEND JASPERENGINE_APP_DEFINITIONS "JASPERENGINE_WINDOW_TITLE=\"${JASPERENGINE_WINDOW_TITLE}\"")
     list(APPEND JASPERENGINE_APP_DEFINITIONS "JASPERENGINE_STORAGE_ID=\"${JASPERENGINE_STORAGE_ID}\"")
+    # Names the web game's earlier builds may have saved under, with commas (an editor export sets it)
+    if(DEFINED JASPERENGINE_OLDER_STORAGE_IDS AND NOT JASPERENGINE_OLDER_STORAGE_IDS STREQUAL "")
+        list(APPEND JASPERENGINE_APP_DEFINITIONS "JASPERENGINE_OLDER_STORAGE_IDS=\"${JASPERENGINE_OLDER_STORAGE_IDS}\"")
+    endif()
     # Only an editor export sets it: desktop builds then save per user
     # (~/.local/share/<id>, %APPDATA%\<id>, ~/Library/Application Support/<id>) instead of in
     # the working directory
@@ -1106,6 +1110,9 @@ if(JASPERENGINE_PHYSICS_3D)
     include_directories(SYSTEM libs/joltphysics)
     # Otherwise Jolt defines _HAS_EXCEPTIONS=0 PUBLIC, which breaks try/catch on MSVC
     set(CPP_EXCEPTIONS_ENABLED ON)
+    # The same scene and inputs end the same on every processor (docs/mcp/guide/physics.md, "Other devices"):
+    # Jolt's own maths for it, and no fused multiply-adds (below), which arm64 compilers make by default
+    set(CROSS_PLATFORM_DETERMINISTIC ON)
 endif()
 
 # Convex decomposition of Physics Placement (V-HACD, engine/libs/vhacd): the editor's, on desktop.
@@ -1264,6 +1271,9 @@ foreach(lib IN LISTS JASPERENGINE_PHYSICS_LIBS)
 endforeach()
 if(JASPERENGINE_PHYSICS_3D)
     jasperengine_vendored_unity_build(joltphysics)
+    if(NOT MSVC)
+        target_compile_options(joltphysics PRIVATE -ffp-contract=off)
+    endif()
 endif()
 add_subdirectory(libs/harfbuzz)
 add_subdirectory(libs/sheenbidi)
@@ -1617,11 +1627,13 @@ set(JASPERENGINE_SRCS
     core/input/InputScriptsOff.cpp
     core/Log.cpp
     core/device/Device.cpp
+    core/device/DeviceRules.cpp
     core/device/DeviceSettings.cpp
     core/device/GpuQuirks.cpp
     core/device/GpuQuirksData.cpp
     core/device/GpuTierDatabase.cpp
     core/device/GpuTiersData.cpp
+    core/device/PlatformDefaults.cpp
     core/device/QualityResolver.cpp
     core/diag/AnrReport.cpp
     core/diag/CrashHandler.cpp
@@ -2070,6 +2082,7 @@ set(JASPERENGINE_SRCS
     core/render/ObjectRender.cpp
     core/render/RenderCost.cpp
     core/render/ShaderBinaryCache.cpp
+    core/render/ShaderStageCompiler.cpp
     core/render/ShaderRender.cpp
     core/render/SSRProbeSlots.cpp
     core/render/SystemRender.cpp
@@ -2301,6 +2314,7 @@ set(JASPERENGINE_SRCS
     core/memory/ObjectPool.cpp
     core/memory/RangeAllocator.cpp
     core/memory/ScratchScope.cpp
+    core/thread/GameCallbacks.cpp
     core/thread/MainThreadQueue.cpp
     core/thread/ResourceProgress.cpp
     core/thread/ThreadUtil.cpp
@@ -2343,6 +2357,7 @@ set(JASPERENGINE_SRCS
     core/util/UniqueToken.cpp
     core/util/WaterExclusion.cpp
     core/util/WaterWakeMap.cpp
+    core/util/WaterWaves.cpp
     core/util/XMLUtils.cpp
 )
 
@@ -2577,6 +2592,7 @@ set(RENDER_SOKOL_SRC
     renders/sokol/SokolShader.cpp
     renders/sokol/SokolCmdQueue.cpp
     renders/sokol/SokolFramebuffer.cpp
+    renders/sokol/SokolDrawCoverage.cpp
     renders/sokol/SokolPassPreview.cpp
     renders/sokol/SokolPassRecorder.cpp
     renders/sokol/SokolTraceHub.cpp
@@ -2646,11 +2662,14 @@ if(JASPERENGINE_TESTS)
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_TEST_CLOCKS)
     set_property(SOURCE core/pool/AnimationClipPool.cpp core/animation/ModelSubClips.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_ANIM_TEST_HOOKS)
+    # the editor's QualityTargetScope (device/QualityResolver.h)
+    set_property(SOURCE core/device/Device.cpp core/device/QualityResolver.cpp
+        APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_QUALITY_TARGET)
     # the editor's Draw Modes (render/ViewDrawMode.h), which the GPU suites draw: on the sources that
     # draw them and the compiler that builds the material channel modes' variant (the headers
     # declare the same whatever the define)
-    set_property(SOURCE core/subsystem/RenderSystem.cpp core/subsystem/RenderSystemBatch.cpp core/subsystem/RenderSystemBakedLighting.cpp renders/sokol/SokolObject.cpp
-                        core/shader/ShaderVariantCompiler.cpp
+    set_property(SOURCE core/subsystem/RenderSystem.cpp core/subsystem/RenderSystemBatch.cpp core/subsystem/RenderSystemBakedLighting.cpp core/subsystem/RenderSystemShadows.cpp renders/sokol/SokolObject.cpp
+                        core/shader/ShaderVariantCompiler.cpp renders/sokol/SokolDrawCoverage.cpp renders/sokol/SokolSystem.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_VIEW_DRAW_MODES)
     set_property(SOURCE core/debug/RemoteConsole.cpp core/diag/HangStackCapture.cpp core/diag/UserReport.cpp
                         core/io/AssetIOService.cpp core/io/AtomicFile.cpp core/io/watch/FileWatchService.cpp
@@ -2679,6 +2698,19 @@ list(FILTER JASPERENGINE_UNITY_SKIP INCLUDE REGEX "core/htmlui/")
 jasperengine_skip_unity_build(
     REASON "the HTML UI subsystem: per-file helper sets with the same names"
     SOURCES ${JASPERENGINE_UNITY_SKIP})
+# Physics: what the engine computes between a scene and Jolt or Box2D (characters, wheels, water, joints)
+# is the same on every processor only without fused multiply-adds, as in the two libraries
+set(JASPERENGINE_PHYSICS_SRCS ${JASPERENGINE_SRCS})
+list(FILTER JASPERENGINE_PHYSICS_SRCS INCLUDE REGEX
+    "^core/(object/)?physics/|^core/subsystem/(CharacterController|FoliagePhysics|PhysicsSystem|VehicleSystem|VoxelSystemPhysics|WaterSystem)|^core/util/WaterWaves[.]")
+if(MSVC)
+    set_source_files_properties(${JASPERENGINE_PHYSICS_SRCS} PROPERTIES COMPILE_OPTIONS "/fp:precise")
+else()
+    set_source_files_properties(${JASPERENGINE_PHYSICS_SRCS} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+jasperengine_skip_unity_build(
+    REASON "the physics sources: no floating-point contraction, per unit"
+    SOURCES ${JASPERENGINE_PHYSICS_SRCS})
 # Triangle picking (core/picking/, S26): every SIMD path of the BVH slab test does the same
 # arithmetic, which needs the compiler not to fuse a multiply and an add (arm64 GCC and Clang do
 # by default); its own units, since a unity batch would apply that to its neighbours too
@@ -2774,6 +2806,7 @@ jasperengine_skip_unity_build(
         core/subsystem/SplineSystem.cpp
         core/util/PostColorLut.cpp
         core/util/SubscriptionOwnerIndex.cpp
+        renders/sokol/SokolDrawCoverage.cpp
         renders/sokol/SokolPassPreview.cpp
         renders/sokol/SokolPassRecorder.cpp)
 jasperengine_target_unity_build(jasperengine)

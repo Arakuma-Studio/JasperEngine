@@ -828,7 +828,8 @@ TEST(AndroidMinSdk, AStoredLevelBelowTheFloorLoadsUnchangedAndBuildsAtTheFloor) 
     EXPECT_EQ(androidnative::Configure().minSdk, 24u);
     TestTempDir dir("android-min-sdk");
     fs::create_directories(dir / "old" / "assets");
-    std::ofstream(dir / "old" / "project.yaml") << "name: Old\nassetsDir: assets\nandroid:\n  minSdk: 21\n  targetSdk: 30\n";
+    // (a Save Location, whose reminder would be a desktop build's own warning)
+    std::ofstream(dir / "old" / "project.yaml") << "name: Old\nassetsDir: assets\nsaveLocation: user_folder\nandroid:\n  minSdk: 21\n  targetSdk: 30\n";
     Project project;
     project.setSkipProjectLock(true);
     ASSERT_TRUE(project.loadProject(dir / "old", false));
@@ -879,6 +880,29 @@ TEST(AndroidMinSdk, AStoredLevelBelowTheFloorLoadsUnchangedAndBuildsAtTheFloor) 
     ASSERT_TRUE(snapshot) << error;
     EXPECT_EQ(snapshot->settings().getAndroidProjectSettings().minSdk, 21u);
     EXPECT_EQ(project.settings().getAndroidProjectSettings().minSdk, 26u);
+}
+
+// Project Settings > UI > Keyboard Avoidance: a project from before it plays as it did; a choice, either one, is saved
+// (what its phone build says until then: ScreenShapes.APhonesBuildTellsOfACoveredFieldUntilTheProjectChooses)
+TEST(KeyboardAvoidanceExport, AProjectFromBeforeItStoresOnlyAChoice) {
+    TestTempDir dir("keyboard-avoidance");
+    fs::create_directories(dir / "old" / "assets");
+    std::ofstream(dir / "old" / "project.yaml") << "name: Old\nassetsDir: assets\n";
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "old", false));
+    EXPECT_FALSE(project.settings().isUIKeyboardAvoidance());
+    EXPECT_FALSE(Stream::encodeProject(&project)["uiKeyboardAvoidance"].IsDefined()) << "nothing written for it";
+
+    const SettingRow* row = SettingsRegistry::get().find("ui.keyboard_avoidance");
+    ASSERT_NE(row, nullptr);
+    SettingsContext ctx;
+    ctx.projectPtr = &project;
+    std::string error;
+    ASSERT_TRUE(row->set(ctx, mcp::Json(false), true, error)) << error;
+    EXPECT_FALSE(Stream::encodeProject(&project)["uiKeyboardAvoidance"].as<bool>(true));
+    ASSERT_TRUE(row->set(ctx, mcp::Json(true), true, error)) << error;
+    EXPECT_TRUE(Stream::encodeProject(&project)["uiKeyboardAvoidance"].as<bool>(false));
 }
 
 // what Google Play refuses, said by a release build (red before: both built without a word): a target
@@ -1187,6 +1211,19 @@ TEST(BuildMethod, AndroidReasonsTakeTheirRoute) {
     EXPECT_EQ(androidChoice(*project).androidRoute, AndroidRoute::Repack);
     // the other platforms have no route
     EXPECT_EQ(Exporter::chooseBuildMethod(project.get(), linuxConfig(), nullptr).androidRoute, AndroidRoute::None);
+
+    // a Build Profile's own dependency needs Gradle too (red before: the project's settings chose, and the build
+    // was a prebuilt one without the dependency)
+    fs::remove(dir / "plugins/native/cpp/Steam.cpp");
+    project->settings().setScriptDirs({});
+    const std::shared_ptr<Project> profile = Project::makeSettingsSnapshot(*project);
+    profile->settings().getAndroidProjectSettings().gradleDependencies = {"com.example:ads:1.0"};
+    EXPECT_EQ(androidChoice(*project).method, BuildMethod::Prebuilt);
+    choice = Exporter::chooseBuildMethod(project.get(), configFor(BuildPlatform::Android), nullptr, profile.get());
+    EXPECT_EQ(choice.method, BuildMethod::Compile);
+    EXPECT_EQ(choice.androidRoute, AndroidRoute::Template);
+    TestTempDir::write(dir / "plugins/native/cpp/Steam.cpp", "int steam;\n");
+    project->settings().setScriptDirs({dir / "scripts"});
 
     // the template route: whatever needs Gradle, with or without C++ beside it
     const std::pair<const char*, const char*> files[] = {

@@ -22,6 +22,7 @@
 #include "Log.h"
 #include "Scene.h"
 #include "component/CameraComponent.h"
+#include "htmlui/HtmlUI.h"
 #include "htmlui/HtmlUIContext.h"
 #include "htmlui/HtmlUIDependencies.h"
 #include "htmlui/RmlKeyMap.h"
@@ -70,6 +71,7 @@ namespace jasperengine{
         std::unordered_map<Entity, std::unique_ptr<Framebuffer>> targets;
         // pointers whose down a texture document took: touch pointer ids, mouse buttons as -1 - button
         std::unordered_map<int, Entity> captured;
+        std::unordered_map<int, Vector2> touchPresses;   // where each finger went down, on the canvas
         Entity focus = NULL_ENTITY;                 // document that took the last pointer-down
 
         Framebuffer* targetFor(Entity entity){
@@ -78,6 +80,21 @@ namespace jasperengine{
                 target.reset(new Framebuffer());
             return target.get();
         }
+
+        // its entry while it has one. What goes over the documents and calls RmlUi goes by entity: a listener may
+        // load, replace or remove a texture document
+        HtmlUITextureDocument* find(Entity entity){
+            auto it = entries.find(entity);
+            return it != entries.end() ? &it->second : nullptr;
+        }
+        std::vector<Entity> entities() const{
+            std::vector<Entity> list;
+            list.reserve(entries.size());
+            for (const auto& pair : entries)
+                list.push_back(pair.first);
+            return list;
+        }
+        std::vector<Entity> updating;   // textureUpdate's list, kept for the next frame
 
         void forget(Entity entity){
             for (auto it = captured.begin(); it != captured.end();){
@@ -263,10 +280,18 @@ void UIDocumentSystem::textureRemoveEntity(Entity entity){
     auto it = textureState->entries.find(entity);
     if (it == textureState->entries.end())
         return;
-    HtmlUITextureDocument& entry = it->second;
+    // a script may remove it in one of its context's events: what RmlUi and the input dispatch go on with then
+    // stays, out of the map, until RmlUi is done (HtmlUI::destroyWhenIdle)
+    const bool running = HtmlUI::isRunning();
 
     // unloaded documents are destroyed by the next update: now, while their data models exist
-    entry.context->update();
+    if (!running)
+        it->second.context->update();
+    using Entries = std::unordered_map<Entity, HtmlUITextureDocument>;
+    auto removed = std::make_shared<Entries::node_type>(textureState->entries.extract(entity));
+    if (removed->empty())
+        return;
+    HtmlUITextureDocument& entry = removed->mapped();
     // the RmlUi side of what lives in this context goes before it
     Rml::Context* rmlContext = entry.context->getRmlContext();
     const UIDocumentComponent* component = scene->findComponent<UIDocumentComponent>(entity);
@@ -274,39 +299,43 @@ void UIDocumentSystem::textureRemoveEntity(Entity entity){
     if (scriptState){
         for (auto& pair : scriptState->models){
             if (pair.second->context == rmlContext){
-                pair.second->detach();
+                pair.second->detach(true);
                 // a document that switched to SCREEN takes its models along
                 if (toScreen && getContext())
                     pair.second->attach(getContext()->getRmlContext());
             }
         }
+        for (auto& record : scriptState->removedDuringEvents){
+            if (record->context == rmlContext)
+                record->detach(true);
+        }
     }
     HtmlUIElementRegistry::freeContext(rmlContext);
-    HtmlUIFileLog::forgetRenderer(&entry.context->getRenderer());
     contextScenes().erase(rmlContext);
 
     // the target object stays (consumers may still point at it), its GPU texture goes
     if (entry.target)
         entry.target->destroy();
-    entry.context.reset();
     textureState->forget(entity);
-    textureState->entries.erase(it);
+    HtmlUI::destroyWhenIdle([removed](){
+        std::unique_ptr<HtmlUIContext>& context = removed->mapped().context;
+        HtmlUIFileLog::forgetRenderer(&context->getRenderer());
+        context.reset();
+    });
 }
 
 void UIDocumentSystem::textureDestroyAll(){
     if (!textureState)
         return;
 
-    std::vector<Entity> entities;
-    for (const auto& pair : textureState->entries){
-        entities.push_back(pair.first);
-    }
-    for (Entity entity : entities){
+    for (Entity entity : textureState->entities()){
+        HtmlUITextureDocument* entry = textureState->find(entity);
         auto doc = documents.find(entity);
-        if (doc != documents.end()){
-            HtmlUIElementRegistry::freeDocument(doc->second);
-            textureState->entries[entity].context->unloadDocument(doc->second);
+        if (entry && doc != documents.end()){
+            Rml::ElementDocument* document = doc->second;
             documents.erase(doc);
+            HtmlUIElementRegistry::freeDocument(document);
+            entry->context->unloadDocument(document);
         }
         textureRemoveEntity(entity);
     }
@@ -333,11 +362,19 @@ void UIDocumentSystem::textureUpdate(){
     if (!textureState)
         return;
 
-    for (auto& pair : textureState->entries){
-        HtmlUITextureDocument& entry = pair.second;
+    // (taken: a listener that loads a document comes here again)
+    std::vector<Entity> updating = std::move(textureState->updating);
+    updating.clear();
+    for (const auto& pair : textureState->entries)
+        updating.push_back(pair.first);
+    for (Entity entity : updating){
+        HtmlUITextureDocument* found = textureState->find(entity);
+        if (!found)
+            continue;
+        HtmlUITextureDocument& entry = *found;
 
         // size and ratio follow the component without a reload
-        if (const UIDocumentComponent* document = scene->findComponent<UIDocumentComponent>(pair.first)){
+        if (const UIDocumentComponent* document = scene->findComponent<UIDocumentComponent>(entity)){
             int width, height;
             float ratio;
             textureSize(*document, width, height, ratio);
@@ -353,6 +390,7 @@ void UIDocumentSystem::textureUpdate(){
         entry.context->getTextInputHandler().flushKeyboard();
         entry.context->update();
     }
+    textureState->updating = std::move(updating);
 }
 
 void UIDocumentSystem::textureRenderOffscreen(){
@@ -499,10 +537,11 @@ void UIDocumentSystem::textureMouseLeave(){
     if (!textureState)
         return;
 
-    for (auto& pair : textureState->entries){
-        if (pair.second.hovered){
-            pair.second.context->processMouseLeave();
-            pair.second.hovered = false;
+    for (Entity entity : textureState->entities()){
+        HtmlUITextureDocument* entry = textureState->find(entity);
+        if (entry && entry->hovered){
+            entry->context->processMouseLeave();
+            entry->hovered = false;
         }
     }
 }
@@ -512,14 +551,18 @@ void UIDocumentSystem::textureCancelAll(){
         return;
 
     // ui-multitouch D6: every finger and the mouse of every texture document end without a click
-    for (auto& pair : textureState->entries){
-        HtmlUIContext& context = *pair.second.context;
+    for (Entity entity : textureState->entities()){
+        HtmlUITextureDocument* entry = textureState->find(entity);
+        if (!entry)
+            continue;
+        HtmlUIContext& context = *entry->context;
         const std::vector<int> touches = context.getTouches();
         for (int pointer : touches)
             context.processTouchCancel(pointer);
         context.processMouseCancel();
     }
     textureState->captured.clear();
+    textureState->touchPresses.clear();
 }
 
 bool UIDocumentSystem::dispatchWorldPointer(int pointer, int button, float canvasX, float canvasY, int mods, PointerPhase phase, bool touch, bool covered){
@@ -531,6 +574,21 @@ bool UIDocumentSystem::dispatchWorldPointer(int pointer, int button, float canva
     const int rmlButton = touch ? 0 : textureToRmlButton(button);
     if (!touch && (phase == PointerPhase::DOWN || phase == PointerPhase::UP) && rmlButton < 0)
         return false;
+
+    // the Drag Threshold is a way on the glass: how far that is in the document changes with the surface's distance and
+    // tilt, so it is measured on the canvas, and the context hears "not yet" or "far enough" (0: its own distances)
+    float touchSlop = 0.0f;
+    if (touch){
+        const Vector2 point(canvasX, canvasY);
+        if (phase == PointerPhase::DOWN)
+            state.touchPresses[pointer] = point;
+        const float dragDistance = Engine::getTouchDragDistance();
+        const auto press = state.touchPresses.find(pointer);
+        if (dragDistance > 0.0f && press != state.touchPresses.end())
+            touchSlop = point.squaredDistance(press->second) < dragDistance * dragDistance ? 1e9f : 1e-3f;
+        if (press != state.touchPresses.end() && (phase == PointerPhase::UP || phase == PointerPhase::CANCEL))
+            state.touchPresses.erase(press);
+    }
 
     // the ray of the scene camera through the canvas point
     Ray ray;
@@ -549,11 +607,12 @@ bool UIDocumentSystem::dispatchWorldPointer(int pointer, int button, float canva
 
     // sends the event; true when the document consumed it (§3.6.2 rules: the hovered element
     // blocks, a release after a taken press is taken)
-    auto send = [&](HtmlUITextureDocument& entry, Vector2 uv) -> bool {
+    auto send = [&](Entity entity, HtmlUITextureDocument& entry, Vector2 uv) -> bool {
         HtmlUIContext& context = *entry.context;
         const Rml::Vector2f point = toDocument(entry, uv);
         bool consumed = false;
         if (touch){
+            context.setTouchSlop(touchSlop);
             switch (phase){
                 case PointerPhase::DOWN: consumed = context.processTouchStart(pointer, point, rmlMods); break;
                 case PointerPhase::MOVE: consumed = context.processTouchMove(pointer, point, rmlMods); break;
@@ -565,6 +624,9 @@ bool UIDocumentSystem::dispatchWorldPointer(int pointer, int button, float canva
             context.processMouseCancel();
         }else{
             consumed = context.processMouseMove(point, rmlMods);
+            // (a listener of the move may have removed the document: no press for it)
+            if (state.find(entity) != &entry)
+                return consumed;
             if (phase == PointerPhase::DOWN){
                 consumed = context.processMouseButtonDown(rmlButton, rmlMods);
             }else if (phase == PointerPhase::UP){
@@ -590,6 +652,7 @@ bool UIDocumentSystem::dispatchWorldPointer(int pointer, int button, float canva
     }
     if (capturedIt != state.captured.end()){
         const Entity entity = capturedIt->second;
+        const int capturedKey = capturedIt->first;
         auto entryIt = state.entries.find(entity);
         if (entryIt == state.entries.end() || documents.find(entity) == documents.end()){
             state.captured.erase(capturedIt);
@@ -607,16 +670,20 @@ bool UIDocumentSystem::dispatchWorldPointer(int pointer, int button, float canva
         uv = Vector2(std::min(std::max(uv.x, 0.0f), 1.0f), std::min(std::max(uv.y, 0.0f), 1.0f));
         entry.lastUV = uv;
 
-        send(entry, uv);
+        send(entity, entry, uv);
+        // (by key: a listener that unloaded the document already took it out)
         if (phase == PointerPhase::UP || phase == PointerPhase::CANCEL)
-            state.captured.erase(capturedIt);
+            state.captured.erase(capturedKey);
         return true;
     }
     if (phase == PointerPhase::CANCEL){
         // a pointer nobody captured: drop a touch a document may still track
-        for (auto& pair : state.entries){
-            if (touch && pair.second.context->hasTouch(pointer))
-                pair.second.context->processTouchCancel(pointer);
+        if (!touch)
+            return false;
+        for (Entity entity : state.entities()){
+            HtmlUITextureDocument* entry = state.find(entity);
+            if (entry && entry->context->hasTouch(pointer))
+                entry->context->processTouchCancel(pointer);
         }
         return false;
     }
@@ -645,10 +712,13 @@ bool UIDocumentSystem::dispatchWorldPointer(int pointer, int button, float canva
     Entity receiver = NULL_ENTITY;
     std::vector<Entity> reached;
     for (Candidate& candidate : candidates){
+        // (a listener of a nearer document may have removed this one)
+        if (state.find(candidate.entity) != candidate.entry)
+            continue;
         const Vector2 uv(std::min(std::max(candidate.hit.uv.x, 0.0f), 1.0f), std::min(std::max(candidate.hit.uv.y, 0.0f), 1.0f));
         candidate.entry->lastUV = uv;
         reached.push_back(candidate.entity);
-        if (send(*candidate.entry, uv)){
+        if (send(candidate.entity, *candidate.entry, uv)){
             receiver = candidate.entity;
             break;
         }
@@ -658,21 +728,28 @@ bool UIDocumentSystem::dispatchWorldPointer(int pointer, int button, float canva
     }
 
     // documents the pointer left
-    for (auto& pair : state.entries){
-        if (pair.second.hovered && std::find(reached.begin(), reached.end(), pair.first) == reached.end()){
-            pair.second.context->processMouseLeave();
-            pair.second.hovered = false;
+    std::vector<Entity> left;
+    for (const auto& pair : state.entries){
+        if (pair.second.hovered && std::find(reached.begin(), reached.end(), pair.first) == reached.end())
+            left.push_back(pair.first);
+    }
+    for (Entity entity : left){
+        if (HtmlUITextureDocument* entry = state.find(entity)){
+            entry->context->processMouseLeave();
+            entry->hovered = false;
         }
     }
 
     if (phase == PointerPhase::DOWN){
         // keys follow the last press: this document, or (none consumed) the game
-        state.focus = receiver;
-        if (receiver != NULL_ENTITY){
+        // (a listener of the press may have removed it: the press is taken, and nobody's from here on)
+        HtmlUITextureDocument* entry = state.find(receiver);
+        state.focus = entry ? receiver : NULL_ENTITY;
+        if (entry){
             state.captured[key] = receiver;
             // a press on a text field (re)opens the virtual keyboard
             if (hasFocusedTextInput())
-                state.entries[receiver].context->getTextInputHandler().requestKeyboard();
+                entry->context->getTextInputHandler().requestKeyboard();
         }
     }
 

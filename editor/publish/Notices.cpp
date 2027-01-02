@@ -4,12 +4,12 @@
 #include "Notices.h"
 
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 #include "util/FileUtils.h"
 
 #include "json.hpp"
 
 #include <algorithm>
-#include <fstream>
 #include <regex>
 
 using namespace jasperengine;
@@ -19,10 +19,7 @@ namespace fs = std::filesystem;
 namespace {
 
     bool readText(const fs::path& path, std::string& out) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        out.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        return true;
+        return SharedFileReader::readAll(path, out);
     }
 
 }

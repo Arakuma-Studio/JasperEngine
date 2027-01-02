@@ -16,7 +16,9 @@
 #include "window/PlayInput.h"
 #include "util/DoubleClicks.h"
 #include "util/PointerGestures.h"
+#include "picking/PickCache.h"
 #include "Log.h"
+#include "jobs/JobSystem.h"
 #include "Platform.h"
 
 #include "window/EditorModal.h"
@@ -28,6 +30,7 @@
 #include "profiler/Profile.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstdio>
 #include <chrono>
@@ -310,6 +313,25 @@ bool EditorFrame::run(EditorFrameState& state){
         loadtiming::onFramePresented();
     }
     renderer->purgeTextures();
+    // an idle editor runs no engine frame: the picking trees of deleted meshes go here
+    PickCache::get().collectDue();
+#if defined(__linux__) && defined(__GLIBC__)
+    // never in Play (paused or not) nor while it is recorded: a game's frame could wait for the heap
+    const bool gameRuns = playSessionActive || app->isRecording() || gametests::TestRun::get().running();
+    // ended looks at the heap; the job may outlive this object
+    static std::atomic<uint64_t> heapLooks{0};
+    if (jobs::hasSystem() && idleHeapTrim.update(idleFrame && !activity && !gameRuns, jobs::system().getGate().taken() > 0, frameStart, heapLooks.load())){
+        if (reportIdle){
+            std::fprintf(stderr, "JASPER_TEST_EDITOR: heap look\n");
+            std::fflush(stderr);
+        }
+        jobs::enqueueDetached([](){
+            static EditorHeap heap; // one look at a time: the next waits for this one's count
+            heap.trimIfWorth();
+            heapLooks++;
+        }, jobs::Lane::Background, "idle-heap-trim");
+    }
+#endif
     phase.reset();
     // a frame that drew (the editor window, or only its views: headless, minimized)
     if (frameReady || renderRequested){

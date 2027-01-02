@@ -5,12 +5,15 @@
 
 #include "Engine.h"
 #include "Log.h"
+#include "Scene.h"
+#include "device/Device.h"
 #include "io/AtomicFile.h"
 #include "io/File.h"
 #include "io/FileData.h"
 #include "pool/ShaderPool.h"
 #include "render/ShaderRender.h"
 #include "render/SystemRender.h"
+#include "render/shadow/ShadowTiers.h"
 
 #include "json.hpp"
 
@@ -259,10 +262,43 @@ namespace {
             // a pipeline of a shader that is not the pool's (the engine's own passes made apart)
             if (!ShaderPool::findKeyOfHandle(shaderId, key))
                 continue;
+            // the editor's view variants (a recording of Play with a shadow debug view on): no game asks for one
+            if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && (key.properties & ShaderPool::getEditorViewMask()) != 0)
+                continue;
             const std::string custom = ShaderPool::getCustomShaderName(key.customId);
             const size_t index = addShader(s, ShaderPool::getShaderKeyText(ShaderPool::getStorageKey(key)), custom);
             addPipeline(s, index, currentFamily(), json::parse(record).dump());
         }
+    }
+
+    // Whether the running tier filters with the High filters, as RenderSystem::updateShadowTier decides it: a build
+    // without a shader compiler has them only where its export cooked them
+    bool drawsHighFilters(ShadowTier tier, ShadowQuality quality){
+        if (!ShadowTiers::usesHighFilters(tier) || quality == ShadowQuality::NONE)
+            return false;
+#if !defined(JASPERENGINE_EDITOR) && !defined(JASPERENGINE_RUNTIME_SHADERS)
+        return ShadowTiers::cooksHighFilters(static_cast<int>(ShaderPool::getShaderBackend()));
+#else
+        return true;
+#endif
+    }
+
+    // The variant this game draws a recorded one's objects with: a list holds the shadowed variants of the
+    // tier it was recorded at (a desk's are High's, 'Shq'), and a phone at the Low tier draws with that
+    // tier's own ('Lim')
+    ShaderKey drawnKey(ShaderKey key){
+        // 'Shw'
+        if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || !(key.properties & shaderPropertyBit(4)))
+            return key;
+        const Scene* scene = Engine::getScene();
+        const ShadowQuality quality = scene ? scene->getShadowQuality() : ShadowQuality::AUTO;
+        const ShadowTier tier = ShadowTiers::resolve(quality);
+        key.properties &= ~(ShaderPool::getShadowsLowProperty() | ShaderPool::getShadowsHQProperty());
+        if (drawsHighFilters(tier, quality))
+            key.properties |= ShaderPool::getShadowsHQProperty();
+        else if (tier == ShadowTier::LOW && ShadowTiers::usesLowVariants(static_cast<int>(Device::getQualityPlatform())))
+            key.properties |= ShaderPool::getShadowsLowProperty();
+        return key;
     }
 
     void replayStep(State& s){
@@ -270,7 +306,7 @@ namespace {
         while (s.keys.size() < s.shaders.size()){
             ShaderKey key;
             const bool valid = sessionKey(s.shaders[s.keys.size()], key);
-            s.keys.push_back(key);
+            s.keys.push_back(valid ? drawnKey(key) : key);
             s.keyValid.push_back(valid);
             s.shaderStates.push_back(valid ? ReplayState::Waiting : ReplayState::Failed);
         }

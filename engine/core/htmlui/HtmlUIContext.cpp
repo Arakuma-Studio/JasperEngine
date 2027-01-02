@@ -4,6 +4,7 @@
 #include "htmlui/HtmlTextEffects.h"
 #include "htmlui/HtmlL10n.h"
 #include "HtmlUIContext.h"
+#include "PlatformConfig.h"
 #include "audio/AudioMarkers.h"
 #include "anim/AnimText.h"
 
@@ -27,6 +28,7 @@
 #include "System.h"
 #include "input/InputScheme.h"
 #include "jobs/JobSystem.h"
+#include "diag/CrashHandler.h"
 
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
@@ -35,6 +37,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/Factory.h>
+#include <RmlUi/Core/RenderManager.h>
 
 #include <atomic>
 #include <cmath>
@@ -210,17 +213,10 @@ namespace {
         std::function<void(Rml::ElementDocument*, const std::string&, const std::string&)>* handler;
     };
 
-#if defined(__EMSCRIPTEN__)
-    // the Web layer reports about 4 engine units per wheel notch (JasperEngineWeb wheel_callback)
-    constexpr float defaultWheelScale = 0.25f;
-#else
-    constexpr float defaultWheelScale = 1.0f;
-#endif
-
 }
 
 HtmlUIContext::HtmlUIContext(const std::string& name): name(name), renderer(new RmlRenderer()), renderTarget(new RmlRenderTarget()),
-    textInputHandler(new RmlTextInputHandler()), wheelScale(defaultWheelScale){
+    textInputHandler(new RmlTextInputHandler()), wheelScale(1.0f / platformConfig().wheelNotch){
 }
 
 HtmlUIContext::~HtmlUIContext(){
@@ -235,6 +231,11 @@ bool HtmlUIContext::create(Rml::Vector2i dimensions){
         Log::error("[HTML UI] cannot create context '%s': RmlUi is not initialised", name.c_str());
         return false;
     }
+
+    // a context a script destroyed in one of its own events keeps its name until it goes (HtmlUI::destroyWhenIdle)
+    const std::string wanted = name;
+    for (int i = 2; Rml::GetContext(name); i++)
+        name = wanted + "#" + std::to_string(i);
 
     // the renderer is this context's own (Rml::SetRenderInterface is never called)
     context = Rml::CreateContext(name, dimensions, renderer.get(), textInputHandler.get());
@@ -349,6 +350,7 @@ void HtmlUIContext::destroy(){
         HtmlUIElementRegistry::freeContext(context);
     }
     activeElement.reset();
+    firstDraws.clear();
     touches.clear();
     touchPresses.clear();
 
@@ -367,6 +369,9 @@ void HtmlUIContext::destroy(){
     if (rmlAlive){
         Rml::ReleaseTextures(renderer.get());
         Rml::ReleaseRenderManagers();
+        // an error of the engine that may show much later, as a crash elsewhere: the crash report says it
+        if (const int outlived = Rml::RenderManager::GetTotalOutlived(); outlived > 0)
+            diag::crash::setTag("ui_managers_outlived", std::to_string(outlived));
     }
 
     releaseGpuResources();
@@ -530,6 +535,7 @@ void HtmlUIContext::prewarmPointerVariants(){
 
 void HtmlUIContext::update(){
     if (context){
+        const HtmlUI::UpdateScope updating;
         // a touch device's documents that read hover or pointer: both variants parsed ahead (R23)
         if (!pointerPrewarms.empty())
             prewarmPointerVariants();
@@ -603,6 +609,11 @@ bool HtmlUIContext::processMouseButtonUp(int button, int modifiers){
     }
 
     return overContent;
+}
+
+void HtmlUIContext::setTouchSlop(float pixels){
+    if (context)
+        context->SetTouchSlop(pixels);
 }
 
 bool HtmlUIContext::processMouseLeave(){

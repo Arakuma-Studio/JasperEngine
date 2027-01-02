@@ -54,6 +54,26 @@ namespace testsupport {
         uint64_t start;
     };
 
+    // ThreadAllocationCount without what the shared libraries allocate for themselves, for a drawn
+    // frame: the GL or Vulkan driver's allocations are not the engine's to avoid. The linker's wrap
+    // never sees them; under ASan every allocation is counted, so there each one's caller is looked up.
+    class OwnAllocationCount {
+    public:
+        OwnAllocationCount();
+        ~OwnAllocationCount();
+
+        OwnAllocationCount(const OwnAllocationCount&) = delete;
+        OwnAllocationCount& operator=(const OwnAllocationCount&) = delete;
+
+        // the calling thread's since construction; the libraries': 0 where they are not counted
+        uint64_t count() const;
+        uint64_t libraries() const;
+
+    private:
+        ThreadAllocationCount all;
+        uint64_t start;
+    };
+
     // The factor wall-clock budgets are enforced with: JASPER_TEST_PERF_SLACK, set by the
     // benchmark run on the benchmark server (docs/testing.md). 0 when it is not set, and under a
     // sanitizer: the budgets are only printed, since a shared builder's load alone can miss them.

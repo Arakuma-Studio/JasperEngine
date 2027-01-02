@@ -53,8 +53,10 @@ namespace {
 
 std::string editor::titleArtRuntimeSettingsText(const TitleArtProjectSettings& settings){
     auto group = [](const TitleArtGroupValues& v){ return titleart::Json{{"desktop", v.desktop}, {"mobile", v.mobile}, {"web", v.web}}; };
+    titleart::Json effects = titleart::Json::object();
+    for (const char* name : {"desktop", "mobile", "web"}) effects[name] = titleArtEffectsName(settings.effectsQuality.of(name));
     const titleart::Json root = {{"version", 1}, {"frame_budget_ms", group(settings.frameBudgetMs)}, {"release_delay_s", group(settings.releaseDelaySeconds)},
-                                 {"cache_budget_mib", group(settings.cacheBudgetMiB)}, {"reference_height", settings.referenceHeight}};
+                                 {"cache_budget_mib", group(settings.cacheBudgetMiB)}, {"effects_quality", effects}, {"reference_height", settings.referenceHeight}};
     return root.dump(1);
 }
 
@@ -66,7 +68,7 @@ bool editor::writeTitleArtRuntimeSettings(Project* project, const TitleArtExport
     return assetio::writeFile(target, titleArtRuntimeSettingsText(project->settings().getTitleArtSettings()), assetio::Durability::Cache, &error);
 }
 
-TitleArtExportPlan editor::planTitleArtExport(Project* project){
+TitleArtExportPlan editor::planTitleArtExport(Project* project, const Project* settings){
     TitleArtExportPlan plan;
     if (!project) return plan;
     const ModuleScan scan = ModuleUsageDetector::collect(project);
@@ -99,9 +101,10 @@ TitleArtExportPlan editor::planTitleArtExport(Project* project){
             if (TitleArtBakeInfo::load(titleArtSidecarPath(title->title.path), bake, error)) instance.region = bake.frame;
             const bool ui = TitleArtSystem::spaceOf(registry, entity) == titleart::TitleArtSpace::UI;
             const RectTransformComponent* rect = ui ? registry->findComponent<RectTransformComponent>(entity) : nullptr;
-            // R11: as the game computes it, from the project's Reference Height and canvas
+            // R11: as the game computes it, from the project's Reference Height and the build's canvas
             const int referenceHeight = project->settings().getTitleArtSettings().referenceHeight;
-            const float referenceScale = referenceHeight > 0 && project->settings().getCanvasHeight() > 0 ? (float)referenceHeight / (float)project->settings().getCanvasHeight() : 1.0f;
+            const unsigned int canvasHeight = (settings ? settings : project)->settings().getCanvasHeight();
+            const float referenceScale = referenceHeight > 0 && canvasHeight > 0 ? (float)referenceHeight / (float)canvasHeight : 1.0f;
             instance.resolution = TitleArtSystem::resolutionFor(bake, ui, rect ? rect->width : 0u, title->uiScale, title->resolutionScale, referenceScale);
             if (title->renderMode != TitleArtRenderMode::BAKED) runtime.insert(title->title.path);
             plan.instances.push_back(std::move(instance));

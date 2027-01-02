@@ -302,7 +302,8 @@ Never upload it beside the bundle; give it to your server, which hands it to ent
 
 Export every bundle of one platform into the same folder so its catalog lists them all. Exporting
 into a folder whose catalog the project's keys do not verify replaces that catalog
-(`W-BUNDLE-CATALOG-REPLACED`).
+(`W-BUNDLE-CATALOG-REPLACED`). When the catalog is there and cannot be read (a disk error, no permission), the export fails and
+leaves it as it is: it is the only list of the folder's other bundles.
 
 ## The game side
 
@@ -780,11 +781,11 @@ table):
 
 | Build | `data://bundles/` |
 |---|---|
-| Desktop, prebuilt player | `bundles/` in the working directory the player is started in (Explorer, `run_build` and Build And Run start it in the build's folder) |
-| Desktop, Compile build | `bundles/` in the per-user folder named after the Application Identifier (`%APPDATA%\<id>`, `~/.local/share/<id>`, `~/Library/Application Support/<id>`) |
+| Desktop, prebuilt player, Save Location not chosen | `bundles/` in the working directory the player is started in (Explorer, `run_build` and Build And Run start it in the build's folder) |
+| Desktop, Save Location: User Folder, or a Compile build | `bundles/` in the per-user folder of `player.saved_data.save_folder` (`%APPDATA%\<id>`, `~/.local/share/<id>`, `~/Library/Application Support/<id>`) |
 | Android | the app's internal files, `files/bundles/` |
 | iOS | `Documents/bundles/` |
-| Web | `/datafs/bundles/` in IndexedDB |
+| Web | `/datafs/bundles/` in IndexedDB (stored in the game's own place when its `webSaveFolder` ends in `._web`) |
 
 The start's log line names the folder.
 
@@ -801,7 +802,7 @@ The start's log line names the folder.
   bundle took about 15 MB of the page's heap and 4.2 MB of IndexedDB. A web game has at most 2 GB
   of memory and mobile browsers stop pages well before that: keep what a web game downloads
   small, and its total well under the memory the game itself needs. The browser's storage quota
-  limits it too. **Two games served from one site share `/datafs/bundles/`**: their bundle files
+  limits it too. **Two games served from one site share `/datafs/bundles/`** unless each has a place of its own ([saved-data.md](saved-data.md)): their bundle files
   and bundle state are in one folder, so give each game its own site (origin).
 - **Stores**: both stores allow downloading interpreted code that does not change what the app
   is; you answer for your own use.

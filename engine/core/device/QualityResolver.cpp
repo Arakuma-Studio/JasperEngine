@@ -4,6 +4,7 @@
 #include "QualityResolver.h"
 
 #include "Engine.h"
+#include "render/SystemRender.h"
 
 #include <algorithm>
 #include <cmath>
@@ -29,6 +30,8 @@ namespace {
         // of the run, because a warning came after one was given back
         bool mipReturned = false;
         int memoryFloor = 0;
+        // a script's own resolution for the rest of the run, instead of the project's
+        std::optional<FixedResolution> scriptResolution;
 
         // what the getters read, rebuilt on every change
         DeviceTierOverrides effective;
@@ -38,7 +41,21 @@ namespace {
         bool active = false;
     };
 
+#if defined(JASPERENGINE_EDITOR) || defined(JASPERENGINE_QUALITY_TARGET)
+    struct QualityTarget {
+        Platform platform;
+        QualityResolverState state;
+        QualityTarget* outer;
+    };
+    // of this thread's QualityTargetScope
+    thread_local QualityTarget* qualityTarget = nullptr;
+#endif
+
     QualityResolverState& qualityState(){
+#if defined(JASPERENGINE_EDITOR) || defined(JASPERENGINE_QUALITY_TARGET)
+        if (qualityTarget)
+            return qualityTarget->state;
+#endif
         static QualityResolverState* s = new QualityResolverState();
         return *s;
     }
@@ -263,6 +280,31 @@ void QualityResolver::reset(){
     changed();
 }
 
+#if defined(JASPERENGINE_EDITOR) || defined(JASPERENGINE_QUALITY_TARGET)
+// ---------------------------------------------------------------- another device's
+
+QualityTargetScope::QualityTargetScope(Platform platform, DeviceTier tier, bool keepResponse){
+    const auto entered = std::make_shared<QualityTarget>(QualityTarget{platform, qualityState(), qualityTarget});
+    entered->state.group = QualityResolver::platformGroupOf((int)platform);
+    entered->state.tier = tier;
+    if (!keepResponse){
+        entered->state.applied = ThermalState::Nominal;
+        entered->state.memoryDrop = 0;
+    }
+    target = entered;
+    qualityTarget = entered.get();
+    QualityResolver::rebuild();
+}
+
+QualityTargetScope::~QualityTargetScope(){
+    qualityTarget = static_cast<QualityTarget*>(target.get())->outer;
+}
+
+std::optional<Platform> QualityTargetScope::currentPlatform(){
+    return qualityTarget ? std::optional<Platform>(qualityTarget->platform) : std::nullopt;
+}
+#endif
+
 // ---------------------------------------------------------------- the values
 
 float QualityResolver::renderScale(float sceneScale){
@@ -271,9 +313,23 @@ float QualityResolver::renderScale(float sceneScale){
     float scale = sceneScale;
     if (const auto& c = resolvedCell(DeviceOverride::RenderScale))
         scale = std::min(scale, *c);
-    if (thermalStep().renderScale > 0)
-        scale *= (float)thermalStep().renderScale / 100.0f;
-    return std::max(scale, 0.5f);
+    if (thermalStep().renderScale > 0){
+        // heat never takes a scale under the project's Lowest Render Scale, nor raises a lower one
+        const float lowest = std::min(scale, (float)qualityState().settings.thermalMinRenderScale / 100.0f);
+        scale = std::max(scale * (float)thermalStep().renderScale / 100.0f, lowest);
+    }
+    return std::max(scale, MIN_RENDER_SCALE);
+}
+
+bool QualityResolver::fixedResolution(float viewWidth, float viewHeight, unsigned int& width, unsigned int& height, bool& nearest){
+    const QualityResolverState& s = qualityState();
+    const FixedResolution& fixed = s.scriptResolution ? *s.scriptResolution : s.settings.fixedResolution;
+    nearest = fixed.nearest;
+    return fixed.resolve(viewWidth, viewHeight, SystemRender::getFeatures().maxTextureSize2D, width, height);
+}
+
+void QualityResolver::setScriptResolution(std::optional<FixedResolution> resolution){
+    qualityState().scriptResolution = resolution;
 }
 
 int QualityResolver::msaaSamples(int sceneSamples){

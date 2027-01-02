@@ -26,15 +26,29 @@ namespace jasperengine {
         std::string appId = "JasperEngine";
         // the web build's saved-keys prefix
         std::string storageId = "JasperEngine";
-        // A desktop game's id, which its saves carry: a prebuilt player's from game.json (userData.id), a Compile
-        // build's the one built in (JASPERENGINE_APP_IDENTIFIER), whose per-user folder it names. Empty: none
+        // The other names the web game's earlier builds may have saved under, with commas: their slots and
+        // settings are copied once when there are none under storageId (docs/saved-data.md)
+        std::string olderStorageIds;
+        // The game's id, which its saves carry. On desktops a prebuilt player's from game.json (userData.id), a
+        // Compile build's the one built in (JASPERENGINE_APP_IDENTIFIER), whose per-user folder it names; on the
+        // web storageId. Empty: none
         std::string userDataId;
+        // Player > Saved Data > Save Location (game.json's userData.location): "user", a prebuilt player saves
+        // in the per-user folder too; "" (not chosen), in the folder it is started in
+        std::string saveLocation;
         // a PNG the window and taskbar icon is set from at start (a player's content icon.png;
         // empty: the platform's built-in or none)
         std::string iconPath;
 
+        // what one notch of a mouse wheel sends the game: 1, or 4 in a web game of an older project
+        // (Project Settings > Web > One Step Per Wheel Notch)
+        float wheelNotch = 1.0f;
+
         // never shown: X11 unmapped, Win32 not shown, macOS without a Dock icon (rendering goes on)
         bool headless = false;
+        // Linux: the fingers on a touch screen are touches; false: the first one is the mouse, as X11 makes it
+        // (Project Settings > Input > Touch Screens on Linux, game.json)
+        bool linuxTouch = false;
         // no audio output is opened
         bool silentAudio = false;
 

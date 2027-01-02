@@ -7,6 +7,7 @@
 #include "TerrainSplineBake.h"
 #include "Out.h"
 #include "command/type/TreeEditCmd.h"
+#include "terrainworld/TerrainWorldEditor.h"
 #include "terrainworld/TerrainWorldTrees.h"
 #include "subsystem/FoliageSystem.h"
 #include "terrain/FoliageRules.h"
@@ -450,6 +451,9 @@ bool editor::TerrainSplineBake::bakeInto(terraincore::TerrainMapStore& store, Pr
         error = !spline ? "The GameObject has no Spline." : "No terrain under the spline.";
         return false;
     }
+    if (!terrainMapsAreLive(scene, terrainEntity, error)){
+        return false;
+    }
     std::vector<spline::SplineStation> route;
     std::vector<Vector3> outline;
     if (!routeOf(scene, splineEntity, terrainEntity, route, outline, changes.warnings, error)){
@@ -634,7 +638,10 @@ bool editor::TerrainSplineBake::apply(Project* project, uint32_t sceneId, Entity
             warnIfNoFile(&terrain.foliageLayers[item.first].densityMap);
         }
     }
-    history->addCommandNoMerge(delta.release());
+    if (!TerrainMapDeltaCmd::record(*history, std::move(delta), error)){
+        while (history->position() > mark && history->canUndo() && history->undo()) {}
+        return false;
+    }
     if (treesCleared) history->groupSince(mark);
     return true;
 }
@@ -701,7 +708,12 @@ bool editor::TerrainSplineLiveSession::update(std::string& error){
     if (!TerrainSplineBake::bakeInto(*overlay, project, sceneId, spline, terrain, changes, error)){
         return false;
     }
-    overlay->flushToBase();
+    const terraincore::WriteResult wrote = overlay->flushToBase();
+    if (!wrote.ok){
+        error = wrote.error;
+        cancel();
+        return false;
+    }
     lastBakeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     bakedVersion = version;
     return true;

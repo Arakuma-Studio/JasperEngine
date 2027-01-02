@@ -325,7 +325,15 @@ void AnimText::rebuild(){
         registered.push_back(shared_from_this());
     active = true;
     chars.clear(); words.clear(); lines.clear();
+    // the removals and updates below send events, whose listeners may destroy the target (or parts of it)
+    const auto targetGone = [&](){
+        if (UIElementAccess::get(target) == root) return false;
+        chars.clear(); words.clear(); lines.clear();
+        ready = active = rebuilding = false;
+        return true;
+    };
     if (ready) root->SetInnerRML(original);
+    if (targetGone()) return;
     const bool needLines = animTextEnabled(params, "lines", false);
     const bool needChars = animTextEnabled(params, "chars", false);
     const bool showWords = animTextEnabled(params, "words", true);
@@ -339,6 +347,7 @@ void AnimText::rebuild(){
     }
     animTextSplitNode(root, params, needWords, words, chars);
     if (Rml::Context* context = root->GetContext()) context->Update();
+    if (targetGone()) return;
     const auto& units = !words.empty() ? words : chars;
     const int lineIndex = animTextMarkLines(words, chars);
     if (needLines && !units.empty()){
@@ -353,6 +362,7 @@ void AnimText::rebuild(){
             lineNodes.push_back(std::move(line.outer));
         }
         root->SetInnerRML("");
+        if (targetGone()) return;
         for (auto& line : lineNodes) root->AppendChild(std::move(line));
         words.clear(); chars.clear();
         if (needWords) animTextCollect(root, "data-word", words);
@@ -361,7 +371,8 @@ void AnimText::rebuild(){
     if (linesOnly){
         for (const UIElement& word : words){
             auto* unit = UIElementAccess::get(word);
-            Rml::Element* parent = unit->GetParentNode();
+            Rml::Element* parent = unit ? unit->GetParentNode() : nullptr;
+            if (!parent) continue;
             while (unit->GetNumChildren()) parent->InsertBefore(unit->RemoveChild(unit->GetChild(0)), unit);
             parent->RemoveChild(unit);
         }
@@ -383,10 +394,13 @@ void AnimText::rebuild(){
         accessible->AppendChild(animTextNode(accessible.get(), originalText));
         root->InsertBefore(std::move(accessible), root->GetChild(0));
         for (const auto* list : {&lines, &words, &chars}){
-            for (const auto& element : *list) UIElementAccess::get(element)->SetAttribute("aria-hidden", "true");
+            for (const auto& element : *list){
+                if (auto* unit = UIElementAccess::get(element)) unit->SetAttribute("aria-hidden", "true");
+            }
         }
     }
     if (Rml::Context* context = root->GetContext()) context->Update();
+    if (targetGone()) return;
     rememberLayout();
     ready = true;
     rebuilding = false;

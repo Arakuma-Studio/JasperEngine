@@ -6,6 +6,7 @@
 #include "Project.h"
 #include "asset/EditedAssetFiles.h"
 #include "terrain/TerrainMapStore.h"
+#include "util/TerrainMapFileWriter.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -107,7 +108,8 @@ namespace jasperengine::editor{
         // not carry a newly created slot to a prefab instance.
         static std::string getContainerPropertyName(const TerrainMapRef& ref);
         static bool hasLoadedData(Texture& texture);
-        static bool writeFile(Project* project, const std::string& relativePath, int width, int height, int channels, int bytesPerChannel, const std::vector<unsigned char>& pixels);
+        static bool writeFile(Project* project, const std::string& relativePath, int width, int height, int channels, int bytesPerChannel, const std::vector<unsigned char>& pixels,
+                              TerrainMapFileWriter::Reshape reshape = TerrainMapFileWriter::Reshape::None);
         static void refresh(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref);
         // The map's file is an asset (Unity's TerrainData): every other loaded terrain bound
         // to the same file takes the new content, a prefab's other instances included
@@ -130,9 +132,26 @@ namespace jasperengine::editor{
 
         // A disk read of a map: a pending edit reaches the file first (T1 R30)
         static bool loadTextureDataFromPath(Project* project, const std::string& path, TextureData& data, bool toEdit = false);
+        // The file's texels of an assigned image that is in memory in another way than in its file: smaller
+        // (Max Size), or (not readable) in a format only the GPU reads. An edit of the map takes them. False when
+        // the texture holds the file as it is, or no edit would read the file
+        static bool readAssignedImage(Project* project, Texture& texture, bool readable, TextureData& data);
+        // Whether the terrain has a map here: its texture, or the path of one whose file could not be read.
+        // Texture::empty() takes the second for none (a failed load leaves no data and wants no other), and
+        // what goes by that gives the map up or makes a blank one in its place
+        static bool hasMap(const Texture& texture);
+        // A map whose file could not be read: the terrain shows none, and its path is all there is of it
+        static bool isUnread(const Texture& texture);
+        // The map's file is read once more, after a load that failed
+        static void readAgain(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref);
+        // The size of an assigned image's file, from its header; false for the terrain's own maps
+        static bool assignedImageSize(Project* project, const Texture& texture, int& width, int& height);
+        // hasLoadedData, after waiting for a load under way: an edit must not take a map still loading for none
+        static bool loadNow(Texture& texture);
         // The texture bound to the file, with the pixels in the pool: the running editor never
         // depends on the file being current
-        static bool setFileBackedTextureData(Project* project, Texture& texture, const std::string& relativePath, int width, int height, ColorFormat format, int channels, const std::vector<unsigned char>& pixels);
+        static bool setFileBackedTextureData(Project* project, Texture& texture, const std::string& relativePath, int width, int height, ColorFormat format, int channels, const std::vector<unsigned char>& pixels,
+                                             TerrainMapFileWriter::Reshape reshape = TerrainMapFileWriter::Reshape::None);
         static void setOwnedTextureData(Texture& texture, const std::string& id, int width, int height, ColorFormat format, int channels, const std::vector<unsigned char>& pixels);
         static std::vector<unsigned char> copyTexturePixels(TextureData& data);
         static std::vector<unsigned char> convertTexturePixels(TextureData& data, TerrainMapTarget target);
@@ -148,8 +167,25 @@ namespace jasperengine::editor{
         // Whether ensureEditableMap would move this map to a file of the terrain's own, or convert it
         static bool needsEditableCopy(Texture& texture, uint32_t sceneId, Entity entity, const TerrainMapRef& ref);
         // The map in the format an edit writes, in a file this terrain owns. A generated or authored
-        // file is copied on the first edit (R32), and a missing map is made.
+        // file is copied on the first edit (R32), and a missing map is made. False, with the map as it
+        // was, for one that could not be read: no undo step is made here to bring it back
         static bool ensureEditableMap(Project* project, SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref, int resolution, bool heightMapStartAtMiddle);
+    };
+
+    // A map's file that an undo step names without holding its pixels (it could not be read, or is another
+    // terrain's): while the step lives, the collector leaves the file and no new map takes its name.
+    // Any thread
+    class TerrainMapFileHold{
+    public:
+        explicit TerrainMapFileHold(const std::string& path);
+        ~TerrainMapFileHold();
+        TerrainMapFileHold(const TerrainMapFileHold&) = delete;
+        TerrainMapFileHold& operator=(const TerrainMapFileHold&) = delete;
+
+        static bool holds(const std::string& filename);
+
+    private:
+        std::string filename;
     };
 
     // ---- The maps' files, for EditedAssetFiles (#1637)

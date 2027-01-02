@@ -8,6 +8,7 @@
 #include "Out.h"
 #include "debug/RemoteConsole.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 #include "log/Logger.h"
 #include "platform/DeviceConsole.h"
 #include "platform/IosProject.h"
@@ -81,10 +82,7 @@ namespace {
     }
 
     bool deviceReadFile(const fs::path& path, std::string& bytes) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        bytes.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        return true;
+        return SharedFileReader::readAll(path, bytes);
     }
 
     // where a patch's file is: the overlay's wins
@@ -760,8 +758,11 @@ namespace {
             if (plan.first) fs::remove_all(folder, ec);
             for (const std::string& file : plan.push) {
                 std::string bytes;
-                if (!deviceReadFile(request.contentDir / FileUtils::pathFromUtf8(file), bytes) ||
-                    !io::writeFileAtomic(folder / FileUtils::pathFromUtf8(file), bytes).ok()) {
+                if (!deviceReadFile(request.contentDir / FileUtils::pathFromUtf8(file), bytes)) {
+                    error = "cannot read " + file + " of the build whole";
+                    return false;
+                }
+                if (!io::writeFileAtomic(folder / FileUtils::pathFromUtf8(file), bytes).ok()) {
                     error = "cannot write " + file + " into " + device.name + "'s app container";
                     return false;
                 }

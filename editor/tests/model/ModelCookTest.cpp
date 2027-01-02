@@ -18,6 +18,7 @@
 #include "Scene.h"
 #include "animation/ClipBinding.h"
 #include "component/Transform.h"
+#include "io/watch/SharedFileReader.h"
 #include "model/GltfDocument.h"
 #include "model/ModelCooker.h"
 #include "model/ModelSourceDecode.h"
@@ -1152,6 +1153,13 @@ TEST(ModelCook, AFileItCannotRewriteShipsAsItIsAndAnUnreadExtensionFails){
     EXPECT_EQ(cooked.glb, original);
     ASSERT_FALSE(cooked.record.warnings.empty());
     EXPECT_NE(cooked.record.warnings[0].find("VENDOR_blob"), std::string::npos) << cooked.record.warnings[0];
+    // (whole, or not at all)
+    setReadFaultInjector([](const fs::path& path, uint64_t) { return path.filename() == "foreign.glb"; });
+    Cooked partly;
+    const ::testing::AssertionResult cookedPartly = cookModel(foreign, ResolvedModelSettings(), partly);
+    setReadFaultInjector(nullptr);
+    EXPECT_FALSE(cookedPartly);
+    EXPECT_STREQ(cookedPartly.message(), "cook: foreign.glb cannot be read whole");
 
     // a required extension the engine does not read: the cook fails with the loader's Error,
     // and its record keeps the finding (R5)

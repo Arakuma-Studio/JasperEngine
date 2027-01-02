@@ -87,7 +87,7 @@ def parse_manifest(path):
         fail("%s: an effect file starts with #version 450" % path)
     i += 1
     m = {"backdrop": False, "pointer": "none", "time": [], "suggest": [], "params": [], "source": "", "prepass": "",
-         "margin": "", "geometry": "", "states": [], "passes": [], "warmup": "", "rate": "", "replay": "", "reseed": "",
+         "margin": "", "geometry": "", "states": [], "passes": [], "warmup": "", "rate": "", "replay": "", "reseed": "", "fallback": "",
          "presets": [],
          # an original effect whose file carries the kit's MIT notice follows parts of the kit
          "kit_notice": any("Shader Effects Inc." in line for line in lines)}
@@ -127,7 +127,7 @@ def parse_manifest(path):
         elif directive == "preset":
             option, _, values = rest.partition(" ")
             m["presets"].append((option, values.strip()))
-        elif directive in ("warmup", "rate", "replay", "reseed"):
+        elif directive in ("warmup", "rate", "replay", "reseed", "fallback"):
             m[directive] = rest
         else:
             fail("%s: unknown directive @%s" % (path, directive))
@@ -232,6 +232,8 @@ def stateful_text(m):
         text += "; a warm-up of %s steps" % m["warmup"].split()[0]
     if m["reseed"]:
         text += "; `%s` restarts it" % m["reseed"]
+    if m["fallback"]:
+        text += "; `%s` is drawn in its place on devices without float render targets" % m["fallback"]
     return text + "."
 
 

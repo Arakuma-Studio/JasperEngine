@@ -34,6 +34,8 @@ namespace jasperengine::editor {
         ImVec2 pinnedPos = ImVec2(0, 0);
         uint32_t mouseSceneId = 0;
         ImVec2 mousePos = ImVec2(0, 0);
+        // the game had the captured mouse last frame too: what it moves since is the game's
+        bool lookKnown = false;
 
         // An MCP agent drives the pointer (send_input): the real mouse is not forwarded
         // until it moves, scrolls or clicks, so it can't move the game's pointer back
@@ -47,6 +49,8 @@ namespace jasperengine::editor {
         // a game holding the cursor (captured, confined) gave it back to the editor: Escape, or
         // Release Game Cursor; a click on the game image takes it again
         bool cursorReleased = false;
+        // the game image was clicked the frame before
+        bool clickedBefore = false;
         // the last ImGui frame the Game view had the focus
         int gameViewFocusFrame = -1;
 
@@ -66,9 +70,11 @@ namespace jasperengine::editor {
         // Forwards this frame's input to the game of sceneId. canvasMin is the screen
         // position of the game image's top-left corner and scale converts ImGui pixels
         // to engine (framebuffer) pixels. hovered: the pointer is over the game image;
-        // focused: the view owns the keyboard. Returns true when the game owns the
-        // mouse this frame, so the caller keeps its own mouse handling off.
-        bool forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale, bool hovered, bool focused);
+        // focused: the view owns the keyboard. hostFocus: the editor has the system's focus
+        // (Backend::hasFocus). look: what the mouse moved since the last frame, in ImGui's pixels, for a
+        // game that captured it (Backend::holdGamePointer). Returns true when the game owns the mouse this frame, so the
+        // caller keeps its own mouse handling off.
+        bool forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale, bool hovered, bool focused, bool hostFocus, ImVec2 look);
 
         // Releases what is still held for sceneId (the view lost the game or play stopped).
         void release(uint32_t sceneId);

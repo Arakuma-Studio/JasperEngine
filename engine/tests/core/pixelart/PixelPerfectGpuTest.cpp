@@ -16,6 +16,8 @@
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/Transform.h"
+#include "device/Device.h"
+#include "device/QualityResolver.h"
 #include "object/Camera.h"
 #include "object/PixelPerfectCamera.h"
 #include "object/Sprite.h"
@@ -26,6 +28,7 @@
 #include "pool/ShaderPool.h"
 #include "render/RenderStats.h"
 #include "render/SystemRender.h"
+#include "sokol/SokolSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/TextureData.h"
 
@@ -44,6 +47,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace PixelPerfectGpuTest_cpp {
@@ -1088,6 +1092,81 @@ TEST_F(PixelPerfectGpu, StretchFill){
     EXPECT_GT(interior, 1000u);
     EXPECT_EQ(interiorWrong, 0u);
     EXPECT_EQ(seamWrong, 0u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The project's Fixed Resolution drives every scene without one of its own, a scene's own (or its Off)
+// wins, and one that never asked draws at the view's resolution, as before the setting existed
+TEST_F(PixelPerfectGpu, ProjectFixedResolution){
+    JASPER_REQUIRE_GPU();
+    struct Restore {
+        ~Restore(){ QualityResolver::reset(); }
+    } restore;
+    GpuEnvironment::setView(1280, 720, 320, 180, Scaling::LETTERBOX);
+    sprite("pixelart|projectfixed|white", pixelArtTexture(1, 1, &whiteTexel), 160, 180, 0.0f, 0.0f);
+    auto cameraPass = [&]() -> std::pair<int, int> {
+        EXPECT_TRUE(render());
+        SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false);
+        GpuEnvironment::drawFrames(2);
+        const PassList passes = SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false);
+        for (const PassRecord& pass : passes.passes)
+            if (std::string(pass.label) == "camera")
+                return {pass.width, pass.height};
+        return {0, 0};
+    };
+    const std::pair<int, int> native(1280, 720);
+    EXPECT_EQ(cameraPass(), native) << "off by default";
+
+    DeviceSettings settings;
+    settings.fixedResolution.height = 360;
+    QualityResolver::setSettings(settings);
+    EXPECT_EQ(cameraPass(), std::make_pair(640, 360));
+    settings.fixedResolution.width = 320;
+    settings.fixedResolution.height = 200;
+    QualityResolver::setSettings(settings);
+    EXPECT_EQ(cameraPass(), std::make_pair(320, 200));
+
+    scene.setFixedResolutionEnabled(true);
+    scene.setFixedResolutionSize(480, 270);
+    EXPECT_EQ(cameraPass(), std::make_pair(480, 270)) << "the scene's own wins";
+    scene.setFixedResolutionSize(480, 0);
+    EXPECT_EQ(cameraPass(), native) << "the scene's Off wins";
+
+    // a graphics menu changes it while the scene is drawing
+    scene.setFixedResolutionEnabled(false);
+    EXPECT_EQ(cameraPass(), std::make_pair(320, 200));
+    Device::setFixedResolution(0, 0);
+    EXPECT_EQ(cameraPass(), native);
+
+    // a view of another shape than the game's (an editor preview) gets the pixels of its own
+    for (const bool own : {false, true}){
+        Device::setFixedResolution(0, 180);
+        scene.setFixedResolutionSize(0, 180);
+        scene.setFixedResolutionEnabled(own);
+        unsigned int width = 0, height = 0;
+        TextureFilter filter = TextureFilter::NEAREST;
+        ASSERT_TRUE(scene.resolveFixedResolution(Rect(0.0f, 0.0f, 600.0f, 200.0f), width, height, filter));
+        EXPECT_EQ(std::make_pair(width, height), std::make_pair(540u, 180u)) << own;
+        ASSERT_TRUE(scene.resolveFixedResolution(width, height, filter));
+        EXPECT_EQ(std::make_pair(width, height), std::make_pair(320u, 180u)) << own;
+    }
+
+    // more than a target may have, here and on a device with smaller textures: the project's and a
+    // scene's own shrink alike, in the view's shape
+    struct EndSimulation { ~EndSimulation(){ SokolSystem::simulateMaxTextureSize(0); } } endSimulation;
+    for (const int device : {DeviceSettings::MAX_FIXED_RESOLUTION, 2048}){
+        SokolSystem::simulateMaxTextureSize(device);
+        for (const bool own : {false, true}){
+            Device::setFixedResolution(0, DeviceSettings::MAX_FIXED_RESOLUTION);
+            scene.setFixedResolutionSize(0, DeviceSettings::MAX_FIXED_RESOLUTION);
+            scene.setFixedResolutionEnabled(own);
+            unsigned int width = 0, height = 0;
+            TextureFilter filter = TextureFilter::NEAREST;
+            ASSERT_TRUE(scene.resolveFixedResolution(width, height, filter));
+            EXPECT_EQ(width, (unsigned int)device) << own;
+            EXPECT_EQ(height, (unsigned int)device * 9 / 16) << own;
+        }
+    }
     EXPECT_NO_ENGINE_ERRORS();
 }
 

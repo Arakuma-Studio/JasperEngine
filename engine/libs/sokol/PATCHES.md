@@ -65,6 +65,10 @@ counts them):
     when it is called again to finish.
 
   With sokol_async idle the hooks return nil/false and nothing changes.
+- D3D11: no changed line. `sgj_d3d11_compile` makes the call of `_sg_d3d11_compile_shader` before the creation,
+  which takes the result as the stage's `bytecode`; it is a copy of that call (an update must compare them),
+  because a process that ends leaves a thread in it, which may touch neither `_sg` nor the logger after it; `sgj_d3d11_reset_shader` calls `_sg_d3d11_discard_shader` on
+  a slot whose creation failed.
 
 Status: JasperEngine-specific (upstream has no asynchronous creation API); every sokol update
 re-applies the marked lines.
@@ -423,3 +427,14 @@ Marked `JasperEngine: region updates (PATCHES.md)`.
 
 Status: local; upstream may want a call for a part of an image. Every sokol update re-applies the two marked lines and
 checks `sgj_update_image_regions` against the backends' internals.
+
+## Untouched pools
+
+The engine sets up large pools (`Engine::GpuResourceLimits`), 20 MB of slots on GL. `_sg_malloc_clear` cleared them
+with a `memset`, which made the system back every page. Without an allocator of the application's it now asks
+`calloc`, whose large blocks are zero pages the system backs on the first write: a slot costs memory once a resource
+uses it.
+
+Marked `JasperEngine: untouched pools (PATCHES.md)`.
+
+Status: local; upstream may want it. Every sokol update re-applies it.

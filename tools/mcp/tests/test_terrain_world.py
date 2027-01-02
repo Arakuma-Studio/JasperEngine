@@ -38,6 +38,11 @@ def tiles(folder: Path) -> set:
     return {p.name for p in (folder / "tiles").glob("*.jtile")}
 
 
+def plain_images(ed: Editor) -> set:
+    """The brush's map images in the project: compare with those before, as other tests' plain Terrains have theirs."""
+    return {p.name for p in ed.project.rglob("terrain_edit_*")}
+
+
 async def test_create_and_sample(ed: Editor):
     sid, world, out = await new_world(ed, "Created")
     ed.check_eq(out["tile_count"], 4, "a 2 x 2 grid")
@@ -129,6 +134,15 @@ async def test_all_or_nothing(ed: Editor):
     message = await ed.check_error("edit_terrain_world", scene=sid, create=create, ops=[{"op": "add_tiles", "tiles": [[1, 0]]}, {"op": "remove_tiles", "tiles": [[5, 5]]}])
     ed.check("ops[1]" in message, f"the op is the reason: {message}")
     ed.check(not list(ed.project.rglob("Again.terrainworld")), "a create taken back leaves no folder")
+    # the second removal fails only once the ops run: a focus is no undo step, so it stays, but not without its World
+    ops = [{"op": "set_focus", "x": 10, "z": 10}, {"op": "remove_tiles", "tiles": [[0, 0]]}, {"op": "remove_tiles", "tiles": [[0, 0]]}]
+    message = await ed.check_error("edit_terrain_world", scene=sid, create=create, ops=ops)
+    ed.check("ops[2]" in message and message.count("Nothing was changed.") == 1 and "focus" not in message, f"the World went with its focus: {message}")
+    ed.check(not list(ed.project.rglob("Again.terrainworld")), "nor does this one")
+    message = await ed.check_error("edit_terrain_world", scene=sid, entity=world, ops=ops)
+    ed.check("ops[2]" in message and "Nothing was changed" not in message and "The focus and streaming changes of the ops before it stay." in message,
+             f"the focus stays in a World that was there: {message}")
+    ed.check_eq(files(folder), before, "its tiles are back")
     out = await ed.call("edit_terrain_world", scene=sid, create=create, ops=[{"op": "add_tiles", "tiles": [[1, 0]]}])
     ed.check_eq(out["tile_count"], 5, "the same create with a good op")
 
@@ -475,6 +489,112 @@ async def test_trees_across_border_with_undo(ed: Editor):
     await ed.call("undo", scene=sid)
     await ed.call("undo", scene=sid)
     ed.check_eq(files(folder), before, "both edits undone")
+
+
+async def test_first_paint_makes_the_worlds_maps(ed: Editor):
+    """sculpt_terrain's first stroke of a map on a World makes the map in its tiles, in the stroke's undo step, and
+    leaves no image file; so does the first scatter on a detail layer."""
+    sid, world, _ = await new_world(ed, "Canvas")
+    folder = world_folder(ed, "Canvas")
+    (ed.project / "assets").mkdir(parents=True, exist_ok=True)
+    (ed.project / "assets" / "blade.obj").write_text(PINE)
+    await ed.call("edit_terrain_details", scene=sid, entity=world, add=[{"mesh": "assets/blade.obj"}, {"mesh": "assets/blade.obj"}])
+    await ed.call("save_scene", scene=sid, path="scenes/Canvas.scene")
+
+    async def saved() -> str:
+        await ed.call("save_scene", scene=sid)
+        return files(folder)["tiles/0_0.jtile"]
+
+    images_before = plain_images(ed)
+
+    def stroke(mode: str, **brush) -> dict:
+        return {"mode": mode, "points": [[20, 20]], "size": 10, "strength": 1, "seconds_per_point": 1, **brush}
+
+    for name, tool, args in (
+            ("blend map", "sculpt_terrain", {"strokes": [stroke("paint_layer", layer=1)]}),
+            ("density map", "sculpt_terrain", {"strokes": [stroke("paint_density", layer=0)]}),
+            ("scattered density map", "edit_terrain", {"ops": [{"op": "scatter_by_rules", "target": {"detail_layer": 1}, "density": 1,
+                                                               "shape": {"type": "circle", "center": [20, 20], "radius": 8}}]})):
+        before = await saved()
+        await ed.call(tool, scene=sid, entity=world, **args)
+        painted = await saved()
+        ed.check(painted != before, f"the {name}'s first edit reaches the tile")
+        await ed.call("undo", scene=sid)
+        ed.check(await saved() != painted, f"one undo takes the {name}'s edit back")
+        await ed.call("redo", scene=sid)
+        ed.check_eq(await saved(), painted, f"redo paints the {name} again")
+    await ed.call("play", action="start", scene=sid)
+    await ed.call("play", action="stop")
+    ed.check_eq(await saved(), painted, "the tile is the same after Play")
+    ed.check_eq(plain_images(ed), images_before, "no image file a World does not read")
+
+
+async def test_an_edit_the_world_refuses_says_so(ed: Editor):
+    """A stroke past the World's limit and an edit of a World that is off fail with the reason, and write nothing."""
+    sid, world, _ = await new_world(ed, "Refusing")
+    folder = world_folder(ed, "Refusing")
+    await ed.call("save_scene", scene=sid, path="scenes/Refusing.scene")
+    before = files(folder)
+    images_before = plain_images(ed)
+    message = await ed.check_error("sculpt_terrain", scene=sid, entity=world, strokes=[
+        {"mode": "raise", "points": [[20, 20], [20000, 20]], "size": 6, "strength": 1}])
+    ed.check("tiles a side" in message and "Nothing was painted" in message, f"the stroke names what stopped it: {message}")
+    await ed.call("save_scene", scene=sid)
+    ed.check_eq(files(folder), before, "no part of the stroke stays")
+
+    issues = (await ed.call("sample_terrain", scene=sid, entity=world, issues=True))["issues"]
+    ed.check_eq([i["code"] for i in issues if i["code"] == "no_height_map"], [], "nor is one missing")
+    message = await ed.check_error("edit_terrain", scene=sid, entity=world, create="small")
+    ed.check("Terrain World" in message, f"a World takes no height map: {message}")
+    await ed.call("set_properties", scene=sid, entity=world, values={"terrainworld": {"enabled": False}})
+    paint = {"op": "paint_layer", "layer": 1, "shape": {"type": "circle", "center": [20, 20], "radius": 6}}
+    message = await ed.check_error("edit_terrain", scene=sid, entity=world, ops=[paint])
+    ed.check("Turn it on" in message, f"the refusal names the way out: {message}")
+    for asked in ({"points": [[20, 20]]}, {"stats": ["height"]}, {"hash": True}, {"grid": 3}, {}):
+        message = await ed.check_error("sample_terrain", {"scene": sid, "entity": world, **asked})
+        ed.check("Turn it on" in message, f"{asked} reads no image the component still names: {message}")
+    ed.check("issues" in await ed.call("sample_terrain", scene=sid, entity=world, issues=True), "issues still answers")
+    message = await ed.check_error("export_terrain_heightmap", scene=sid, entity=world, path="assets/off.r16")
+    ed.check("Terrain World" in message, f"nor does the export: {message}")
+    await ed.call("set_properties", scene=sid, entity=world, values={"terrainworld": {"enabled": True}})
+    await ed.call("edit_terrain", scene=sid, entity=world, ops=[paint])
+    ed.check_eq(plain_images(ed), images_before, "no image file a World does not read")
+
+    # with Auto Add Tiles off the absent tiles stay absent, and both tools say what they left out
+    await ed.call("set_properties", scene=sid, entity=world, values={"terrainworld": {"autoAddTiles": False}})
+    there = tiles(folder)
+    for x in (61, 100):
+        stroke = {"mode": "raise", "points": [[x, 20]], "size": 6, "strength": 1}
+        raised = {"op": "raise", "delta": 2, "shape": {"type": "circle", "center": [x, 20], "radius": 6}}
+        if x == 100:
+            for tool, args in (("sculpt_terrain", {"strokes": [stroke]}), ("edit_terrain", {"ops": [raised]})):
+                message = await ed.check_error(tool, scene=sid, entity=world, **args)
+                ed.check("Auto Add Tiles is off" in message, f"{tool} names what stopped it: {message}")
+            continue
+        out = (await ed.call("sculpt_terrain", scene=sid, entity=world, strokes=[stroke]))["strokes"][0]
+        ed.check_eq([w["code"] for w in out.get("warnings", [])], ["tiles_left_out"], "the stroke says what it left out")
+        out = await ed.call("edit_terrain", scene=sid, entity=world, ops=[raised])
+        ed.check("tiles_left_out" in [w["code"] for w in out["warnings"]], f"so does the op: {out['warnings']}")
+    await ed.call("save_scene", scene=sid)
+    ed.check_eq(tiles(folder), there, "no tile was made")
+
+
+async def test_sample_reads_the_tiles(ed: Editor):
+    """A World's paint and holes are its tiles', and a point with no loaded tile says so instead of nothing painted."""
+    sid, world, _ = await new_world(ed, "Sampled")
+    await ed.call("set_terrain_maps", scene=sid, entity=world, layers=[{"index": 1}])
+    await ed.call("edit_terrain", scene=sid, entity=world, ops=[
+        {"op": "paint_layer", "layer": 1, "shape": {"type": "circle", "center": [20, 20], "radius": 6, "falloff": "constant"}},
+        {"op": "cut_holes", "shape": {"type": "circle", "center": [-20, 20], "radius": 6}}])
+    ready = await ed.call("sample_terrain", scene=sid, entity=world, world={"wait_for": {"x": 0, "z": 0, "radius": 32}})
+    ed.check_eq(ready["wait_for"]["ready"], True, "the tiles are in memory")
+    out = await ed.call("sample_terrain", scene=sid, entity=world, points=[[20, 20], [-20, 20], [1000, 1000]])
+    painted, hole, absent = out["samples"]
+    ed.check_eq([layer["layer"] for layer in painted["layers_painted"] if layer["weight"] > 0.9], [1], f"the painted layer: {painted}")
+    ed.check_eq([painted["collision_gap"], painted["nav_excluded"]], [False, False])
+    ed.check_eq([hole["hole"], hole["collision_gap"], hole["nav_excluded"]], [True, True, True], f"the hole: {hole}")
+    ed.check_eq([absent["state"], absent["layers_painted"], absent["collision_gap"]], ["absent", None, None], "not known, which is not unpainted")
+    ed.check("1 point(s)" in out["note"] and "wait_for" in out["note"], f"the note says what to do: {out.get('note')}")
 
 
 async def test_convert_refuses_rotated_terrain(ed: Editor):

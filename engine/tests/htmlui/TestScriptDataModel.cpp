@@ -111,6 +111,63 @@ TEST_F(ScriptDataModelTest, LuaBindingAndProxies){
     EXPECT_EQ(rowTexts(), (std::vector<std::string>{"Big Shield: 8", "Gem: 99"}));
 }
 
+// ---- fork patch FX-ROWS: the rows of a data-for that are gone when its array shrinks (use after free, seen by ASan) ----
+
+TEST_F(ScriptDataModelTest, AScriptRemovesARow){
+    ASSERT_EQ(lua(createShop), "");
+    loadModelDocument();
+    ASSERT_EQ(rows().size(), 2u);
+    rows()[1].remove();
+    update();    // no handle is left: destroyed here
+    EXPECT_LUA("table.remove(model.items)");
+    update();
+    EXPECT_EQ(rowTexts(), (std::vector<std::string>{"Sword: 5"}));
+    EXPECT_LUA("model.items[2] = {name = 'Bow', price = 3}");
+    update();
+    EXPECT_EQ(rowTexts(), (std::vector<std::string>{"Sword: 5", "Bow: 3"}));
+}
+
+TEST_F(ScriptDataModelTest, AListenerDestroysTheRowsAnUpdateRemoves){
+    ASSERT_EQ(lua(createShop), "");
+    loadModelDocument();
+    ASSERT_EQ(rows().size(), 2u);
+    UIElement row = rows()[0];
+    const UIRect rect = row.getBoundingClientRect();
+    context()->ProcessMouseMove((int)(rect.left + rect.right) / 2, (int)(rect.top + rect.bottom) / 2, 0);
+    ASSERT_TRUE(row.isPseudoClassSet("hover"));
+    int calls = 0;
+    row.addEventListener("mouseout", [&](UIEvent&){
+        calls++;
+        document->getElementById("rows").setInnerHTML("<p id='new'>new</p>");
+    });
+    EXPECT_LUA("model.items = {}");
+    update();
+    EXPECT_EQ(calls, 1);
+    EXPECT_TRUE(document->getElementById("new").isValid());
+    EXPECT_LUA("model.items = { {name = 'Bow', price = 3} }");
+    update();
+    EXPECT_TRUE(rows().size() == 1u && rows()[0].getId() == "new");
+}
+
+// ... and a row with a selected option sends change while the view makes it
+TEST_F(ScriptDataModelTest, AListenerDestroysTheRowsAnUpdateAdds){
+    ASSERT_EQ(lua(createShop), "");
+    loadModelDocument();
+    UIElement list = document->getElementById("rows");
+    int calls = 0;
+    list.addEventListener("change", [&](UIEvent&){
+        calls++;
+        list.setInnerHTML("<p id='new'>new</p>");
+    });
+    list.setInnerHTML("<p data-for='item : items'><select><option value='1'>one</option><option value='2' selected>two</option></select></p>");
+    update();
+    EXPECT_EQ(calls, 1);
+    EXPECT_TRUE(document->getElementById("new").isValid());
+    EXPECT_LUA("model.items = { {name = 'Bow', price = 3} }");
+    update();
+    EXPECT_TRUE(rows().size() == 1u && rows()[0].getId() == "new");
+}
+
 TEST_F(ScriptDataModelTest, LuaTwoWayAndEvents){
     ASSERT_EQ(lua(createShop), "");
     loadModelDocument();

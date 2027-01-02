@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,7 @@ namespace jasperengine{
     struct GamepadCursorSettings;
     struct InputManagerAction;
     struct SortingLayerInfo;
+    enum class PlatformDefaultsMode : int;   // engine/core/device/PlatformDefaults.h
     enum class ShadowTier : int;
     enum class TransparencySortMode : uint8_t;
     namespace pixelart { struct TransitionDefaults; }
@@ -52,8 +54,9 @@ namespace jasperengine::editor{
     struct TextureProjectSettings;
     struct TitleArtProjectSettings;   // editor/titleart/TitleArtSettings.h
     struct VoxelProjectSettings;
-    namespace shadercost { struct TargetGpu; }   // editor/shadercost/TargetGpu.h
+    namespace shadercost { struct TargetGpu; enum class BudgetAction; }   // editor/shadercost/TargetGpu.h
     enum class BuildPlatform;   // editor/ShippingTypes.h
+    enum class LinuxTouch;      // editor/project/ProjectSettingsTypes.h
     enum class ModelFamily : uint8_t;
     enum class TextureFilterMode : uint8_t;
     namespace ApplePrivacy { struct Manifest; }
@@ -113,11 +116,10 @@ namespace jasperengine::editor{
         static constexpr bool defaultVSyncEnabled = true;
         static constexpr bool defaultDynamicBatching = true;
         static constexpr std::array<AtmosphereQuality, 3> defaultAtmosphereQuality = {AtmosphereQuality::HIGH, AtmosphereQuality::LOW, AtmosphereQuality::LOW};
-        // a project without the field; a new project writes High, Low, Low
+        // a project without the field
         static constexpr std::array<FoliageQuality, 3> defaultFoliageQuality = {FoliageQuality::HIGH, FoliageQuality::HIGH, FoliageQuality::HIGH};
-        static constexpr std::array<FoliageQuality, 3> newProjectFoliageQuality = {FoliageQuality::HIGH, FoliageQuality::LOW, FoliageQuality::LOW};
         static constexpr std::array<float, 3> defaultFoliageDistanceScale = {1.0f, 1.0f, 1.0f};
-        // S92 R16: new projects are Auto (0: 1 sample on phones and the web, 4 on desktop); a
+        // S92 R16: new projects are Auto (0: 1 sample, 4 on desktop with Platform Defaults Per Platform); a
         // project.yaml without the key had 4
         static constexpr int defaultHtmlUiMsaaSamples = 0;
         static constexpr int legacyHtmlUiMsaaSamples = 4;
@@ -213,6 +215,23 @@ namespace jasperengine::editor{
         float getInputDeadzone() const;
         void setSimulateTouchFromMouse(bool simulate);
         bool isSimulateTouchFromMouse() const;
+        // Input > Drag Threshold, mm: how far a finger moves before the UI starts a drag or a
+        // scroll; 0: the UI's own units. New projects start with newProjectDragThreshold, 8 dp as
+        // Android's own touch slop. Nothing: nobody chose (a project without the key), which acts as 0
+        static constexpr float newProjectDragThreshold = 1.3f;
+        void setDragThreshold(std::optional<float> millimetres);
+        float getDragThreshold() const;
+        bool isDragThresholdChosen() const;
+        // Input > Touch Screens on Linux: every finger a touch, or the first one the mouse. New
+        // projects start with Touches; a project without the key keeps the mouse, and its Linux
+        // export says so (NotChosen)
+        void setLinuxTouch(LinuxTouch touch);
+        LinuxTouch getLinuxTouch() const;
+        // Input > Mouse Delta: Raw (Input::setRawMouseDelta) or Canvas Units. declared: the project
+        // file says which; one that does not is older than the setting and keeps Canvas Units
+        void setRawMouseDelta(bool raw, bool declared = true);
+        bool isRawMouseDelta() const;
+        bool isMouseDeltaDeclared() const;
 
         // Project Settings > Time (Unity's Fixed Timestep, Maximum Allowed Timestep), seconds; the
         // defaults are the engine's (Engine::updateTime, maxDeltatime). Play stop gives the editor
@@ -256,6 +275,11 @@ namespace jasperengine::editor{
         // relative ("" the engine font); applied at once to the open scenes and written into exports
         void setUIDefaultFont(const std::string& path);
         const std::string& getUIDefaultFont() const;
+        // Keyboard Avoidance: Screen::setKeyboardAvoidance in Play and in builds; on in new projects
+        void setUIKeyboardAvoidance(std::optional<bool> enabled);
+        bool isUIKeyboardAvoidance() const;
+        // false: the project never chose (one from before the setting)
+        bool isUIKeyboardAvoidanceSet() const;
 
         // a Default Font as stored: "" stays ""; a TrueType/OpenType file inside the assets folder,
         // given assets- or project-relative or absolute, becomes assets-relative. False (error names
@@ -300,9 +324,11 @@ namespace jasperengine::editor{
         bool isShipAllTerrainTiers() const;
         void setCompressTerrainLayers(bool compress);
         bool isCompressTerrainLayers() const;
-        // the recommended tiers a new project starts with: Windows, Linux, macOS High, Web Medium,
-        // Android and iOS Low, and Compress Terrain Layers on
-        void applyNewProjectTerrainDefaults();
+        // Save Location of a project made now, unless its template chose one (SaveGameSettings::newProjectLocation)
+        void applyNewProjectSaveLocation();
+        // The web game of a project made now gets a place of its own, which no other game of its site has
+        // (getWebSaveFolder): the project's name, for who looks into the storage, and eight random digits
+        void applyNewProjectWebSaveFolder(const std::string& projectName);
 
         // lower-case platform names of the setting: macos, ios, web, android, linux, windows
         static const char* getShadowTierPlatformName(int platform);
@@ -373,6 +399,10 @@ namespace jasperengine::editor{
         void setPhysics3DEnabled(bool enabled);
         bool isPhysics3DEnabled() const;
 
+        // Project Settings > Quality > Platform Defaults: what the settings nobody set are worth. Only the choice: a change
+        // that moves their values too is PlatformDefaultsCmd's (project/PlatformDefaultValues.h)
+        void setPlatformDefaults(PlatformDefaultsMode mode);
+        PlatformDefaultsMode getPlatformDefaults() const;
         // Project Settings > Graphics > Mobile PBR Tier: the extended lobes the Android, iOS and
         // HTML5 exports draw (Reduced: no iridescence, anisotropy direction maps or clear coat
         // normal maps, MaterialPbr). Desktop exports and the editor draw them all.
@@ -483,6 +513,9 @@ namespace jasperengine::editor{
         // Quality > Shader Cost (S108 R15): empty follows the defaults (shadercost::effectiveTargetGpus)
         const std::vector<shadercost::TargetGpu>& getShaderCostGpus() const;
         void setShaderCostGpus(const std::vector<shadercost::TargetGpu>& gpus);
+        // When Over Budget of Android and web builds (R45), Off by default
+        shadercost::BudgetAction getShaderCostBuildAction() const;
+        void setShaderCostBuildAction(shadercost::BudgetAction action);
         const AssetStrippingSettings& getAssetStripping() const;
         void setAssetStripping(const AssetStrippingSettings& settings);
         const std::vector<DefaultPreset>& getPresetManager() const;
@@ -597,6 +630,16 @@ namespace jasperengine::editor{
         // game of that name has the same folder (Exporter::saveFolderNotice)
         bool isSaveFolderFromName() const;
         void setSaveFolderId(const std::string& id, bool fromName = false);
+        // The name the game's web builds save under, and the names earlier ones may have had, with commas
+        // (Exporter::webSaveNames). A project made now has its name from the start (applyNewProjectWebSaveFolder), an
+        // older one from its first web build on. "": none yet
+        const std::string& getWebSaveFolder() const;
+        const std::string& getWebSaveFolderBefore() const;
+        void setWebSaveFolder(const std::string& id, const std::string& before = std::string());
+        // A compiled desktop build was made while Save Location was not chosen: players may have saves in the user
+        // folder, which a prebuilt build does not show (Exporter::saveLocationNotice)
+        bool isCompiledGameBuilt() const;
+        void setCompiledGameBuilt(bool built);
 
         const LoadingSettings& getLoadingSettings() const;
 

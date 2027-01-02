@@ -14,6 +14,7 @@
 #include "AppSettings.h"
 #include "Engine.h"
 #include "Project.h"
+#include "io/StrippedAssets.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderBuilder.h"
 #include "shader/ShaderManifest.h"
@@ -32,6 +33,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 namespace ProjectChecksShaderLogTest_cpp {
@@ -66,6 +68,29 @@ TEST(ProjectChecksShaderLog, CustomShaderWithoutProjectNamesTheFix){
         EXPECT_NE(what.find("open the project"), std::string::npos) << what;
         EXPECT_NE(what.find("check_shader"), std::string::npos) << what;
     }
+}
+
+// Play with the project's Async Loading off loads assets in the call, but compiles no shader there: the
+// exported game has them compiled
+TEST(ProjectChecksShaderLog, PlayCompilesShadersInTheBackground){
+    const bool wasAsync = Engine::isAsyncLoading();
+    const ShaderKey key = ShaderPool::getShaderKey(ShaderType::MESH, 0, ShaderPool::registerCustomShader("shaders/InPlay"));
+    ShaderBuilder builder;
+    Engine::setAsyncLoading(false);
+    Engine::setAsyncLoadingOutsideGame(true);
+    {
+        const StrippedAssets::GameScope game;
+        EXPECT_EQ(builder.buildShader(key, nullptr).state, ResourceLoadState::Loading);
+        // (no project to read it from: it ends failed, on its worker)
+        ResourceLoadState state = ResourceLoadState::Loading;
+        while (state == ResourceLoadState::Loading) {
+            std::this_thread::yield();
+            state = builder.buildShader(key, nullptr).state;
+        }
+        EXPECT_EQ(state, ResourceLoadState::Failed);
+    }
+    Engine::setAsyncLoadingOutsideGame(false);
+    Engine::setAsyncLoading(wasAsync);
 }
 
 // ---- forks of the library shaders on a headless project
@@ -248,6 +273,42 @@ TEST(ProjectChecksShaderForkSlow, PaletteWithoutItsTexturesFails) {
     EXPECT_EQ(shaderCheckErrors(drawnReference(gated, ShaderType::MESH), ShaderType::MESH, std::nullopt), "") << "PAL off";
     const std::string onErrors = shaderCheckErrors(drawnReference(gated, ShaderType::MESH, {"PAL"}), ShaderType::MESH, std::nullopt);
     EXPECT_NE(onErrors.find(expected), std::string::npos) << onErrors;
+}
+
+// a fork of Lit with point shadow code of its own: its variant for a sun alone does not compile, and
+// the check names the line to remove; without that line, or untouched, it passes. An error only the
+// variant for any lights has is found too, and is not the line's
+TEST(ProjectChecksShaderForkSlow, LitForkIsCheckedForDirectionalLightsToo) {
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
+    Project* project = shaderForkHeadless().project.get();
+    ASSERT_TRUE(project);
+    const std::string line = "#define LIT_DIRECTIONAL_VARIANT\n";
+    const std::string code = "#if defined(USE_PUNCTUAL) && defined(USE_SHADOWS)\nfloat ownPointFade(){ return pointShadowData.state[0].x; }\n#endif\n";
+    const std::string broken = "#ifdef USE_PUNCTUAL\n#ifndef DIRECTIONAL_LIGHTS_ONLY\nfloat ownPointFade(){ return noSuchLight; }\n#endif\n#endif\n";
+    ForksOfTheTest forks;
+    const auto errorsOf = [&](const std::string& name, const std::string& ownCode, bool keepLine) {
+        ProjectUtils::ShaderForkPlan plan = ProjectUtils::prepareShaderFork(project, ShaderType::MESH, "shaders", name, false);
+        EXPECT_TRUE(plan.valid) << plan.error;
+        const size_t at = plan.fragContent.find(line);
+        const size_t main = plan.fragContent.find("void main()");
+        EXPECT_NE(at, std::string::npos) << "a fork of Lit has the line";
+        EXPECT_NE(main, std::string::npos);
+        if (at == std::string::npos || main == std::string::npos) return std::string("no fork");
+        plan.fragContent.insert(main, ownCode);
+        if (!keepLine) plan.fragContent.erase(at, line.size());
+        EXPECT_TRUE(ProjectUtils::writeShaderFork(plan));
+        forks.paths.push_back(plan.vertPath);
+        forks.paths.push_back(plan.fragPath);
+        return shaderCheckErrors(plan.base, ShaderType::MESH, ShaderBackend::GLES3);
+    };
+    EXPECT_EQ(errorsOf("lit_untouched", "", true), "");
+    const std::string errors = errorsOf("lit_point_code", code, true);
+    EXPECT_NE(errors.find("shaders/lit_point_code.frag"), std::string::npos) << errors;
+    EXPECT_NE(errors.find("remove its line '#define LIT_DIRECTIONAL_VARIANT'"), std::string::npos) << errors;
+    EXPECT_EQ(errorsOf("lit_point_code_general", code, false), "");
+    const std::string brokenErrors = errorsOf("lit_point_code_broken", broken, true);
+    EXPECT_NE(brokenErrors, "") << "the variant for any lights was not compiled";
+    EXPECT_EQ(brokenErrors.find("remove its line"), std::string::npos) << brokenErrors;
 }
 
 // a line of code above the manifest: the check's findings say why the link failed, and the fix

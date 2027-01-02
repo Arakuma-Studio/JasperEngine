@@ -241,6 +241,9 @@ def copy_project(src: Path, dst: Path) -> None:
             shutil.copytree(entry, dst / entry.name)
         else:
             shutil.copy2(entry, dst / entry.name)
+    # the place of the web game's saves is each new project's own (ProjectSettings::applyNewProjectWebSaveFolder)
+    project = dst / "project.yaml"
+    project.write_text("".join(line for line in project.read_text().splitlines(True) if not line.startswith("webSaveFolder:")))
 
 
 async def make(template_id: str, out_dir: Path) -> None:

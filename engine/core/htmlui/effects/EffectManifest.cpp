@@ -931,6 +931,8 @@ bool EffectManifestParser::parse(const std::string& source, const std::string& p
             }
             if (out.reseedParams.empty())
                 error(line, "@reseed lists the parameters whose change restarts the simulation", "@reseed seed");
+        }else if (name == "fallback"){
+            out.fallback = rest;
         }else if (name == "replay"){
             float seconds = 0.f;
             if (!secondsOf(rest, seconds) || seconds < 0.f || seconds > 30.f){
@@ -941,7 +943,7 @@ bool EffectManifestParser::parse(const std::string& source, const std::string& p
         }else{
             error(line, "unknown manifest directive '@" + name + "'",
                   "@effect, @kind, @category, @summary, @source, @cost, @backdrop, @time, @pointer, @prepass, @margin, @geometry, "
-                  "@suggest-for, @param, @state, @init, @step, @frame, @warmup, @rate, @replay, @reseed, @preset");
+                  "@suggest-for, @param, @state, @init, @step, @frame, @warmup, @rate, @replay, @reseed, @fallback, @preset");
         }
     }
     for (const auto& pending : pendingScatter){
@@ -1133,6 +1135,12 @@ bool EffectManifestParser::validate(const EffectManifest& m, const std::string& 
                 }
             }
         }
+    }
+    if (!m.fallback.empty()){
+        if (!m.stateful())
+            error(m.line, "@fallback is for effects with @state images");
+        else if (!isEffectName(m.fallback) || m.fallback == m.name)
+            error(m.line, "@fallback names another effect", "@fallback smoke");
     }
     bool hasInit = false;
     for (const EffectPassDef& pass : m.passes)

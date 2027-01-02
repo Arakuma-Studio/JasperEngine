@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <algorithm>
+#include <string_view>
 #include <vector>
 #include <string>
 #include <mutex>
@@ -639,8 +640,18 @@ std::string ShaderPool::getMissingShadersDisplayList() {
 }
 
 
-std::string ShaderPool::getShaderName(const std::string& shaderStr){
-    return shaderStr + "_" + getShaderLangStr();
+namespace {
+    // The points shaders that draw quads: no shader type's name, so no name an older player asks for
+    constexpr std::string_view POINTS_NAME = "points";
+    constexpr std::string_view POINT_QUADS_FILE = "pointquads";
+
+    bool startsWithToken(const std::string& name, std::string_view token){
+        return name.compare(0, token.size(), token) == 0 && (name.size() == token.size() || name[token.size()] == '_');
+    }
+}
+
+std::string ShaderPool::getShaderFileStr(const std::string& shaderStr){
+    return startsWithToken(shaderStr, POINTS_NAME) ? std::string(POINT_QUADS_FILE) + shaderStr.substr(POINTS_NAME.size()) : shaderStr;
 }
 
 std::string ShaderPool::getShaderTypeName(ShaderType shaderType, bool lowerCase){
@@ -698,6 +709,23 @@ uint64_t ShaderPool::getShadowsHQProperty(){
     return shaderPropertyBit(33);
 }
 
+// MESH's last bit: the material channel view had it until its channels joined the views' number (56-59).
+// "Limited Lighting": the code of a cheaper case alone, for the picture the general variant gives there
+uint64_t ShaderPool::getShadowsLowProperty(){
+    return shaderPropertyBit(63);
+}
+
+// The same bit without 'Shw' (4), on a variant with pixel ('Puc' 3) or vertex lights ('Vtl' 28): every bit of
+// a MESH key is taken, and a shadowed variant gains little from a shorter light loop (#1895)
+uint64_t ShaderPool::getSingleLightProperty(){
+    return shaderPropertyBit(63);
+}
+
+bool ShaderPool::isSingleLight(uint64_t properties){
+    return (properties & getSingleLightProperty()) && !(properties & shaderPropertyBit(4)) &&
+           (properties & (shaderPropertyBit(3) | shaderPropertyBit(28)));
+}
+
 // The Vertex Animation's bits: MESH 34/35 (upstream gave it 33/34, S10's 'Shq' had 33 first),
 // DEPTH 16/17, GBUFFER 14/15
 uint64_t ShaderPool::getVatProperty(ShaderType shaderType, bool bones){
@@ -741,39 +769,49 @@ uint64_t ShaderPool::getLodFadeProperty(){
     return shaderPropertyBit(40);
 }
 
-// MESH 56-59, after S78's 'Lst' 55: 'Vcv' the view, 'Vcs' one channel as grey, 'Vk1' 'Vk2' its index
-// (R 0, G 1, B 2, A 3). Only the editor's Scene view asks for them (RenderSystem::drawMesh)
+// MESH 56-59, after S78's 'Lst' 55: which view the editor draws, a number (0 none, 1 the Vertex
+// Color view's colour, 2-5 its R, G, B, A, 6-14 the material channels 0-8, 15 the shading views)
+static constexpr int MESH_VIEW_SHIFT = 56;
+static constexpr int MESH_VIEW_VERTEX_COLOR = 1;
+static constexpr int MESH_VIEW_CHANNELS = 6;
+static constexpr int MESH_VIEW_SHADING = 15;
+
+static uint64_t meshViewBits(int view){
+    return (uint64_t)view << MESH_VIEW_SHIFT;
+}
+
+static int meshView(uint64_t properties){
+    return (int)((properties >> MESH_VIEW_SHIFT) & 15);
+}
+
+uint64_t ShaderPool::getEditorViewMask(){
+    return meshViewBits(15);
+}
+
 uint64_t ShaderPool::getVertexColorViewProperties(int channel){
-    if (channel <= 0)
-        return shaderPropertyBit(56);
-    const int index = std::min(channel, 4) - 1;
-    uint64_t bits = shaderPropertyBit(56) | shaderPropertyBit(57);
-    if (index & 1)
-        bits |= shaderPropertyBit(58);
-    if (index & 2)
-        bits |= shaderPropertyBit(59);
-    return bits;
+    return meshViewBits(MESH_VIEW_VERTEX_COLOR + std::clamp(channel, 0, 4));
 }
 
-uint64_t ShaderPool::getVertexColorViewMask(){
-    return shaderPropertyBit(56) | shaderPropertyBit(57) | shaderPropertyBit(58) | shaderPropertyBit(59);
+int ShaderPool::getVertexColorView(uint64_t properties){
+    const int view = meshView(properties);
+    return view >= MESH_VIEW_VERTEX_COLOR && view < MESH_VIEW_CHANNELS ? view - MESH_VIEW_VERTEX_COLOR : -1;
 }
 
-// MESH 63, the last bit: 'Mcv' the material channel view, its channel in V1's 56-59 (the Vertex
-// Color view is never on with it). Only the editor's Scene view asks for it (RenderSystem::drawMesh)
 uint64_t ShaderPool::getMaterialChannelViewProperties(int channel){
-    const uint64_t index = (uint64_t)std::clamp(channel, 0, 15);
-    return shaderPropertyBit(63) | (index << 56);
-}
-
-uint64_t ShaderPool::getMaterialChannelViewMask(){
-    return shaderPropertyBit(63) | getVertexColorViewMask();
+    return meshViewBits(MESH_VIEW_CHANNELS + std::clamp(channel, 0, 8));
 }
 
 int ShaderPool::getMaterialChannel(uint64_t properties){
-    if (!(properties & shaderPropertyBit(63)))
-        return -1;
-    return (int)((properties >> 56) & 15);
+    const int view = meshView(properties);
+    return view >= MESH_VIEW_CHANNELS && view < MESH_VIEW_SHADING ? view - MESH_VIEW_CHANNELS : -1;
+}
+
+uint64_t ShaderPool::getShadingViewProperties(){
+    return meshViewBits(MESH_VIEW_SHADING);
+}
+
+bool ShaderPool::isShadingView(uint64_t properties){
+    return meshView(properties) == MESH_VIEW_SHADING;
 }
 
 // MESH 60-62, after V1's 59 (S105 R57): 'Bk1' and 'Bk2' a field (ShaderPool::BakedLighting), 'Lpt'
@@ -917,7 +955,7 @@ uint64_t ShaderPool::getFogSlicesProperty(ShaderType shaderType){
 int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
     switch (shaderType) {
         // (through S105's 'Bk1', 'Bk2' and 'Lpt', 60-62: a build ships its baked variants, by
-        // names of their own; and the editor's 'Mcv', 63)
+        // names of their own; and the Low shadow tier's 'Lim', 63)
         case ShaderType::MESH:   return 64;
         case ShaderType::DEPTH:  return 27;
         case ShaderType::GBUFFER: return 30;
@@ -952,7 +990,8 @@ int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
         case ShaderType::PASS_PREVIEW: return 3;
         // ShaderPool::getParticlesProperties
         case ShaderType::PARTICLES: return 17;
-        case ShaderType::HTMLUI_PRIM: return 0;
+        // 'Smp': without gradients and blurred shadows
+        case ShaderType::HTMLUI_PRIM: return 1;
         // 'Oir': the OIT resolve, else the contact shadows' mask
         case ShaderType::LIGHTING_PASS: return 1;
         // one program: the kind is a uniform
@@ -1044,8 +1083,8 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             // shader requiring waterexclusion / waterwake in a scene with Water Excluders / Wakes
             case 42: return shortName ? "Wex" : "Water Exclusion";
             case 43: return shortName ? "Wwk" : "Water Wake";
-            // every light of the scene directional (getDirectionalOnlyProperty): the built-in Lit
-            // without the point and spot paths and their resources
+            // every light of the scene directional (getDirectionalOnlyProperty): the built-in Lit,
+            // or a fork that takes it, without the point and spot paths and their resources
             case 44: return shortName ? "Dlo" : "Directional Lights Only";
             // the pixel-snap rule on the vertices (S41, PIXEL_SNAP: includes/pixel_snap.glsl)
             case 45: return shortName ? "Pxs" : "Pixel Snap";
@@ -1066,19 +1105,18 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             case 54: return shortName ? "Tcl" : "Tile Clamp Frame";
             // S78: the scene's Light Steps on a 2D-lit variant (LIGHT2D_STEPS, includes/lighting2d.glsl)
             case 55: return shortName ? "Lst" : "Light Steps";
-            // the editor's Vertex Color Draw Mode (V1 R102, getVertexColorViewProperties): the
-            // view, one channel as grey, and that channel's index
-            case 56: return shortName ? "Vcv" : "Vertex Color View";
-            case 57: return shortName ? "Vcs" : "Vertex Color View Channel";
-            case 58: return shortName ? "Vk1" : "Vertex Color View Channel Bit 1";
-            case 59: return shortName ? "Vk2" : "Vertex Color View Channel Bit 2";
+            // the editor's Draw Modes and debug views (getEditorViewMask): a number, bit by bit
+            case 56: return shortName ? "Vw1" : "Editor View Bit 1";
+            case 57: return shortName ? "Vw2" : "Editor View Bit 2";
+            case 58: return shortName ? "Vw4" : "Editor View Bit 3";
+            case 59: return shortName ? "Vw8" : "Editor View Bit 4";
             // S105 R57 (getBakedLightingProperty): the baked lighting field, then light patterns
             case 60: return shortName ? "Bk1" : "Baked Lighting Bit 1";
             case 61: return shortName ? "Bk2" : "Baked Lighting Bit 2";
             case 62: return shortName ? "Lpt" : "Light Patterns";
-            // the editor's material channel Draw Modes (getMaterialChannelViewProperties): with it,
-            // 56-59 hold the channel
-            case 63: return shortName ? "Mcv" : "Material Channel View";
+            // with shadows the Low tier's lookup alone (USE_SHADOWS_LOW, getShadowsLowProperty), without
+            // them one light (getSingleLightProperty)
+            case 63: return shortName ? "Lim" : "Limited Lighting";
         }
     } else if (shaderType == ShaderType::DEPTH) {
         switch (bit) {
@@ -1178,6 +1216,10 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
     } else if (shaderType == ShaderType::HTMLUI) {
         switch (bit) {
             case 0: return shortName ? "Tex" : "Texture";
+        }
+    } else if (shaderType == ShaderType::HTMLUI_PRIM) {
+        switch (bit) {
+            case 0: return shortName ? "Smp" : "Simple Shapes";
         }
     } else if (shaderType == ShaderType::HTMLUI_POST) {
         // exclusive: a variant has exactly one of them
@@ -1619,11 +1661,17 @@ bool ShaderPool::loadPrecompiledShader(ShaderKey shaderKey, const std::string& s
     // already selected the forked source; the embedded key only checks type+props.
     const ShaderKey storageKey = getStorageKey(shaderKey);
 
-    const std::string base64Shd = getBase64Shader(getShaderName(shaderStr));
-    if (!base64Shd.empty() && ShaderDataSerializer::readFromBytes(Base64::decode(base64Shd), storageKey, shaderData)){
-        return true;
-    }
-    return ShaderDataSerializer::readFromFile("shader://"+getShaderName(shaderStr)+".sdat", storageKey, shaderData);
+    auto load = [&](const std::string& fileStr){
+        const std::string name = fileStr + "_" + getShaderLangStr();
+        const std::string base64Shd = getBase64Shader(name);
+        if (!base64Shd.empty() && ShaderDataSerializer::readFromBytes(Base64::decode(base64Shd), storageKey, shaderData)){
+            return true;
+        }
+        return ShaderDataSerializer::readFromFile("shader://"+name+".sdat", storageKey, shaderData);
+    };
+    const std::string fileStr = getShaderFileStr(shaderStr);
+    // (an export from before the points had a file name of their own)
+    return load(fileStr) || (fileStr != shaderStr && load(shaderStr));
 }
 
 ShaderKey ShaderPool::getKeyWithoutFogSlices(ShaderKey key){
@@ -1653,14 +1701,17 @@ std::vector<uint64_t> ShaderPool::getFallbackProperties(ShaderType shaderType, u
     // Ter, Ist, Txr...).
     // ('Wwk' and 'Wex' first: their block and textures are theirs alone, the water draws without
     // wakes or holes; then 'Dlo': the general variant draws a directional-only scene the same, with
-    // the point and spot resources it binds by reflection. 'Dlo' is the built-in Lit's, the water
+    // the point and spot resources it binds by reflection. 'Dlo' is Lit's and its forks', the water
     // bits a manifest shader's: never in one variant. 'Lst' before them all: the smooth 2D light
     // reads the same block. S105's baked lighting first of all: its texture and its members of the
     // lights' block are bound and written by reflection, so its lights then draw as Realtime ones;
-    // 'Bk1' before 'Bk2', so the masks go after the bounce light)
-    static const int meshBits[] = {62, 60, 61, 55, 43, 42, 44, 21, 12, 23, 4, 20, 19, 7, 8, 2, 1}; // Lpt Bk1 Bk2 Lst Wwk Wex Dlo Sao Fog S2d Shw Mir Ibl Nmp Tan Uv2 Uv1
+    // 'Bk1' before 'Bk2', so the masks go after the bounce light. 'Lim' first: the variant without it
+    // draws the Low tier, and a scene of one light, the same; 'Shw' only together with it)
+    static const int meshBits[] = {63, 62, 60, 61, 55, 43, 42, 44, 21, 12, 23, 4, 20, 19, 7, 8, 2, 1}; // Lim Lpt Bk1 Bk2 Lst Wwk Wex Dlo Sao Fog S2d Shw Mir Ibl Nmp Tan Uv2 Uv1
     static const int depthBits[] = {7, 0};                               // Ams Tex
     static const int gbufferBits[] = {16, 17, 8, 0};                     // Occ Uv2 Mrt Bct
+    // the general program draws every instance the simple one does
+    static const int htmlUIPrimBits[] = {0};                             // Smp
 
     const int* bits = nullptr;
     size_t bitCount = 0;
@@ -1673,6 +1724,9 @@ std::vector<uint64_t> ShaderPool::getFallbackProperties(ShaderType shaderType, u
     }else if (shaderType == ShaderType::GBUFFER){
         bits = gbufferBits;
         bitCount = sizeof(gbufferBits) / sizeof(gbufferBits[0]);
+    }else if (shaderType == ShaderType::HTMLUI_PRIM){
+        bits = htmlUIPrimBits;
+        bitCount = sizeof(htmlUIPrimBits) / sizeof(htmlUIPrimBits[0]);
     }
 
     std::vector<uint64_t> present;
@@ -1683,6 +1737,15 @@ std::vector<uint64_t> ShaderPool::getFallbackProperties(ShaderType shaderType, u
 
     // fewest features dropped first; among as many, the earlier ones in the order above
     std::vector<uint64_t> candidates;
+    // a build for the Low tier alone has the shadows' Low variants only: the same blocks and textures,
+    // the Medium tier's softer edge and cascade blend left out. After the variant without 'Dlo', which
+    // draws the same picture, and before those that give up something seen
+    if (shaderType == ShaderType::MESH && (properties & shaderPropertyBit(4)) && !(properties & (getShadowsHQProperty() | getShadowsLowProperty()))){
+        const uint64_t general = properties & ~getDirectionalOnlyProperty();
+        if (general != properties)
+            candidates.push_back(general);
+        candidates.push_back(properties | getShadowsLowProperty());
+    }
     const uint32_t combinations = 1u << present.size();
     for (size_t dropped = 1; dropped <= present.size(); dropped++){
         for (uint32_t combination = 1; combination < combinations; combination++){
@@ -1694,7 +1757,10 @@ std::vector<uint64_t> ShaderPool::getFallbackProperties(ShaderType shaderType, u
                     count++;
                 }
             }
-            if (count == dropped)
+            // without 'Shw' the Low tier's bit means one light: that variant draws the first light alone
+            if (shaderType == ShaderType::MESH && isSingleLight(candidate) && !isSingleLight(properties))
+                continue;
+            if (count == dropped && (candidates.empty() || candidate != candidates.front()))
                 candidates.push_back(candidate);
         }
     }
@@ -1734,10 +1800,13 @@ std::vector<ShaderKey> ShaderPool::getPrecompiledShaderKeys(){
 
     auto addName = [&](std::string name){
         if (name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0){
+            name.resize(name.size() - suffix.size());
+            if (startsWithToken(name, POINT_QUADS_FILE))
+                name.replace(0, POINT_QUADS_FILE.size(), POINTS_NAME);
             ShaderKey key;
             // forked shaders' names carry their file, not a key: they warm up through a
             // ShaderVariantCollection that names the fork
-            if (parseShaderStr(name.substr(0, name.size() - suffix.size()), key))
+            if (parseShaderStr(name, key))
                 keys.insert(key);
         }
     };
@@ -2290,9 +2359,9 @@ uint64_t ShaderPool::getValidPropertyMask(ShaderType shaderType) {
 ShaderKey ShaderPool::normalizeKey(ShaderKey key) {
     ShaderType type = getShaderTypeFromKey(key);
     key.properties &= getValidPropertyMask(type);
-    // the high-quality shadow filters only exist in a variant that receives shadows
+    // the shadow tiers' variants only exist where shadows are received
     if (type == ShaderType::MESH && !(key.properties & shaderPropertyBit(4)))
-        key.properties &= ~getShadowsHQProperty();
+        key.properties &= ~(getShadowsHQProperty() | (isSingleLight(key.properties) ? 0 : getShadowsLowProperty()));
     // Light Steps only exist on the 2D light path
     if (type == ShaderType::MESH && !(key.properties & shaderPropertyBit(22)))
         key.properties &= ~getLight2DStepsProperty();
@@ -2445,6 +2514,10 @@ uint64_t ShaderPool::getHtmlUIProperties(bool texture){
     return prop;
 }
 
+uint64_t ShaderPool::getHtmlUIPrimProperties(bool simple){
+    return simple ? shaderPropertyBit(0) : 0;
+}
+
 uint64_t ShaderPool::getHtmlUIPostProperties(HtmlUIPostVariant variant){
     return shaderPropertyBit(static_cast<int>(variant));
 }
@@ -2454,7 +2527,8 @@ std::vector<std::pair<ShaderType, uint64_t>> ShaderPool::getHtmlUIVariants(){
     variants.push_back({ShaderType::HTMLUI, getHtmlUIProperties(false)});
     variants.push_back({ShaderType::HTMLUI, getHtmlUIProperties(true)});
     variants.push_back({ShaderType::HTMLUI_GRADIENT, 0});
-    variants.push_back({ShaderType::HTMLUI_PRIM, 0});
+    variants.push_back({ShaderType::HTMLUI_PRIM, getHtmlUIPrimProperties(false)});
+    variants.push_back({ShaderType::HTMLUI_PRIM, getHtmlUIPrimProperties(true)});
     for (int variant = 0; variant < HTMLUI_POST_VARIANT_COUNT; variant++){
         variants.push_back({ShaderType::HTMLUI_POST, getHtmlUIPostProperties((HtmlUIPostVariant)variant)});
     }

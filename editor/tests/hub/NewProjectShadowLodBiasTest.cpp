@@ -8,6 +8,7 @@
 // Every template's start scene draws through a camera of its own (no-camera spec): a new project's
 // Game view shows its world, not "No cameras rendering".
 
+#include "Generator.h"
 #include "Project.h"
 #include "Stream.h"
 #include "Workspace.h"
@@ -17,10 +18,14 @@
 #include "Engine.h"
 #include "device/DeviceSettings.h"
 #include "project/ProjectSettings.h"
+#include "texture/TextureImportSettings.h"
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <filesystem>
+#include <string>
+#include <vector>
 
 namespace NewProjectShadowLodBiasTest_cpp {
 
@@ -42,11 +47,44 @@ TEST(NewProjectShadowLodBias, TemplatesAndOldProjectsReadOne) {
         Project project;
         Stream::decodeProject(&project, YAML::LoadFile((made / "project.yaml").string()), Workspace());
         EXPECT_FLOAT_EQ(project.settings().getDeviceSettings().shadowLodBias, 1.0f) << id;
+        EXPECT_TRUE(project.settings().getLoadingSettings().asyncLoading) << id << ": a new project loads in the background";
     }
     // a project.yaml from before: no device block
     Project old;
     Stream::decodeProject(&old, YAML::Load("name: Old\nvsync: true\n"), Workspace());
     EXPECT_FLOAT_EQ(old.settings().getDeviceSettings().shadowLodBias, 1.0f);
+    EXPECT_FALSE(old.settings().getLoadingSettings().asyncLoading) << "an older project loads as it did";
+}
+
+// The web's Low-Memory Fallback cuts textures to 16-bit colour: no new project does it by itself, an
+// existing one keeps what it shipped with
+TEST(NewProjectTextures, NoPlatformCutsColoursUnlessTheProjectSaysSo) {
+    TestTempDir dir("low-memory-fallback");
+    const auto read = [](const fs::path& file) {
+        Project project;
+        Stream::decodeProject(&project, YAML::LoadFile(file.string()), Workspace());
+        return project.settings().getTextureSettings().lowMemoryFallback;
+    };
+    const std::array<bool, 3> off = {false, false, false}, older = {false, false, true};
+
+    editor::test::ensureEngine();
+    Project created;
+    std::string error;
+    ASSERT_TRUE(created.createProjectAt(dir / "created", "Created", &error)) << error;
+    ASSERT_TRUE(created.saveProject());
+    EXPECT_EQ(read(dir / "created" / "project.yaml"), off);
+    editor::test::closeProject(created);
+
+    const std::vector<ProjectTemplate> list = templates::all(templates::userDirectory(dir.path() / "settings"));
+    for (const char* id : {"empty", "3d", "2d", "2d-pixel-art", "ui"}) {
+        const ProjectTemplate* info = templates::find(list, id);
+        ASSERT_NE(info, nullptr) << id;
+        ASSERT_TRUE(templates::materialize(*info, dir.path() / id, error)) << id << ": " << error;
+        EXPECT_EQ(read(dir.path() / id / "project.yaml"), off) << id;
+    }
+
+    TestTempDir::write(dir / "old" / "project.yaml", "name: Old\ntexture:\n  platforms:\n    web:\n      memoryBudgetMB: 256\n");
+    EXPECT_EQ(read(dir / "old" / "project.yaml"), older);
 }
 
 TEST(NewProjectTemplates, TheStartSceneHasACameraRendering) {

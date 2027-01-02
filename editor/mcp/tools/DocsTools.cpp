@@ -16,6 +16,7 @@
 
 #include "Generator.h"
 #include "Project.h"
+#include "shadercost/ShaderCostFindings.h"
 #include "util/FileUtils.h"
 
 #include "mcp_docs.h"
@@ -27,6 +28,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace jasperengine::editor::mcp {
@@ -35,18 +37,19 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// A part of a big document, served as its own resource jasper://docs/<doc>/<slug>
+// A part of a big document, served as its own resource jasper://docs/<doc>/<slug>. The texts here
+// are views of the documents embedded in the editor: no copy of them is kept
 struct DocSection {
     std::string slug;
     std::string title;   // the heading without '#'
-    std::string text;
+    std::string_view text;
 };
 
 struct Doc {
     std::string name;
-    std::string text;
+    std::string_view text;
     std::string title;   // first "# " heading
-    std::string intro;   // text before the first "## " (big documents)
+    std::string_view intro;   // text before the first "## " (big documents)
     std::vector<DocSection> sections;   // empty: the document is served whole
 };
 
@@ -67,32 +70,46 @@ std::string slugOf(const std::string& heading) {
     return slug.empty() ? "section" : slug;
 }
 
-std::string headingText(const std::string& line) {
+std::string headingText(std::string_view line) {
     size_t i = 0;
     while (i < line.size() && line[i] == '#') i++;
     while (i < line.size() && line[i] == ' ') i++;
-    return line.substr(i);
+    return std::string(line.substr(i));
+}
+
+// The next line of text from `at` on, without its line break; false at the end
+bool nextLine(std::string_view text, size_t& at, std::string_view& line) {
+    if (at >= text.size()) return false;
+    const size_t end = std::min(text.find('\n', at), text.size());
+    line = text.substr(at, end - at);
+    at = end + 1;
+    return true;
 }
 
 // Splits text at lines starting with `marker` ("## " / "### "): {heading, chunk} pairs, the
-// chunk before the first heading has an empty heading
-std::vector<std::pair<std::string, std::string>> splitAt(const std::string& text, const std::string& marker) {
-    std::vector<std::pair<std::string, std::string>> out{{"", ""}};
-    std::istringstream in(text);
-    std::string line;
+// chunk before the first heading has an empty heading. The chunks follow each other in text
+std::vector<std::pair<std::string, std::string_view>> splitAt(std::string_view text, std::string_view marker) {
+    std::vector<std::pair<std::string, std::string_view>> out{{"", {}}};
+    size_t start = 0;   // of the last chunk
+    size_t at = 0;
+    std::string_view line;
     bool fence = false;
-    while (std::getline(in, line)) {
-        if (line.rfind("```", 0) == 0) fence = !fence;
-        if (!fence && line.rfind(marker, 0) == 0) out.push_back({headingText(line), ""});
-        out.back().second += line + "\n";
+    for (size_t lineStart = 0; nextLine(text, at, line); lineStart = at) {
+        if (line.starts_with("```")) fence = !fence;
+        if (!fence && line.starts_with(marker)) {
+            out.back().second = text.substr(start, lineStart - start);
+            out.push_back({headingText(line), {}});
+            start = lineStart;
+        }
     }
+    out.back().second = text.substr(start);
     return out;
 }
 
 void splitDoc(Doc& doc) {
     if (doc.text.size() <= DOC_SPLIT) return;
     std::set<std::string> used;
-    auto add = [&](const std::string& title, const std::string& text) {
+    auto add = [&](const std::string& title, std::string_view text) {
         std::string slug = slugOf(title);
         for (int n = 2; used.count(slug); n++) slug = slugOf(title) + "-" + std::to_string(n);
         used.insert(slug);
@@ -108,7 +125,9 @@ void splitDoc(Doc& doc) {
         }
         const auto sub = splitAt(text, "### ");
         // the section's own lead-in goes with its first subsection
-        for (size_t j = 1; j < sub.size(); j++) add(sub[j].first, (j == 1 ? sub[0].second : std::string()) + sub[j].second);
+        for (size_t j = 1; j < sub.size(); j++) {
+            add(sub[j].first, j == 1 ? text.substr(0, sub[0].second.size() + sub[1].second.size()) : sub[j].second);
+        }
         if (sub.size() == 1) add(title, text);
     }
 }
@@ -116,8 +135,8 @@ void splitDoc(Doc& doc) {
 // What jasper://docs/<name> serves: the whole text, or for a split document its intro and the
 // section index
 std::string docMain(const Doc& doc) {
-    if (doc.sections.empty()) return doc.text;
-    std::string text = doc.intro;
+    if (doc.sections.empty()) return std::string(doc.text);
+    std::string text(doc.intro);
     text += "\n## Sections\n\nThis reference is split: read only the sections you need (resources/read).\n\n";
     for (const DocSection& section : doc.sections) {
         text += "- `jasper://docs/" + doc.name + "/" + section.slug + "`: " + section.title + " (" +
@@ -134,11 +153,11 @@ const std::vector<Doc>& docs() {
             if (name == "README") continue;   // the maintainers' index; jasper://docs replaces it
             Doc doc;
             doc.name = name;
-            doc.text.assign(reinterpret_cast<const char*>(embedded.data), embedded.size);
-            std::istringstream in(doc.text);
-            std::string line;
-            while (std::getline(in, line)) {
-                if (line.rfind("# ", 0) == 0) {
+            doc.text = std::string_view(reinterpret_cast<const char*>(embedded.data), embedded.size);
+            size_t at = 0;
+            std::string_view line;
+            while (nextLine(doc.text, at, line)) {
+                if (line.starts_with("# ")) {
                     doc.title = line.substr(2);
                     break;
                 }
@@ -245,26 +264,28 @@ Json searchDocs(const std::string& query, size_t maxResults) {
     std::vector<Hit> scored;
     struct Piece {
         std::string uri;
-        const std::string* text;
+        std::string_view text;
         bool reference;
     };
     std::vector<Piece> pieces;
     for (const Doc& doc : docs()) {
         const bool reference = doc.name == "lua-api" || doc.name == "lua-api-reference" || doc.name == "cpp-scripting";
         if (doc.sections.empty()) {
-            pieces.push_back({"jasper://docs/" + doc.name, &doc.text, reference});
+            pieces.push_back({"jasper://docs/" + doc.name, doc.text, reference});
             continue;
         }
-        pieces.push_back({"jasper://docs/" + doc.name, &doc.intro, reference});
+        pieces.push_back({"jasper://docs/" + doc.name, doc.intro, reference});
         for (const DocSection& section : doc.sections) {
-            pieces.push_back({"jasper://docs/" + doc.name + "/" + section.slug, &section.text, reference});
+            pieces.push_back({"jasper://docs/" + doc.name + "/" + section.slug, section.text, reference});
         }
     }
     for (const Piece& piece : pieces) {
-        std::istringstream in(*piece.text);
-        std::string line, heading;
+        std::string heading;
+        std::string_view view;
+        size_t at = 0;
         int number = 0;
-        while (std::getline(in, line)) {
+        while (nextLine(piece.text, at, view)) {
+            const std::string line(view);
             number++;
             if (line.rfind("#", 0) == 0) {
                 heading = line;
@@ -298,9 +319,9 @@ Json searchDocs(const std::string& query, size_t maxResults) {
     return hits;
 }
 
-ResourceResult textResource(const std::string& uri, const std::string& mime, const std::string& text) {
+ResourceResult textResource(const std::string& uri, const std::string& mime, std::string_view text) {
     ResourceResult result;
-    result.contents.push_back({uri, mime, text, {}});
+    result.contents.push_back({uri, mime, std::string(text), {}});
     return result;
 }
 
@@ -827,16 +848,7 @@ void registerDocsTools(McpRegistry& registry) {
             PromptResult result;
             const std::string target = args.count("target") && !args.at("target").empty() ? args.at("target") : "the selected scene";
             result.description = "Make " + target + " cheaper on phones";
-            const std::string text =
-                "Make the shaders of " + target + " cheaper on phone GPUs without changing how they look. Read \"Optimise a shader\" in "
-                "jasper://docs/shaders first.\n"
-                "1. tool_groups {\"enable\": [\"profiling\"]}, then analyze_shader. If the Mali Offline Compiler is missing, ask me about "
-                "Arm's licence and wait for my answer before you install anything.\n"
-                "2. Take the most expensive shader and its next step. Stop if it says the shader is not the problem.\n"
-                "3. Fork it if it is the engine's, analyze it, change one thing, and analyze_shader with compare_to its snapshot. Do what its "
-                "next says: keep the change, or put it back.\n"
-                "4. Stop after three changes without a gain.\n"
-                "5. Report the cycles before and after per GPU, what you changed, and that cycles are an estimate, not a frame time.";
+            const std::string text = shadercost::optimizePrompt("the shaders of " + target);
             result.messages.push_back({{"role", "user"}, {"content", {{"type", "text"}, {"text", text}}}});
             return result;
         };

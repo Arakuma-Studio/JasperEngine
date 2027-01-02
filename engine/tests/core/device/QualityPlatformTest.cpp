@@ -9,9 +9,12 @@
 
 #include "Engine.h"
 #include "Scene.h"
+#include "component/FogComponent.h"
+#include "component/LightComponent.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "device/Device.h"
+#include "device/PlatformDefaults.h"
 #include "device/QualityResolver.h"
 #include "navigation/NavTypes.h"
 #include "object/Camera.h"
@@ -19,6 +22,7 @@
 #include "object/Primitive.h"
 #include "object/Terrain.h"
 #include "particles/ParticleWorld.h"
+#include "pool/ShaderPool.h"
 #include "render/LightingTiers.h"
 #include "render/shadow/ShadowTiers.h"
 #include "subsystem/RenderSystem.h"
@@ -34,6 +38,8 @@
 
 #include <array>
 #include <functional>
+#include <memory>
+#include <utility>
 #include <vector>
 
 namespace QualityPlatformTest_cpp {
@@ -85,6 +91,7 @@ namespace {
 
         void TearDown() override{
             Device::resetSession();
+            PlatformDefaults::setMode(PlatformDefaultsMode::PER_PLATFORM);
             for (int p = 0; p < PLATFORMS; p++)
                 ShadowTiers::setPlatformTier(p, (ShadowTier)shadowsBefore[p]);
             Engine::setAtmosphereQualityDefaults(fogBefore[0], fogBefore[1], fogBefore[2]);
@@ -153,6 +160,41 @@ TEST_F(QualityPlatform, ASimulatedPlatformResolvesToItsOwnValues){
     }
 }
 
+// Platform Defaults Equal: what no setting decides has one value on every platform, one a phone can
+// carry; what is memory keeps the platform's
+TEST_F(QualityPlatform, EqualDefaultsAreTheSameOnEveryPlatform){
+    PlatformDefaults::setMode(PlatformDefaultsMode::EQUAL);
+    struct Row {
+        const char* name;
+        std::function<double(Platform)> now;
+        double expected;
+    };
+    const std::vector<Row> rows = {
+        {"shadow tier", [](Platform p){ return (double)(int)ShadowTiers::defaultTier((int)p); }, (double)(int)ShadowTier::MEDIUM},
+        {"lighting tier", [](Platform){ return (double)(int)LightingTiers::getTier(); }, (double)(int)LightingTier::MEDIUM},
+        {"tiled lights", [](Platform){ return LightingTiers::usesTiledLights() ? 1.0 : 0.0; }, 1},
+        {"particles", [](Platform){ return (double)particles::defaultWorldBudget(); }, 65536},
+        {"carved tiles", [](Platform){ return (double)nav::NavigationSettings::defaults().effectiveCarveTilesPerTick(); }, 2},
+        {"wake map", [](Platform){ return (double)WaterInteractionSystem::getWakeMapSize((int)WaterWakeResolution::AUTO); }, 128},
+        {"voxel tier", [](Platform){ return (double)(int)voxelPlatformLimits().autoTier; }, (double)(int)VoxelTier::Medium},
+        {"world detail distance", [](Platform p){ return (double)terrainWorldPlatformBudget(p).lodDistance; }, 0.5},
+        {"world near tiles", [](Platform p){ return (double)terrainWorldPlatformBudget(p).nearTiles; }, 6},
+        {"world collision", [](Platform p){ return (double)terrainWorldPlatformBudget(p).collisionRadius; }, 128},
+    };
+    for (const Row& row : rows){
+        for (int p = 0; p < PLATFORMS; p++){
+            simulate((Platform)p);
+            EXPECT_DOUBLE_EQ(row.now((Platform)p), row.expected) << row.name << " on " << DeviceNames::platform((Platform)p);
+        }
+    }
+    const PerPlatform voxelMiB = {256, 256, 32, 64, 256, 256}, worldTiles = {64, 64, 16, 20, 64, 64};
+    for (int p = 0; p < PLATFORMS; p++){
+        simulate((Platform)p);
+        EXPECT_EQ((int)(voxelPlatformLimits().cpuBudget >> 20), voxelMiB[p]) << DeviceNames::platform((Platform)p);
+        EXPECT_EQ(terrainWorldPlatformBudget((Platform)p).poolSize, worldTiles[p]) << DeviceNames::platform((Platform)p);
+    }
+}
+
 TEST_F(QualityPlatform, NamesOfThePlatforms){
     for (int p = 0; p < PLATFORMS; p++){
         Platform platform = Platform::MacOS;
@@ -186,6 +228,102 @@ TEST_F(QualityPlatformGpu, ShadowsDrawAtTheSimulatedPlatformsTier){
         EXPECT_EQ((int)scene.getEffectiveShadowTier(), SHADOW_TIERS[p]) << DeviceNames::platform((Platform)p);
     }
     Engine::removeScene(&scene);
+}
+
+// What Shader Cost lists for a phone while the computer draws: the variants that phone's tier loads.
+// Capsule shadows are not in it: no tier decides them, so they are the same on every one.
+TEST_F(QualityPlatformGpu, ATiersVariantsAreKnownBeforeItDraws){
+    JASPER_REQUIRE_GPU();
+    GpuEnvironment::resetView();
+    QualityResolver::setSettings(DeviceSettings::recommended());
+    Scene scene;
+    Camera camera(&scene);
+    camera.setPosition(0.0f, 3.0f, 6.0f);
+    // away from the boxes: what loads is compared, and a software GPU takes seconds to draw with each variant
+    camera.setTarget(0.0f, 3.0f, 12.0f);
+    camera.activate();
+    Primitive box(&scene), glass(&scene);
+    for (Primitive* shape : {&box, &glass}) shape->createBox(1.0f, 1.0f, 1.0f);
+    Material clear;
+    clear.alphaMode = MaterialAlphaMode::BLEND;
+    clear.baseColorFactor.w = 0.5f;
+    glass.setMaterial(clear);
+    Light sun(&scene), lamp(&scene);
+    sun.setType(LightType::DIRECTIONAL);
+    sun.setDirection(-0.4f, -1.0f, -0.3f);
+    sun.setShadows(true);
+    scene.getComponent<LightComponent>(sun.getEntity()).contactShadows = true;
+    lamp.setType(LightType::POINT);
+    lamp.setPosition(0.0f, 2.0f, 2.0f);
+    lamp.setRange(10.0f);
+    FogComponent fog;
+    fog.type = FogType::HEIGHT;
+    fog.volumetric = true;
+    scene.addComponent<FogComponent>(scene.createEntity(), fog);
+    scene.setSSAOEnabled(true);
+    PostProcessingSettings post = scene.getPostProcessing();
+    post.vignetteEnabled = true;   // in the objects' shaders, but in the uber pass where a tier scales the image
+    scene.setPostProcessing(post);
+    ShadowTiers::setPlatformTier((int)Platform::Android, ShadowTier::HIGH);
+    Engine::setScene(&scene);
+
+    const std::shared_ptr<RenderSystem> renderer = scene.getSystem<RenderSystem>();
+    const auto draw = [&](){
+        GpuEnvironment::drawFrames(3);   // the update that sees the tier asks for the variants
+        EXPECT_TRUE(GpuEnvironment::runFrames([&renderer](){ return renderer->isAllLoaded(); }));
+        GpuEnvironment::drawFrames(3);
+    };
+    // the colour variant of both boxes: loaded, or as resolved in an environment
+    using Variants = std::vector<std::pair<uint64_t, uint64_t>>;
+    const auto loaded = [&](){
+        Variants variants;
+        for (Primitive* shape : {&box, &glass}){
+            const Submesh& submesh = scene.getComponent<MeshComponent>(shape->getEntity()).submeshes[0];
+            variants.push_back({submesh.shaderProperties, submesh.litDefineBits});
+        }
+        return variants;
+    };
+    const auto resolved = [&](const MeshShaderEnvironment& environment){
+        Variants variants;
+        for (Primitive* shape : {&box, &glass}){
+            const SubmeshShaderVariant variant = renderer->getLoadedSubmeshVariant(
+                shape->getEntity(), scene.getComponent<MeshComponent>(shape->getEntity()), 0, environment);
+            variants.push_back({variant.properties, MaterialPbr::getDefineBits(variant.litDefines)});
+        }
+        return variants;
+    };
+
+    draw();
+    const Variants computer = loaded();
+    EXPECT_EQ(resolved(renderer->getMeshShaderEnvironment()), computer);
+    EXPECT_EQ(resolved(renderer->resolveMeshShaderEnvironment()), computer) << "no other tier asked for";
+    const std::array<DeviceTier, 3> tiers = {DeviceTier::Low, DeviceTier::Medium, DeviceTier::High};
+    std::vector<Variants> perTier;
+    for (DeviceTier tier : tiers){
+        {
+            const QualityTargetScope phone(Platform::Android, tier);
+            perTier.push_back(resolved(renderer->resolveMeshShaderEnvironment()));
+        }
+        EXPECT_EQ(resolved(renderer->resolveMeshShaderEnvironment()), computer) << DeviceNames::tierLabel(tier) << ": asked for, and over";
+    }
+    draw();
+    EXPECT_EQ(loaded(), computer) << "asking changes nothing that draws";
+    for (size_t t = 0; t < tiers.size(); t++){
+        const DeviceTier tier = tiers[t];
+        DeviceSimulation simulation;
+        simulation.platform = Platform::Android;
+        simulation.tier = tier;
+        Device::setSimulation(simulation);
+        draw();
+        EXPECT_EQ(perTier[t], loaded()) << DeviceNames::tierLabel(tier);
+        EXPECT_EQ((loaded()[0].first & ShaderPool::getShadowsLowProperty()) != 0, tier == DeviceTier::Low)
+            << DeviceNames::tierLabel(tier) << ": the cap alone gives a phone the Low shadow variants";
+    }
+    Device::resetSession();
+    EXPECT_NE(perTier[0], perTier[1]) << "Low has no tiles, SSAO, fog slices nor High shadows";
+    EXPECT_NE(perTier[0], perTier[2]);
+    Engine::removeScene(&scene);
+    QualityResolver::reset();
 }
 
 }

@@ -4,7 +4,9 @@
 #include "GameRunner.h"
 
 #include "Engine.h"
+#include "Input.h"
 #include "Log.h"
+#include "PlatformConfig.h"
 #include "Scene.h"
 #include "Screen.h"
 #include "System.h"
@@ -17,6 +19,7 @@
 #include "debug/DebugDraw.h"
 #include "debug/EventTrace.h"
 #include "device/Device.h"
+#include "device/PlatformDefaults.h"
 #include "input/InputActions.h"
 #include "io/ContentFiles.h"
 #include "io/Data.h"
@@ -389,8 +392,11 @@ void applySettings(const PlayerConfig& game) {
     if (game.defaultFilterPoint) Engine::setDefaultTextureFilter(TextureFilter::NEAREST);
     pixelart::BitmapTextCache::get().setBudgetMiB(game.bitmapTextCacheMiB);
     UISystem::setDefaultFont(game.uiDefaultFont);
+    Screen::setKeyboardAvoidance(game.uiKeyboardAvoidance);
     if (game.canvasScaler != CanvasScalerSettings()) Engine::setDefaultCanvasScaler(game.canvasScaler);
     Engine::setTextureStrategy(game.textureStrategy);
+    // before anything reads a platform's default
+    PlatformDefaults::setMode(game.platformDefaults);
     Engine::setAtmosphereQualityDefaults(game.atmosphereQuality[0], game.atmosphereQuality[1], game.atmosphereQuality[2]);
     Engine::setFoliageQualityDefaults(game.foliageQuality[0], game.foliageQuality[1], game.foliageQuality[2], game.foliageQualityUncapped);
     Engine::setFoliageDistanceScaleDefaults(game.foliageDistanceScale[0], game.foliageDistanceScale[1], game.foliageDistanceScale[2]);
@@ -402,6 +408,10 @@ void applySettings(const PlayerConfig& game) {
     Engine::setMaxDeltatime(static_cast<float>(game.maximumDeltaTime));
     Engine::setSmoothStartFrames(game.smoothStartFrames);
     if (game.simulateTouchFromMouse) Engine::setCallTouchInMouseEvent(true);
+    Input::dragThreshold = game.dragThreshold;
+    // before the window, which asks the X server for them
+    platformConfig().linuxTouch = game.linuxTouch;
+    Input::setRawMouseDelta(game.rawMouseDelta);
     // before the first scene's scripts
     LuaBinding::setSharedScriptModules(game.sharedScriptModules);
     GamepadCursor::setDefaults(game.gamepadCursor);
@@ -498,6 +508,7 @@ void applySettings(const PlayerConfig& game) {
     if (!game.shaderGlobals.empty()) ShaderGlobals::declare(game.shaderGlobals);
     // before any material reads a fork's manifest (an older game.json: the project root)
     ShaderManifests::setForkAssetsDir(game.shaderForkAssetsDir);
+    ShaderManifests::setCookedVertexStages(game.engineVertexForks);
     // Project Settings > Debug, before the first scene (its scripts may read DebugOverlay)
 #if JASPERENGINE_DEVELOPMENT_BUILD || defined(DEBUG)
     Engine::setDevelopmentBuild(true);
@@ -545,6 +556,7 @@ void runGame(const PlayerConfig& game, const ProjectHooks& hooks, const std::str
     if (config.loadingScene != 0 && config.findScene(config.loadingScene)) SceneManager::setLoadingScene(config.loadingScene);
     if (config.loadingDelay != 0.0f) SceneManager::setLoadingDelay(config.loadingDelay);
     if (config.loadingTimeout != 5.0f) SceneManager::setLoadingTimeout(config.loadingTimeout);
+    if (!config.shaderLoadingBar) SceneManager::setShaderLoadingBarEnabled(false);
 
     const std::string& requested = RunControl::options().scene;
     // --scene may name a scene only a bundle file has: the player checked game.json's alone, so a

@@ -198,7 +198,7 @@ async def test_project_atmosphere_quality(ed: Editor):
     got = await ed.call("get_project_settings", keys=["quality.atmosphere_quality_desktop", "quality.atmosphere_quality_mobile",
                                                       "quality.atmosphere_quality_web"])
     settings = got.get("settings", got)
-    ed.check_eq(settings["quality.atmosphere_quality_desktop"], "high", "desktop default")
+    ed.check_eq(settings["quality.atmosphere_quality_desktop"], "low", "a new project is equal on every platform")
     ed.check_eq(settings["quality.atmosphere_quality_mobile"], "low", "mobile default")
     ed.check_eq(settings["quality.atmosphere_quality_web"], "low", "web default")
     await ed.call("set_project_settings", values={"quality.atmosphere_quality_mobile": "off"})

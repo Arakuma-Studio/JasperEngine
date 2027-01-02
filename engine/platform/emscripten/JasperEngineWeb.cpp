@@ -3,6 +3,7 @@
 
 #include "JasperEngineWeb.h"
 #include "WebKeyMap.h"
+#include "WebMemoryPressure.h"
 #include "WebTextEntry.h"
 
 #include <stdio.h>
@@ -13,6 +14,7 @@
 
 #include <emscripten/emscripten.h>
 #include <emscripten/heap.h>
+#include <GLES3/gl3.h>
 
 #include "Engine.h"
 #include "device/Device.h"
@@ -22,7 +24,9 @@
 #include "Log.h"
 #include "render/SystemRender.h"
 #include "PlatformConfig.h"
+#include "io/UserDataHome.h"
 #include "player/RunControl.h"
+#include "save/SaveFormat.h"
 #include "save/SaveGameStore.h"
 #include "util/FrameLimiter.h"
 #include "util/PlatformRules.h"
@@ -69,16 +73,27 @@ namespace {
     // Engine.targetFrameRate: animation frames that are not due draw nothing
     jasperengine::FrameLimiter frameLimiter;
 
-    // S41 R16: while a Pixel Perfect Camera or an integer Scaling draws, the canvas backing store
-    // is its CSS size times devicePixelRatio and the browser never resamples it (pixelated): the
-    // integer scale is over physical pixels. Input arrives in CSS pixels and is scaled by it.
+    // The canvas backing store is its CSS size times this: devicePixelRatio up to Project Settings > Web >
+    // Max Pixel Ratio. S41 R16: while a Pixel Perfect Camera or an integer Scaling draws it is all of
+    // devicePixelRatio and the browser never resamples it (pixelated): the integer scale is over physical
+    // pixels. Input arrives in CSS pixels and is scaled by it.
     double webCanvasPixelRatio = 1.0;
     bool webCanvasPixelated = false;
     // a canvas the page does not size (its CSS size follows its width and height attributes, as
     // the player's shell has it) gets its CSS size pinned while the backing store is larger:
     // otherwise every frame would grow it by the ratio again
     bool webCanvasCssPinned = false;
-    double webCanvasPinnedWidth = 0.0, webCanvasPinnedHeight = 0.0;
+
+    // the bottom of the canvas the on-screen keyboard covers, CSS pixels (jasper_web_keyboard)
+    float webKeyboardCovered = 0.0f;
+
+    // Screen.keyboardArea in the canvas's own pixels: again when the canvas gets another size
+    void applyWebKeyboard(){
+        const float width = (float)jasperengine::System::instance().getScreenWidth();
+        const float height = (float)jasperengine::System::instance().getScreenHeight();
+        const float covered = std::min((float)std::round(webKeyboardCovered * webCanvasPixelRatio), height);
+        jasperengine::Screen::setPlatformKeyboardArea(jasperengine::Rect(0.0f, height - covered, width, covered));
+    }
 
     bool pixelArtView(){
         const jasperengine::Scaling scaling = jasperengine::Engine::getScalingMode();
@@ -113,7 +128,7 @@ extern "C" {
 
     EMSCRIPTEN_KEEPALIVE 
     void changeCanvasSize(int nWidth, int nHeight){
-        JasperEngineWeb::changeCanvasSize(nWidth, nHeight);
+        JasperEngineWeb::resizeFromPage(nWidth, nHeight);
     }
 
     EMSCRIPTEN_KEEPALIVE 
@@ -126,20 +141,30 @@ extern "C" {
             JasperEngineWeb::setEnabledIDB(false);
 	    }else{
             JasperEngineWeb::setEnabledIDB(true);
+            // the settings of an older name now, before the game reads one: those of the name the slots came from
+            if (!jasperengine::platformConfig().olderStorageIds.empty()) JasperEngineWeb::openUserSettings();
         }
     }
 
     // sync: the number syncFileSystemNow gave the sync; errName / err: the DOMException's name
-    // ("QuotaExceededError") and message, "" on success. SaveGame completes the writes this sync
-    // covered with its result (quota reaches the game)
+    // ("QuotaExceededError") and message, "" on success; told: a sync before failed too. SaveGame
+    // completes the writes this sync covered with its result (quota reaches the game)
     EMSCRIPTEN_KEEPALIVE
-    void syncfs_callback(int sync, const char* errName, const char* err) {
+    void syncfs_callback(int sync, const char* errName, const char* err, int told) {
         const bool failed = err && err[0];
-	    if (failed) {
-		    jasperengine::Log::error("Failed to save in iDB file system: %s", err);
+	    if (failed && !told) {
+		    jasperengine::Log::error("Failed to save in iDB file system: %s (it is tried again until it works)", err);
 	    }
         if (jasperengine::savegame::SaveGameStore* saves = jasperengine::savegame::SaveGameStore::existing())
             saves->fileSystemSynced(static_cast<uint64_t>(static_cast<uint32_t>(sync)), !failed, errName ? errName : "", err ? err : "");
+    }
+
+    // userdata::olderWebSlot of a file under an older name of this game (user_data.js)
+    EMSCRIPTEN_KEEPALIVE
+    double jasper_web_older_slot(const char* name, const char* head, int size) {
+        const jasperengine::PlatformConfig& config = jasperengine::platformConfig();
+        return static_cast<double>(jasperengine::userdata::olderWebSlot(name, std::string_view(head, static_cast<size_t>(size)),
+                                                                        config.storageId + "," + config.olderStorageIds));
     }
 
     // files another tab of this game stored were loaded
@@ -276,6 +301,14 @@ extern "C" {
         jasperengine::Screen::setPlatformSafeArea(jasperengine::EdgeInsets(left, top, right, bottom));
     }
 
+    // the bottom of the canvas the on-screen keyboard covers, CSS pixels (a canvas pixel is smaller in a
+    // pixel art view): jasper_keyboard_install, on a change only
+    EMSCRIPTEN_KEEPALIVE
+    void jasper_web_keyboard(float covered) {
+        webKeyboardCovered = covered;
+        applyWebKeyboard();
+    }
+
     // a pointer event on the canvas (jasper_pen_install): a pen's pressure, -1 for a mouse or a finger
     EMSCRIPTEN_KEEPALIVE
     void jasper_web_pen_pressure(float pressure) {
@@ -396,8 +429,39 @@ EM_JS(void, jasper_safe_area_create, (), {
     if (window.visualViewport) window.visualViewport.addEventListener('resize', read);
 });
 
+// The browser tells of its on-screen keyboard only by the visual viewport, which ends above it while the
+// page keeps its size (iOS Safari, Chrome on Android since 108). One that resizes the page instead gives
+// the game a smaller canvas: nothing is covered. Only while a text field has the focus: a browser's own
+// bars and a pinch zoom change that viewport too
+EM_JS(void, jasper_keyboard_install, (), {
+    var viewport = window.visualViewport;
+    if (!viewport || Module.jasperReadKeyboard) return;
+    var last = 0;
+    Module.jasperReadKeyboard = function() {
+        var canvas = Module.canvas;
+        var field = document.getElementById('jasper-ime');
+        var covered = 0;
+        if (canvas && field && document.activeElement === field && viewport.scale < 1.05) {
+            covered = Math.round(canvas.getBoundingClientRect().bottom - (viewport.offsetTop + viewport.height));
+            // lower than any keyboard: a toolbar
+            if (covered < 100) covered = 0;
+        }
+        if (covered === last) return;
+        last = covered;
+        ccall('jasper_web_keyboard', null, ['number'], [covered]);
+    };
+    viewport.addEventListener('resize', Module.jasperReadKeyboard);
+    viewport.addEventListener('scroll', Module.jasperReadKeyboard);
+    document.addEventListener('focusin', Module.jasperReadKeyboard);
+    document.addEventListener('focusout', Module.jasperReadKeyboard);
+});
+
 EM_JS(void, jasper_safe_area_read, (), {
     if (Module.jasperReadSafeArea) Module.jasperReadSafeArea();
+});
+
+EM_JS(void, jasper_keyboard_read, (), {
+    if (Module.jasperReadKeyboard) Module.jasperReadKeyboard();
 });
 
 // The pen's pressure, which the mouse and touch events lack. A pointer event comes before the
@@ -595,6 +659,45 @@ void JasperEngineWeb::hideVirtualKeyboard(){
     jasper_ime_focus(0);
 }
 
+// Project Settings > Web, which the exported page's head holds (Exporter::webSettingsScript)
+EM_JS(int, jasper_web_transparent_canvas, (), {
+    var web = window.jasperengineWeb;
+    return web && web.transparentCanvas ? 1 : 0;
+});
+
+EM_JS(int, jasper_web_wheel_notch, (), {
+    var web = window.jasperengineWeb;
+    return web && web.wheelNotch > 0 ? web.wheelNotch : 1;
+});
+
+// the browser smooths the edges a scene draws straight to the canvas (a game older than the setting: yes)
+EM_JS(int, jasper_web_antialias, (), {
+    var web = window.jasperengineWeb;
+    return web && web.antialias === false ? 0 : 1;
+});
+
+// the most canvas pixels a CSS pixel gets; without a value (a project older than the setting) one
+EM_JS(double, jasper_web_max_pixel_ratio, (), {
+    var web = window.jasperengineWeb;
+    return web && web.maxPixelRatio > 1 ? web.maxPixelRatio : 1;
+});
+
+// The running wheel event's notches, up and left positive: 1 for one notch of a mouse, as on
+// desktop, fractions for a trackpad. Browsers give a notch 100, 120 or 53 pixels but always 120 of the
+// old wheelDelta; for a trackpad that is 3 times its pixels
+EM_JS(double, jasper_wheel_notches, (double delta, int mode, int vertical), {
+    if (mode == 1) return -delta / 3;
+    if (mode == 2) return -delta;
+    var old = window.event ? (vertical ? window.event.wheelDeltaY : window.event.wheelDeltaX) : 0;
+    if (old && old % 120 === 0 && Math.abs(old) !== Math.abs(delta) * 3) return old / 120;
+    return -delta / 100;
+});
+
+EM_JS(int, jasper_web_memory_budget, (), {
+    var web = window.jasperengineWeb;
+    return web && web.memoryBudgetMB > 0 ? web.memoryBudgetMB : 0;
+});
+
 JasperEngineWeb::JasperEngineWeb(){
 
 }
@@ -631,6 +734,10 @@ bool JasperEngineWeb::isTouchDevice(){
     return EM_ASM_INT({
         return (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ? 1 : 0;
     });
+}
+
+bool JasperEngineWeb::hasTouchScreen(){
+    return EM_ASM_INT({ return (navigator.maxTouchPoints > 0) ? 1 : 0; }) != 0;
 }
 
 // A game on a page that scrolls: from a press on the canvas until one elsewhere, the keys that scroll and
@@ -709,6 +816,7 @@ int JasperEngineWeb::init(int argc, char **argv){
     }
 
     jasper_audio_unlock_install();
+    jasperengine::platformConfig().wheelNotch = (float)jasper_web_wheel_notch();
     jasper_page_scroll_guard_install();
 
     emscripten_set_keypress_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, 0, true, key_callback);
@@ -781,8 +889,15 @@ int JasperEngineWeb::init(int argc, char **argv){
 		FS.mkdir('/datafs');
 		FS.mount(IDBFS, {}, '/datafs');
 	);
+    // the slots name the game (SaveGameStore), so no other game of the site takes them for its own
+    jasperengine::platformConfig().userDataId = jasperengine::platformConfig().storageId;
     // user_data.js restores and stores the folder: tabs of one site keep each other's files
     EM_ASM({
+        Module.jasperengineUserData.olderNames = UTF8ToString($1).split(',').filter(Boolean);
+        Module.jasperengineUserData.olderSlot = function(name, contents) {
+            var head = contents.subarray(0, $2);
+            return ccall('jasper_web_older_slot', 'number', ['string', 'array', 'number'], [name, head, head.length]);
+        };
         Module.jasperengineUserData.restore(UTF8ToString($0), function() {
             ccall('jasper_web_user_data_loaded', null);
         }, function(path, why) {
@@ -790,7 +905,8 @@ int JasperEngineWeb::init(int argc, char **argv){
         }, function(err) {
             ccall('syncfs_enable_callback', null, ['string', 'number'], [err ? (err.message || String(err)) : "", err && err.declined ? 1 : 0]);
         });
-    }, jasperengine::platformConfig().storageId.c_str());
+    }, jasperengine::platformConfig().storageId.c_str(), jasperengine::platformConfig().olderStorageIds.c_str(),
+       static_cast<int>(jasperengine::savegame::MAX_HEADER_BYTES));
     // the page closes without another frame: what is not stored yet goes now
     EM_ASM(window.addEventListener('pagehide', function() { ccall('jasper_web_page_hidden', null); }););
 
@@ -801,18 +917,20 @@ int JasperEngineWeb::init(int argc, char **argv){
 
     jasper_ime_create();
     jasper_safe_area_create();
+    jasper_keyboard_install();
     jasper_languages_install();
     jasper_key_labels_install();
     jasper_pen_install();
 
-    sampleCount = 4;
-
     EmscriptenWebGLContextAttributes attr;
     emscripten_webgl_init_context_attributes(&attr);
-    attr.alpha = true;
+    // solid, as the other platforms' windows are: a canvas with alpha shows the page through a
+    // background colour with an alpha below 1
+    attr.alpha = jasper_web_transparent_canvas() != 0;
     attr.depth = true;
     attr.stencil = true;
-    attr.antialias = true;
+    attr.antialias = jasper_web_antialias();
+    sampleCount = attr.antialias ? 4 : 1;
     attr.preserveDrawingBuffer = false;
     attr.failIfMajorPerformanceCaveat = false;
     attr.enableExtensionsByDefault = true;
@@ -832,6 +950,11 @@ int JasperEngineWeb::init(int argc, char **argv){
     EmscriptenWebGLContextAttributes granted;
     if (emscripten_webgl_get_context_attributes(glContext, &granted) == EMSCRIPTEN_RESULT_SUCCESS)
         jasperengine::SystemRender::setSwapchainStencil(granted.stencil);
+    // a WebGL canvas promises 16 bits of depth
+    GLint depthBits = 0;
+    glGetIntegerv(GL_DEPTH_BITS, &depthBits);
+    if (depthBits > 0)
+        jasperengine::SystemRender::setSwapchainDepthBits(depthBits);
 
     // the view is loaded once the project has started (renderLoop): the order of the other
     // platforms, init -> view loaded -> view changed, so Engine.onViewLoaded reaches the game
@@ -950,10 +1073,20 @@ void JasperEngineWeb::changeCanvasSize(int width, int height){
     JasperEngineWeb::screenWidth = width;
     JasperEngineWeb::screenHeight = height;
     // the page may resize before the project starts; the view is loaded with this size then
-    // (and where the canvas now lies under the page's safe area first)
+    // (and where the canvas now lies under the page's safe area and the keyboard first)
     jasper_safe_area_read();
+    jasper_keyboard_read();
+    if (webKeyboardCovered > 0.0f)
+        applyWebKeyboard();
     if (projectStarted)
         jasperengine::Engine::systemViewChanged();
+}
+
+// The page's size is a CSS size: fitCanvas draws it at its pixel ratio
+void JasperEngineWeb::resizeFromPage(int width, int height){
+    if (webCanvasCssPinned) emscripten_set_element_css_size(canvas.c_str(), width, height);
+    webCanvasPixelRatio = 1.0;
+    changeCanvasSize(width, height);
 }
 
 bool JasperEngineWeb::isFullscreen(){
@@ -1027,8 +1160,26 @@ void JasperEngineWeb::setMouseCursor(jasperengine::CursorType type){
 
 }
 
+// Emscripten asks the canvas for the lock, now or at the next gesture: with Mouse Delta = Raw the request
+// also asks for the movement without the system's acceleration, and again without where that is refused
+EM_JS(void, jasper_pointer_lock_unadjusted, (int raw), {
+    const canvas = Module.canvas;
+    if (!canvas || !canvas.requestPointerLock) return;
+    delete canvas.requestPointerLock;
+    if (!raw) return;
+    const request = canvas.requestPointerLock;
+    canvas.requestPointerLock = function() {
+        const asked = request.call(canvas, { unadjustedMovement: true });
+        if (!asked || !asked.catch) return asked;
+        return asked.catch(function(error) {
+            if (error.name === "NotSupportedError") return request.call(canvas);
+        });
+    };
+});
+
 void JasperEngineWeb::setMouseMode(jasperengine::MouseMode mode){
     if (mode == jasperengine::MouseMode::CAPTURED){
+        jasper_pointer_lock_unadjusted(jasperengine::Input::isRawMouseDelta());
         emscripten_request_pointerlock(canvas.c_str(), 1);
         return;
     }
@@ -1037,6 +1188,12 @@ void JasperEngineWeb::setMouseMode(jasperengine::MouseMode mode){
 
     // The browser can't confine the pointer without pointer lock, so CONFINED
     // behaves as NORMAL (visible cursor).
+    static bool warned = false;
+    if (mode == jasperengine::MouseMode::CONFINED && !warned){
+        warned = true;
+        jasperengine::Log::warn("MouseMode.CONFINED: a browser cannot keep a visible pointer inside the game, so it moves freely. "
+                                "Use MouseMode.CAPTURED and draw a cursor of the game's own.");
+    }
     if (mode == jasperengine::MouseMode::HIDDEN){
         EM_ASM({Module.canvas.style.cursor = UTF8ToString($0);}, "none");
     }else{
@@ -1070,10 +1227,15 @@ bool JasperEngineWeb::flushFileSystem(){
 }
 
 // The page is hidden or closing: files written in the last half second (and the settings the pause
-// saved), or a store still on its way, go to IndexedDB without waiting for an answer
+// saved), a store still on its way, or what the last one failed to store, go to IndexedDB without
+// waiting for an answer
 void JasperEngineWeb::storeClosing(){
-    if (enabledIDB && (syncDueTime > 0.0 || EM_ASM_INT({ return Module.jasperengineUserData.busy() ? 1 : 0; })))
+    if (hasUnstoredFiles())
         syncFileSystemNow(true);
+}
+
+bool JasperEngineWeb::hasUnstoredFiles(){
+    return enabledIDB && (syncDueTime > 0.0 || EM_ASM_INT({ return Module.jasperengineUserData.pending() ? 1 : 0; }));
 }
 
 void JasperEngineWeb::syncFileSystemNow(bool closing){
@@ -1088,9 +1250,9 @@ void JasperEngineWeb::syncFileSystemNow(bool closing){
     EM_ASM({
         var sync = $0;
         var userData = Module.jasperengineUserData;
-        ($1 ? userData.storeClosing : userData.store)(function(err) {
-            ccall('syncfs_callback', null, ['number', 'string', 'string'],
-                  [sync, err ? (err.name || "Error") : "", err ? (err.message || err.name || String(err)) : ""]);
+        ($1 ? userData.storeClosing : userData.store)(function(err, told) {
+            ccall('syncfs_callback', null, ['number', 'string', 'string', 'number'],
+                  [sync, err ? (err.name || "Error") : "", err ? (err.message || err.name || String(err)) : "", told ? 1 : 0]);
         });
     }, static_cast<int>(sync), closing ? 1 : 0);
 }
@@ -1128,21 +1290,20 @@ std::string JasperEngineWeb::getGpuRendererName(){
 }
 
 void JasperEngineWeb::pollMemoryPressure(){
-    // every 5 s; a warning when the use crosses 90 %, again only once it fell under 80 %
     static double lastPoll = 0.0;
-    static bool pressed = false;
+    static jasperengine::web::MemoryPressure wasmPressure, scriptPressure;
+    static const uint64_t budget = jasperengine::web::memoryBudget(jasper_web_memory_budget(),
+        jasperengine::System::instance().getDeviceType() == jasperengine::DeviceType::Handheld, emscripten_get_heap_max());
     const double now = emscripten_get_now();
     if (now - lastPoll < 5000.0) return;
     lastPoll = now;
-    const double heapMax = (double)emscripten_get_heap_max();
-    const double wasmUse = heapMax > 0.0 ? (double)emscripten_get_heap_size() / heapMax : 0.0;
-    const double use = std::max(wasmUse, jasper_js_heap_use());
-    if (!pressed && use >= 0.9) {
-        pressed = true;
-        jasperengine::Log::warn("Memory: %.0f%% of the page's heap in use, a low-memory warning", use * 100.0);
+    const double wasmUse = budget > 0 ? (double)emscripten_get_heap_size() / (double)budget : 0.0;
+    const double scriptUse = jasper_js_heap_use();
+    const bool wasm = wasmPressure.update(wasmUse), script = scriptPressure.update(scriptUse);
+    if (wasm || script){
+        jasperengine::Log::warn("Memory: %.0f%% of the page's %s in use, a low-memory warning", (wasm ? wasmUse : scriptUse) * 100.0,
+                                wasm ? (std::to_string(budget >> 20) + " MB budget (Project Settings > Web > Memory Budget)").c_str() : "script heap");
         jasperengine::Device::reportLowMemory();
-    } else if (pressed && use < 0.8) {
-        pressed = false;
     }
 }
 
@@ -1231,7 +1392,7 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
         jasperengine::Engine::systemShutdown();
 
         // shutdown also writes files and this loop will not run again
-        if (syncDueTime > 0.0)
+        if (hasUnstoredFiles())
             syncFileSystemNow();
 
         // a page has no process exit code: the run's (R19) is logged for the browser gate
@@ -1253,6 +1414,9 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
         // the saves would be a new player's. user_data.js shows the wait and lets the player end it
         if (!loadedIDB)
             return EM_TRUE;
+        // a canvas the page does not size has the project's size, then its pixels follow
+        changeCanvasSize(screenWidth, screenHeight);
+        fitCanvas();
         projectStarted = true;
         // the canvas's size: the scripts' init sees the first frame's layout
         jasperengine::Engine::setStartScreenSize(screenWidth, screenHeight);
@@ -1287,45 +1451,7 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
     pollGamepads();
     pollMemoryPressure();
 
-    // CSS size is the input coordinate space as well as the visible surface.
-    // Update the framebuffer before drawing; Engine applies the project's
-    // Scaling mode (including intentional stretching) to this actual size.
-    double cssWidth = 0, cssHeight = 0;
-    if (emscripten_get_element_css_size(canvas.c_str(), &cssWidth, &cssHeight) == EMSCRIPTEN_RESULT_SUCCESS) {
-        // pixel art: physical pixels (S41 R16)
-        const bool pixelated = pixelArtView();
-        const double ratio = pixelated ? std::max(1.0, emscripten_get_device_pixel_ratio()) : 1.0;
-        if (pixelated != webCanvasPixelated) {
-            webCanvasPixelated = pixelated;
-            EM_ASM({
-                var element = document.querySelector(UTF8ToString($0));
-                if (element) element.style.imageRendering = $1 ? "pixelated" : "";
-            }, canvas.c_str(), pixelated ? 1 : 0);
-            if (pixelated && (int)round(cssWidth) == screenWidth && (int)round(cssHeight) == screenHeight) {
-                emscripten_set_element_css_size(canvas.c_str(), cssWidth, cssHeight);
-                webCanvasCssPinned = true;
-                webCanvasPinnedWidth = cssWidth;
-                webCanvasPinnedHeight = cssHeight;
-            } else if (!pixelated && webCanvasCssPinned) {
-                // back to a backing store of the CSS size, then the attributes size it again
-                webCanvasCssPinned = false;
-                changeCanvasSize((int)round(webCanvasPinnedWidth), (int)round(webCanvasPinnedHeight));
-                EM_ASM({
-                    var element = document.querySelector(UTF8ToString($0));
-                    if (element) { element.style.width = ""; element.style.height = ""; }
-                }, canvas.c_str());
-                cssWidth = webCanvasPinnedWidth;
-                cssHeight = webCanvasPinnedHeight;
-            }
-        }
-        const int width = (int)round(cssWidth * ratio);
-        const int height = (int)round(cssHeight * ratio);
-        if (width > 0 && height > 0) {
-            webCanvasPixelRatio = cssWidth > 0 ? (double)width / cssWidth : 1.0;
-            if (width != screenWidth || height != screenHeight)
-                changeCanvasSize(width, height);
-        }
-    }
+    fitCanvas();
 
     jasperengine::Engine::systemDraw();
     // the browser presents the canvas when this animation frame returns
@@ -1337,6 +1463,54 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
     return EM_TRUE;
 }
 
+// The canvas is drawn at its CSS size times a pixel ratio. CSS size is the input coordinate space as well
+// as the visible surface; Engine applies the project's Scaling mode (including intentional stretching) to
+// the size it has here
+void JasperEngineWeb::fitCanvas(){
+    double cssWidth = 0, cssHeight = 0;
+    if (emscripten_get_element_css_size(canvas.c_str(), &cssWidth, &cssHeight) != EMSCRIPTEN_RESULT_SUCCESS) return;
+
+    // pixel art: physical pixels (S41 R16), whatever the project's maximum
+    static const double maxPixelRatio = jasper_web_max_pixel_ratio();
+    const bool pixelated = pixelArtView();
+    const double screenRatio = std::max(1.0, emscripten_get_device_pixel_ratio());
+    const double ratio = pixelated ? screenRatio : std::min(screenRatio, maxPixelRatio);
+    if (pixelated != webCanvasPixelated) {
+        webCanvasPixelated = pixelated;
+        EM_ASM({
+            var element = document.querySelector(UTF8ToString($0));
+            if (element) element.style.imageRendering = $1 ? "pixelated" : "";
+        }, canvas.c_str(), pixelated ? 1 : 0);
+    }
+    // back to a backing store of the CSS size: the attributes size it again (a fullscreen canvas has the
+    // browser's size, and gets the pinned one back when it ends)
+    if (webCanvasCssPinned && ratio == 1.0 && !System::instance().isFullscreen()) {
+        webCanvasCssPinned = false;
+        webCanvasPixelRatio = 1.0;
+        changeCanvasSize((int)round(cssWidth), (int)round(cssHeight));
+        EM_ASM({
+            var element = document.querySelector(UTF8ToString($0));
+            if (element) { element.style.width = ""; element.style.height = ""; }
+        }, canvas.c_str());
+    }
+
+    const int width = (int)round(cssWidth * ratio);
+    const int height = (int)round(cssHeight * ratio);
+    if (width <= 0 || height <= 0) return;
+    webCanvasPixelRatio = (double)width / cssWidth;
+    if (width == screenWidth && height == screenHeight) return;
+    if (ratio != 1.0 && !webCanvasCssPinned) {
+        double shownWidth = 0, shownHeight = 0;
+        emscripten_set_canvas_element_size(canvas.c_str(), width, height);
+        emscripten_get_element_css_size(canvas.c_str(), &shownWidth, &shownHeight);
+        if (std::abs(shownWidth - cssWidth) > 0.5 || std::abs(shownHeight - cssHeight) > 0.5) {
+            emscripten_set_element_css_size(canvas.c_str(), cssWidth, cssHeight);
+            webCanvasCssPinned = true;
+        }
+    }
+    changeCanvasSize(width, height);
+}
+
 EM_BOOL JasperEngineWeb::canvas_resize(int eventType, const void *reserved, void *userData){
     int w, h;
     emscripten_get_canvas_element_size(canvas.c_str(), &w, &h);
@@ -1344,8 +1518,11 @@ EM_BOOL JasperEngineWeb::canvas_resize(int eventType, const void *reserved, void
     JasperEngineWeb::screenWidth = w;
     JasperEngineWeb::screenHeight = h;
     // before the project starts the view is not loaded yet: it gets this size when it is
-    // (and where the canvas now lies under the page's safe area first)
+    // (and where the canvas now lies under the page's safe area and the keyboard first)
     jasper_safe_area_read();
+    jasper_keyboard_read();
+    if (webKeyboardCovered > 0.0f)
+        applyWebKeyboard();
     if (projectStarted)
         jasperengine::Engine::systemViewChanged();
 
@@ -1517,8 +1694,10 @@ EM_BOOL JasperEngineWeb::mouse_callback(int eventType, const EmscriptenMouseEven
         mousePosY = targetY;
     }else{
         // movement comes in CSS pixels too (S41 R16)
-        mousePosX += e->movementX * webCanvasPixelRatio;
-        mousePosY += e->movementY * webCanvasPixelRatio;
+        const jasperengine::Vector2 raw((float)e->movementX, (float)e->movementY);
+        const jasperengine::Vector2 step = jasperengine::Engine::capturedMouseStep(raw * (float)webCanvasPixelRatio, raw);
+        mousePosX += step.x;
+        mousePosY += step.y;
     }
 
     const int modifiers = webMouseModifiers(e);
@@ -1578,12 +1757,15 @@ EM_BOOL JasperEngineWeb::pointerlock_callback(int eventType, const EmscriptenPoi
 }
 
 EM_BOOL JasperEngineWeb::wheel_callback(int eventType, const EmscriptenWheelEvent *e, void *userData) {
-    float scale;
-    switch (e->deltaMode) {
-        case DOM_DELTA_PIXEL: scale = -0.04f; break;
-        case DOM_DELTA_LINE:  scale = -1.33f; break;
-        case DOM_DELTA_PAGE:  scale = -10.0f; break;
-        default:              scale = -0.1f; break;
+    float x, y;
+    if (jasperengine::platformConfig().wheelNotch == 1.0f){
+        x = (float)jasper_wheel_notches(e->deltaX, e->deltaMode, 0);
+        y = (float)jasper_wheel_notches(e->deltaY, e->deltaMode, 1);
+    }else{
+        // an older project's: about 4 a notch
+        const float scale = e->deltaMode == DOM_DELTA_PIXEL ? -0.04f : e->deltaMode == DOM_DELTA_LINE ? -1.33f : -10.0f;
+        x = scale * (float)e->deltaX;
+        y = scale * (float)e->deltaY;
     }
 
     int modifiers = 0;
@@ -1592,7 +1774,7 @@ EM_BOOL JasperEngineWeb::wheel_callback(int eventType, const EmscriptenWheelEven
     if (e->mouse.altKey) modifiers |= D_MODIFIER_ALT;
     if (e->mouse.metaKey) modifiers |= D_MODIFIER_SUPER;
 
-    jasperengine::Engine::systemMouseScroll(scale * (float)e->deltaX, scale * (float)e->deltaY, modifiers);
+    jasperengine::Engine::systemMouseScroll(x, y, modifiers);
 
   return 0;
 }
@@ -1710,6 +1892,9 @@ int JasperEngineWeb::jasperengine_gamepad_button(int button){
 // exists is kept as the tombstone value "\u0001jasperengine:deleted" (a bare key may be another
 // game's, so it is never removed). Older builds wrote "" as their tombstone; those are turned
 // into the new one once ("<storageId>/\u0001jasperengine:v2"), so "" is a value like any other.
+// A game whose earlier builds had another name (PlatformConfig::olderStorageIds) gets every "<older name>/..." key,
+// the markers too, as its own when it has none: all of them or none. The older ones are only read. They come from
+// the name its slots were copied from (user_data.js), else from the first in the list that has some.
 // Typed values use System's text format (the getters and setters of the base class).
 // localStorage is synchronous: there is nothing to save. It can throw (storage disabled, quota):
 // a read then gives the default and a failed write is logged once. In a session the player chose to
@@ -1718,10 +1903,11 @@ int JasperEngineWeb::jasperengine_gamepad_button(int button){
 // the JS library functions the store uses (stringToNewUTF8 brings malloc in)
 EM_JS_DEPS(jasper_user_settings, "$UTF8ToString,$stringToNewUTF8,$lengthBytesUTF8");
 
-EM_JS(void, jasper_settings_install, (), {
+EM_JS(void, jasper_settings_install, (const char* olderIds), {
     if (Module.jasperSettings) return;
     var SOH = String.fromCharCode(1);
     var TOMBSTONE = SOH + "jasperengine:deleted";
+    var older = UTF8ToString(olderIds).split(",").filter(Boolean);
     var migrated = {};
     var session = null;
     function inMemory(ls) {
@@ -1743,17 +1929,65 @@ EM_JS(void, jasper_settings_install, (), {
         return ls;
     }
     function marker(id, name) { return id + "/" + SOH + "jasperengine:" + name; }
-    function migrate(ls, id) {
-        if (migrated[id]) return;
-        migrated[id] = true;
-        if (ls.getItem(marker(id, "v2")) !== null) return;
-        var prefix = id + "/";
+    // a bare key counts for nothing: this game deleted all, or has a place of its own (user_data.js) and no older builds
+    function ownOnly(ls, id) { return id.slice(-5) === "._web" || ls.getItem(marker(id, "cleared")) !== null; }
+    function keysOf(ls, id) {
         var keys = [];
         for (var i = 0; i < ls.length; i++) {
             var k = ls.key(i);
-            if (k !== null && k.indexOf(prefix) === 0) keys.push(k);
+            // (`unread` belongs to the saves: user_data.js)
+            if (k !== null && k.indexOf(id + "/") === 0 && k !== marker(id, "unread")) keys.push(k);
         }
-        keys.forEach(function(k) {
+        return keys;
+    }
+    // false: the older settings could not be copied, and nothing of them stays
+    function bringOlder(ls, id) {
+        var own = keysOf(ls, id);
+        var copying = marker(id, "copying");
+        var seen = marker(id, "older");
+        function isNote(k, name) { return k === marker(name, "v2") || k === marker(name, "older"); }
+        // `copying`: a page that ended in the middle left them. `older`: this game has, had or got settings of its
+        // own, so a player who deletes every one gets no old ones back
+        if (own.indexOf(copying) < 0) {
+            if (own.indexOf(seen) >= 0) return true;
+            if (own.some(function(k) { return !isNote(k, id); })) {
+                ls.setItem(seen, "1");
+                return true;
+            }
+        }
+        var taken = Module.jasperengineUserData.olderTaken;
+        if (taken === false) return false;
+        var names = taken ? [taken] : older;
+        for (var n = 0; n < names.length; n++) {
+            var name = names[n];
+            var theirs = keysOf(ls, name);
+            // (with that marker they are half of a copy, whose source is another older name)
+            if (!theirs.some(function(k) { return !isNote(k, name); }) || theirs.indexOf(marker(name, "copying")) >= 0) continue;
+            try {
+                own.forEach(function(k) { if (k !== copying) ls.removeItem(k); });
+                ls.setItem(copying, "1");
+                theirs.forEach(function(k) { ls.setItem(id + k.substring(name.length), ls.getItem(k)); });
+                ls.setItem(seen, "1");
+                ls.removeItem(copying);
+            } catch (e) {
+                keysOf(ls, id).forEach(function(k) { ls.removeItem(k); });
+                console.error("UserSettings: cannot copy the settings of \"" + name + "\" to \"" + id + "\" (" + (e.message || e) + "); this session starts without them");
+                return false;
+            }
+            var count = theirs.filter(function(k) { return k.indexOf(marker(name, "")) !== 0; }).length;
+            if (count) console.info("UserSettings: copied " + count + " settings of \"" + name + "\", an older name of this game, to \"" + id + "\"");
+            return true;
+        }
+        return true;
+    }
+    function migrate(ls, id) {
+        if (migrated[id]) return;
+        migrated[id] = true;
+        // (no key of this game's own yet: the next start tries again, unless the game sets one)
+        if (older.length && !bringOlder(ls, id)) return;
+        if (ls.getItem(marker(id, "v2")) !== null) return;
+        var prefix = id + "/";
+        keysOf(ls, id).forEach(function(k) {
             if (ls.getItem(k) === "" && ls.getItem(k.substring(prefix.length)) !== null) ls.setItem(k, TOMBSTONE);
         });
         ls.setItem(marker(id, "v2"), "1");
@@ -1771,7 +2005,7 @@ EM_JS(void, jasper_settings_install, (), {
                 if (!ls) return null;
                 var own = ls.getItem(id + "/" + key);
                 if (own !== null) return own === TOMBSTONE ? null : own;
-                if (ls.getItem(marker(id, "cleared")) !== null) return null;
+                if (ownOnly(ls, id)) return null;
                 return ls.getItem(key);
             } catch (e) { return null; }
         },
@@ -1788,7 +2022,7 @@ EM_JS(void, jasper_settings_install, (), {
                 var ls = open(id);
                 if (!ls) return 0;
                 var own = id + "/" + key;
-                if (ls.getItem(marker(id, "cleared")) === null && ls.getItem(key) !== null) ls.setItem(own, TOMBSTONE);
+                if (!ownOnly(ls, id) && ls.getItem(key) !== null) ls.setItem(own, TOMBSTONE);
                 else ls.removeItem(own);
                 return 1;
             } catch (e) { return 0; }
@@ -1797,14 +2031,8 @@ EM_JS(void, jasper_settings_install, (), {
             try {
                 var ls = open(id);
                 if (!ls) return 0;
-                var prefix = id + "/";
                 var keep = marker(id, "v2");
-                var keys = [];
-                for (var i = 0; i < ls.length; i++) {
-                    var k = ls.key(i);
-                    if (k !== null && k.indexOf(prefix) === 0 && k !== keep) keys.push(k);
-                }
-                keys.forEach(function(k) { ls.removeItem(k); });
+                keysOf(ls, id).forEach(function(k) { if (k !== keep) ls.removeItem(k); });
                 ls.setItem(marker(id, "cleared"), "1");
                 return 1;
             } catch (e) { return 0; }
@@ -1845,12 +2073,19 @@ namespace {
         static bool installed = false;
         if (!installed){
             installed = true;
-            jasper_settings_install();
+            jasper_settings_install(jasperengine::platformConfig().olderStorageIds.c_str());
         }
         // the export's id (PlatformDefaults) or a player's game.json
         return jasperengine::platformConfig().storageId.c_str();
     }
 
+}
+
+void JasperEngineWeb::openUserSettings(){
+    jasper_settings_has(settingsId(), "");
+}
+
+namespace {
     void settingsWriteFailed(){
         static bool logged = false;
         if (!logged){
@@ -2071,7 +2306,7 @@ float JasperEngineWeb::getScreenDpi(){
 }
 
 float JasperEngineWeb::getUIScale(){
-    // the canvas pixels of a CSS pixel; not devicePixelRatio, which only a pixel art view draws at
+    // the canvas pixels of a CSS pixel; not devicePixelRatio, which may be more than the canvas draws at
     return (float)webCanvasPixelRatio;
 }
 

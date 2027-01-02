@@ -105,3 +105,7 @@ world.collisionRadius = 128    -- metres of fine collision round each focus
 
 0 is the platform's default for each; a negative value raises. The world takes them at its next
 frame.
+
+Fine collision reaches the collision radius or the edge of the loaded tiles, whichever is nearer: in a world
+whose tiles are smaller than 128 m it can end before the radius does. Over a tile that is not loaded a body
+stands on the overview's coarser shape.

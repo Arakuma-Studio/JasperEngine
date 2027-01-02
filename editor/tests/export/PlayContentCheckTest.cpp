@@ -200,6 +200,56 @@ TEST_F(PlayContentCheckTest, ProfileExclusionsAreChecked) {
     buildprofiles::touch();
 }
 
+// A profile that overrides the lists is checked with its own, as its builds read them (red before: the project's)
+TEST_F(PlayContentCheckTest, TheActiveProfilesOwnListsAreChecked) {
+    project->getAssetIndex().waitUntilReady();
+    stripping(AssetStrippingMode::ShipAll, {"assets/textures/"});
+    BuildProfile profile;
+    profile.name = "Lite";
+    profile.overrides = {{"player.exclude_from_build", nlohmann::json::array({"assets/dev/"})}};
+    const auto activate = [&](const std::string& name) {
+        ASSERT_TRUE(BuildProfileFile::write(BuildProfileFile::pathOf(project->getProjectPath(), "Lite"), profile).ok());
+        std::string error;
+        ASSERT_TRUE(buildprofiles::setActiveName(project->getProjectPath(), name, error)) << error;
+        buildprofiles::touch();
+    };
+    PlayContentCheck& check = PlayContentCheck::get();
+    const auto leftOut = [&]() {
+        EXPECT_TRUE(start(check));
+        gameLoads("textures/used_by_lua.png");
+        gameLoads("dev/debug.png");
+        gameLoads("textures/computed_1.png");
+        std::vector<std::string> rows;
+        for (const PlayContentLoad& load : check.loads()) rows.push_back(load.path + " " + load.reason);
+        return rows;
+    };
+    activate("Lite");
+    EXPECT_EQ(leftOut(), std::vector<std::string>{"assets/dev/debug.png excluded: assets/dev/"});
+    EXPECT_NE(check.next(*project).find("Build Profile 'Lite'"), std::string::npos) << check.next(*project);
+
+    profile.overrides = {{"player.exclude_from_build", nlohmann::json::array()},
+                         {"player.asset_stripping", "referenced_only"},
+                         {"player.always_include", nlohmann::json::array({"assets/dev/"})}};
+    activate("Lite");
+    EXPECT_EQ(leftOut(), std::vector<std::string>{"assets/textures/computed_1.png unreferenced"});
+    const std::string next = check.next(*project);
+    EXPECT_NE(next.find("edit_build_profile {\"action\": \"set\", \"name\": \"Lite\", \"overrides\": {\"player.always_include\": "
+                        "[\"assets/dev/\",\"assets/textures/computed_1.png\"]}}"), std::string::npos) << next;
+
+    // the texture of its Shader Globals ships with its builds, and the lists it takes from the project are the project's to edit
+    stripping(AssetStrippingMode::ReferencedOnly);
+    profile.overrides = {{"graphics.shader_globals", nlohmann::json::array({{{"name", "_Dev"}, {"type", "texture2d"}, {"default", "dev/debug.png"}}})}};
+    activate("Lite");
+    EXPECT_EQ(leftOut(), std::vector<std::string>{"assets/textures/computed_1.png unreferenced"});
+    EXPECT_NE(check.next(*project).find("set_project_settings {\"values\": {\"player.always_include\": [\"assets/textures/computed_1.png\"]}}"),
+              std::string::npos) << check.next(*project);
+    stripping(AssetStrippingMode::ShipAll, {"assets/textures/"});
+
+    activate("");
+    EXPECT_EQ(leftOut().size(), 2u) << "the project's again";
+    EXPECT_EQ(check.next(*project).find("Lite"), std::string::npos);
+}
+
 TEST_F(PlayContentCheckTest, AddToAlwaysIncludeIsOneUndoStep) {
     stripping(AssetStrippingMode::ReferencedOnly);
     const size_t position = history().position();

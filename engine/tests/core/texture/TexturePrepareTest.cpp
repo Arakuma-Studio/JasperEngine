@@ -10,9 +10,12 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <random>
+#include <string>
 #include <vector>
 
 namespace TexturePrepareTest_cpp {
@@ -205,6 +208,50 @@ TEST(TexturePrepare, UncompressedConversions){
     EXPECT_EQ((texel >> 8) & 15, 15);
     EXPECT_EQ(texel & 15, 4);
     EXPECT_FALSE(TexturePrepare::toUncompressed(out, GpuTextureFormat::R16, levels, error));
+}
+
+// A height map shrunk to a device's limit: a part of it resized alone is that part of the whole, and its
+// border keeps its own height, not a share of the opposite border's
+TEST(TexturePrepare, ShrinksAnyRectangleAsTheWhole){
+    constexpr int width = 257, height = 131, toWidth = 100;
+    std::vector<uint8_t> bytes((size_t)width * height * 2);
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++){
+            const uint16_t v = (uint16_t)(x * 200 + (x * 31 + y * 17) % 900);
+            std::memcpy(&bytes[((size_t)y * width + x) * 2], &v, 2);
+        }
+    const Image image(width, height, ColorFormat::RED16, 1, bytes);
+    TextureProcessing p = TextureProcessing::defaultFor(image.data, false, false);
+    p.mipmaps = false;
+    p.maxSize = toWidth;
+    p.clampEdges = true;
+    const PreparedTexture whole = prepare(image.data, p);
+    ASSERT_EQ(whole.layout, PreparedTexture::Layout::R16);
+    ASSERT_EQ(whole.width, toWidth);
+    ASSERT_EQ(whole.height, 51);
+    auto texel = [](const std::vector<uint8_t>& pixels, size_t at){
+        uint16_t v;
+        std::memcpy(&v, &pixels[at * 2], 2);
+        return (int)v;
+    };
+    const std::vector<uint8_t>& all = whole.faces[0][0].pixels;
+    EXPECT_LT(texel(all, 25 * toWidth), 1500) << "the low side";
+    EXPECT_GT(texel(all, 25 * toWidth + toWidth - 1), 49500) << "the high side";
+
+    const int rects[][4] = {{0, 0, 100, 51}, {0, 0, 1, 1}, {99, 50, 1, 1}, {37, 20, 64 - 37, 9}, {64, 0, 36, 51}};
+    for (const auto& [x, y, w, h] : rects){
+        SCOPED_TRACE(std::to_string(x) + "," + std::to_string(y) + " " + std::to_string(w) + "x" + std::to_string(h));
+        std::vector<uint8_t> part;
+        ASSERT_TRUE(TexturePrepare::shrinkRect(image.data, p, whole.width, whole.height, x, y, w, h, part));
+        ASSERT_EQ(part.size(), (size_t)w * h * 2);
+        int off = 0;
+        for (int j = 0; j < h; j++)
+            for (int i = 0; i < w; i++)
+                off = std::max(off, std::abs(texel(part, (size_t)j * w + i) - texel(all, (size_t)(y + j) * toWidth + x + i)));
+        EXPECT_LE(off, 1);
+    }
+    std::vector<uint8_t> part;
+    EXPECT_FALSE(TexturePrepare::shrinkRect(image.data, p, whole.width, whole.height, 99, 0, 2, 1, part)) << "past the edge";
 }
 
 TEST(TexturePrepare, DefaultsKeepTheDecodedLayout){

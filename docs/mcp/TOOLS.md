@@ -721,12 +721,12 @@ Set the scene's main camera (the game renders through it) to a GameObject with a
 
 Group: `rendering_fx` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Editor-only, unsaved pins for deterministic captures: time_seconds (the uber effects' time: grain, VHS, film damage), force_render_scale (0.5..1, in Play), fake_gpu_ms (GPU time fed to dynamic resolution). A number pins, null releases, absent keeps. Stop or Pause releases the scale and GPU pins.
+Editor-only, unsaved pins for deterministic captures: time_seconds (the uber effects' time: grain, VHS, film damage), force_render_scale (0.1..1, in Play), fake_gpu_ms (GPU time fed to dynamic resolution). A number pins, null releases, absent keeps. Stop or Pause releases the scale and GPU pins.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `fake_gpu_ms` | number or null |  | Milliseconds, or null: measured. |
-| `force_render_scale` | number or null |  | 0.5..1, or null: the controller's / the settings'. |
+| `force_render_scale` | number or null |  | 0.1..1, or null: the controller's / the settings'. |
 | `scene` | integer or string |  |  |
 | `time_seconds` | number or null |  | Seconds, or null: live. |
 
@@ -1597,7 +1597,7 @@ Let the game run `seconds` (wall clock), `game_seconds`, `frames` (steps a pause
 
 Group: `editor_ux` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Read (no args) or set the Game view toolbar (no undo): aspect (project = canvas size), resolution (game and screenshots use it), simulated device, language (editor only), input scheme at Play start. Options: jasper://docs/ui.
+Read (no args) or set the Game view (no undo): aspect (project: canvas size), resolution (game and screenshots use it), device, language, input scheme at Play start. See jasper://docs/ui.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1613,6 +1613,7 @@ Read (no args) or set the Game view toolbar (no undo): aspect (project = canvas 
 | `language` | string |  | en-XA..., or system. |
 | `maximize_on_play` | boolean |  |  |
 | `network` | `"online"` \| `"offline"` |  |  |
+| `on_screen_keyboard` | boolean |  |  |
 | `orientation` | `"portrait"` \| `"portrait_upside_down"` \| `"landscape_left"` \| `"landscape_right"` |  |  |
 | `physics_debug` | boolean |  |  |
 | `physics_debug_color` | `"body_type"` \| `"physics_material"` |  |  |
@@ -3001,7 +3002,7 @@ Partial update of textures' import settings (type, srgb, max_size, mipmaps, qual
 
 Group: `meshes` (listed once `tool_groups` enables it, callable either way). Hints: read-only
 
-A scene against quality.render_budgets of a platform (triangles, draw calls, mesh memory, download, from its geometry and cooks; mobile/web without one: a default). Over budget is an error listing the offenders (exit 1 from jasperengine-editor call).
+A scene against quality.render_budgets of a platform (triangles, draw calls, mesh memory, download, from its geometry and cooks; mobile/web without one: a default) and, on mobile/web, the cycle limits of quality.shader_cost.gpus. Over budget, or a limit that cannot be checked, is an error listing the offenders (exit 1 from jasperengine-editor call).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -4758,7 +4759,7 @@ GPU memory of every image and buffer: estimated bytes (padding not modelled), by
 
 Group: `profiling` (listed once `tool_groups` enables it, callable either way). Hints: read-only, idempotent
 
-What shaders cost on phone GPUs: estimated cycles per pixel, the limiting unit and what to change, from Arm's Mali Offline Compiler. Use it when a material, effect or shader is too slow on phones. By shader, by entity, or (neither) every shader of a scene, most expensive first. compare_to: did an edit of a fork make it cheaper with the same look: verdict keep, review or revert. Whether a shader compiles: check_shader. Slow frames: get_frame_times.
+What shaders cost on phone GPUs: estimated cycles per pixel, the limiting unit and what to change, from Arm's Mali Offline Compiler. Use it when a material, effect or shader is too slow on phones. By shader, by entity, or (neither) every shader of a scene, by share of frame shading. compare_to: did an edit of a fork make it cheaper with the same look: verdict keep, review or revert. Whether a shader compiles: check_shader. Slow frames: get_frame_times.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -4893,9 +4894,11 @@ Read a mesh's vertex colors: stats per channel, palette, points (values at world
 
 Group: `device` (listed once `tool_groups` enables it, callable either way). Hints: read-only, idempotent
 
-GPU, driver, quirks, detected Device Tier and why, tier in effect (in the editor only if simulated), thermal, memory, overrides, upload queue; with a platform or tier simulated, what differs in the game and its settings. Tier table: quality.device_tiers.* in set_project_settings. jasper://docs/device
+GPU, quirks, thermal, memory, Device Tier and why; with a platform or tier simulated, what differs in the game and its settings. Tier table: quality.device_tiers.* in set_project_settings. jasper://docs/device
 
-No parameters.
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `test` | object |  | Another device: {gpu, platform, memory_mb, cores} |
 
 
 ### `set_device_simulation`
@@ -4904,7 +4907,7 @@ No parameters.
 
 Group: `device` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play (auto: the Forced Tier, else the simulated phone's), the platform whose quality defaults and tier table apply (auto: the phone's) and the thermal state (device: the machine's). Applies at once while playing.
+Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play (auto: the Forced Tier, else the simulated phone's), the platform whose quality defaults and tier table apply (auto: the phone's) and the thermal state (device: the machine's).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

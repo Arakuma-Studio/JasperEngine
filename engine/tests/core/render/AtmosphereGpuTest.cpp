@@ -624,6 +624,37 @@ TEST_F(AtmosphereGpu, LowPrecisionTargetsMatchFloatOnes){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// Dark fog in the 8-bit targets: what is left of the float picture's colours after averaging blocks of
+// pixels is a band (the dither averages out). Without the square root and the dither its steps were
+// several of the 255 levels wide
+TEST_F(AtmosphereGpu, LowPrecisionDarkFogHasNoBands){
+    JASPER_REQUIRE_GPU();
+    Light sun(&scene);
+    buildValley(sun);
+    sun.setIntensity(0.05f);
+    Fog fog(&scene);
+    valleyFog(fog);
+    fog.setColor(0.02f, 0.025f, 0.04f);
+    fog.setVolumetric(true);
+    fog.setNoiseIntensity(0.0f);
+    camera.setPosition(0.0f, 8.0f, 30.0f);
+    camera.setTarget(0.0f, 4.0f, -100.0f);
+    camera.setFarClip(3000.0f);
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> floatTargets = readAtmosphereTarget();
+    AtmosphereRenderer::setForceLowPrecisionTargets(true);
+    ASSERT_TRUE(render());
+    ASSERT_FALSE(info().floatTargets);
+    const std::vector<uint8_t> low = readAtmosphereTarget();
+    const int width = (int)GpuEnvironment::target().getWidth(), height = (int)GpuEnvironment::target().getHeight();
+    writePng(getOutputDirectory() + "/atmosphere_dark_float.png", floatTargets, width, height);
+    writePng(getOutputDirectory() + "/atmosphere_dark_rgba8.png", low, width, height);
+    const double block = atmosphereLargestBlockDifference(floatTargets, low);
+    std::printf("[atmosphere] dark fog, RGBA8 targets: mean difference %.3f, largest block %.2f\n", atmosphereMeanDifference(floatTargets, low), block);
+    EXPECT_LE(block, 1.0);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 namespace {
 
     // a roof over the scene with one gap the sun shines through: a lit slab of fog among the
@@ -1643,13 +1674,20 @@ TEST_F(AtmosphereGpu, WhatDrawsAfterTheFogTakesItsShadow){
     sealedRoom(sun, fog);
     ASSERT_TRUE(render());
 
-    Primitive& pane = box(Vector3(0.0f, 1.0f, -3.0f), Vector3(4.0f, 3.0f, 0.05f), Vector3(1.0f, 1.0f, 1.0f));
-    pane.setColor(0.3f, 0.3f, 0.35f, 0.8f);
-    pane.setTransparent(true);
+    // side by side in the room, so one marched picture shows them all
+    auto pane = [&](float x, bool lit) -> Primitive& {
+        Primitive& made = box(Vector3(x, 0.5f, -3.0f), Vector3(1.8f, 2.4f, 0.05f), Vector3(1.0f, 1.0f, 1.0f));
+        made.setColor(0.3f, 0.3f, 0.35f, 0.8f);
+        made.setTransparent(true);
+        made.setReceiveLights(lit);
+        return made;
+    };
+    Primitive& unlitPane = pane(-4.2f, false);
+    Primitive& litPane = pane(-2.0f, true);
     // (its own box is in the shade already: the outline alone draws after the fog)
-    OutlinedBox crate(&scene, Vector3(0.0f, 2.6f, -3.0f), 2.0f);
+    OutlinedBox crate(&scene, Vector3(0.6f, 1.8f, -3.0f), 2.0f);
     ParticleSystem smoke(&scene);
-    smoke.setPosition(0.0f, 1.0f, -3.0f);
+    smoke.setPosition(3.6f, 0.5f, -3.0f);
     smoke.setPlayOnAwake(false);
     ASSERT_TRUE(smoke.setInlineEffect(R"({"version": 1, "duration": 5, "looping": true, "seed": 7, "maxParticles": 60, "modules": [
         {"type": "main", "startLifetime": 5, "startSpeed": 0.4, "startSize": 1.0, "startColor": [0.4, 0.4, 0.4, 1]},
@@ -1658,15 +1696,15 @@ TEST_F(AtmosphereGpu, WhatDrawsAfterTheFogTakesItsShadow){
     TextMesh text(&scene);
     text.setText("FOG");
     text.setFontSize(200);
-    text.setPosition(-2.0f, 3.2f, -3.0f);
+    text.setPosition(-4.0f, 3.9f, -3.0f);
     ASSERT_TRUE(render());
     smoke.seek(4.0f);
     smoke.pause();
 
     struct Drawable { const char* name; std::function<void(bool)> show; };
     const Drawable drawables[] = {
-        {"unlit pane", [&](bool shown){ pane.setReceiveLights(false); pane.setVisible(shown); }},
-        {"lit pane", [&](bool shown){ pane.setReceiveLights(true); pane.setVisible(shown); }},
+        {"unlit pane", [&](bool shown){ unlitPane.setVisible(shown); }},
+        {"lit pane", [&](bool shown){ litPane.setVisible(shown); }},
         {"outline", [&](bool shown){ crate.box.setVisible(shown); crate.outline.setEnabled(shown); }},
         {"particles", [&](bool shown){ smoke.setVisible(shown); }},
         {"text", [&](bool shown){ text.setVisible(shown); }},
@@ -1683,41 +1721,49 @@ TEST_F(AtmosphereGpu, WhatDrawsAfterTheFogTakesItsShadow){
     // every picture without the volumetric fog first: turning it on or off loads each mesh again
     const std::vector<uint8_t> empty = picture(false);
     std::vector<std::vector<uint8_t>> unlitPictures;
+    // how many of them each pixel shows
+    std::vector<int> shownAt(empty.size() / 4, 0);
+    auto draws = [&](const std::vector<uint8_t>& unlit, size_t pixel){
+        int drawn = 0;
+        for (int c = 0; c < 3; c++)
+            drawn = std::max(drawn, std::abs((int)unlit[pixel * 4 + c] - (int)empty[pixel * 4 + c]));
+        return drawn > 5;
+    };
     for (const Drawable& drawable : drawables){
         drawable.show(true);
         unlitPictures.push_back(picture(false));
         drawable.show(false);
+        for (size_t pixel = 0; pixel < shownAt.size(); pixel++)
+            shownAt[pixel] += draws(unlitPictures.back(), pixel);
     }
+    for (const Drawable& drawable : drawables)
+        drawable.show(true);
     // marched past them, and only to the middle of the way (#1529)
     for (const auto& [quality, distance] : {std::pair(AtmosphereQuality::MEDIUM, 40.0f), std::pair(AtmosphereQuality::HIGH, 40.0f),
                                             std::pair(AtmosphereQuality::HIGH, 4.0f), std::pair(AtmosphereQuality::MEDIUM, 4.0f)}){
         Engine::setAtmosphereQuality(quality);
         fog.setVolumetricDistance(distance);
+        const std::vector<uint8_t> shadowed = picture(true);
+        EXPECT_TRUE(ranFogSlices(info()));
         for (size_t d = 0; d < unlitPictures.size(); d++){
             const Drawable& drawable = drawables[d];
             const std::vector<uint8_t>& unlit = unlitPictures[d];
-            drawable.show(true);
-            const std::vector<uint8_t> shadowed = picture(true);
-            EXPECT_TRUE(ranFogSlices(info())) << drawable.name;
             size_t covered = 0;
             double sum = 0.0;
-            for (size_t p = 0; p < unlit.size(); p += 4){
-                int drawn = 0, difference = 0;
-                for (int c = 0; c < 3; c++){
-                    drawn = std::max(drawn, std::abs((int)unlit[p + c] - (int)empty[p + c]));
-                    difference = std::max(difference, std::abs((int)unlit[p + c] - (int)shadowed[p + c]));
-                }
-                if (drawn > 5){
-                    covered++;
-                    sum += difference;
-                }
+            for (size_t pixel = 0; pixel < shownAt.size(); pixel++){
+                if (shownAt[pixel] != 1 || !draws(unlit, pixel))
+                    continue;
+                int difference = 0;
+                for (int c = 0; c < 3; c++)
+                    difference = std::max(difference, std::abs((int)unlit[pixel * 4 + c] - (int)shadowed[pixel * 4 + c]));
+                covered++;
+                sum += difference;
             }
             const double mean = covered ? sum / (double)covered : 255.0;
             std::printf("[atmosphere] sealed room %s, %.0f m marched, %s: %zu pixels, mean difference to the unlit fog %.2f\n",
                         AtmosphereTiers::getName(quality), distance, drawable.name, covered, mean);
             EXPECT_GE(covered, 50u) << drawable.name;
             EXPECT_LE(mean, 3.0) << drawable.name << " " << AtmosphereTiers::getName(quality) << ", " << distance << " m marched";
-            drawable.show(false);
         }
     }
     EXPECT_NO_ENGINE_ERRORS();
@@ -1728,6 +1774,7 @@ TEST_F(AtmosphereGpu, WhatDrawsAfterTheFogTakesItsShadow){
 // submesh has to leave it out as an opaque mesh of its own does, or the sun is in the fog of a dark room.
 TEST_F(AtmosphereGpu, AnOpaqueSubmeshOfASplitMeshLeavesTheSunToTheComposite){
     JASPER_REQUIRE_GPU();
+    smallView();
     Light sun(&scene);
     Fog fog(&scene);
     sealedRoom(sun, fog);
@@ -2231,8 +2278,8 @@ TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
         EXPECT_EQ(ranFogSlices(info()), quality == AtmosphereQuality::MEDIUM || quality == AtmosphereQuality::HIGH) << AtmosphereTiers::getName(quality);
         EXPECT_EQ(batched(), batchedBefore) << AtmosphereTiers::getName(quality);
     }
-    // Volumetric loads every mesh again, and an outline goes with its mesh: it misses the frames its pipelines
-    // are made in, with the slices or without. One on GL; on Vulkan, where they compile, as many as that takes
+    // Volumetric loads every mesh again, and its outline with it, on the shader the reload waited for: nothing is
+    // missing where pipelines are made at once (GL); where they compile, the frames that takes
     Engine::setAtmosphereQuality(AtmosphereQuality::HIGH);
     ASSERT_TRUE(render());
     for (bool volumetric : {false, true}){
@@ -2240,7 +2287,9 @@ TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
         const std::array<int, 3> frames = missing(volumetric ? "volumetric on" : "volumetric off");
         EXPECT_EQ(frames[0], 0) << volumetric;
         EXPECT_EQ(frames[1], 0) << volumetric;
-        if (Engine::getGraphicBackend() != GraphicBackend::VULKAN){
+        if (Engine::isOpenGL()){
+            EXPECT_EQ(frames[2], 0) << volumetric;
+        }else if (Engine::getGraphicBackend() != GraphicBackend::VULKAN){
             EXPECT_LE(frames[2], 1) << volumetric;
         }
         ASSERT_TRUE(render());

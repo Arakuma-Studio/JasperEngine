@@ -4,31 +4,45 @@
 // RmlRenderer: scissor conversion, geometry and texture lifetimes, deferred releases, pooled
 // geometry buffers, waiting for shaders, GPU objects after a context is destroyed and after
 // view loss; S93's images: texture sources and regions, the asynchronous decode and the process
-// image cache (R18-R20).
+// image cache (R18-R20), the pages that wait for their uploads (#1365).
 
 #include "TestGoldenCommon.h"
 #include "TestRenderCommon.h"
 #include "TempDir.h"
+#include "JobsTestUtil.h"
 #include "compat/PerfFixtures.h"
 
 #include "HtmlUI.h"
 #include "HtmlUIClock.h"
 #include "HtmlUIImageCache.h"
 #include "component/UIDocumentComponent.h"
+#include "device/Device.h"
+#include "object/ui/Image.h"
 #include "subsystem/UIDocumentSystem.h"
 
 #include "jobs/JobSystem.h"
 #include "pool/ShaderPool.h"
+#include "render/SystemRender.h"
 #include "shader/ShaderVariantCompiler.h"
+#include "sokol/SokolCmdQueue.h"
 
 #include <RmlUi/Core/MeshUtilities.h>
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <future>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "stb_image_write.h"
@@ -329,12 +343,12 @@ TEST(RmlRendererTest, WaitsForShaders){
         ShaderPool::remove(variant.first, variant.second);
     }
 
-    // a builder that reports "still compiling" for the first requests: the 8 variants of the
+    // a builder that reports "still compiling" for the first requests: the 12 variants of the
     // first frame and 4 of the second
     int requests = 0;
     ShaderPool::setShaderBuilder([&requests](ShaderKey key){
         requests++;
-        if (requests <= 12)
+        if (requests <= 16)
             return ShaderBuildResult({}, ResourceLoadState::Loading);
         ShaderData data;
         if (!ShaderVariantCompiler::compile(key, ShaderPool::getShaderBackend(), nullptr, data))
@@ -592,6 +606,85 @@ namespace {
         return path;
     }
 
+    std::string writeFlatPng(const test::TempDir& dir, const std::string& name, int size){
+        const std::vector<uint8_t> rgba((size_t)size * size * 4, 200);
+        const std::string path = dir.file(name).generic_string();
+        stbi_write_png(path.c_str(), size, size, 4, rgba.data(), size * 4);
+        return path;
+    }
+
+    // The jobs that decode images, each held until permit() lets it go on, on a machine whose Background lane has
+    // `slots` of them and whose system tells `memoryMB`. `limit` is what the decodes running at once may hold (0: the
+    // engine's bound)
+    class HeldDecodes {
+    public:
+        HeldDecodes(int slots, size_t limit, int memoryMB = 4096) : detection(Device::getDetection()){
+            DeviceDetection told = detection;
+            told.profile.memoryMB = memoryMB;
+            Device::setDetection(told);
+            HtmlUIImageCache::get().clear();
+            jobs::system().getGate().setMaxOverride(slots);
+            HtmlUIImageCache::setDecodeLimitForTesting(limit);
+            HtmlUIImageCache::setDecodeHookForTesting([state = state](){
+                std::unique_lock<std::mutex> lock(state->mutex);
+                state->began++;
+                state->changed.notify_all();
+                state->changed.wait(lock, [&](){ return state->open || state->permits > 0; });
+                if (!state->open)
+                    state->permits--;
+            });
+        }
+        ~HeldDecodes(){
+            { std::lock_guard<std::mutex> lock(state->mutex); state->open = true; }
+            state->changed.notify_all();
+            HtmlUIImageCache::setDecodeHookForTesting(nullptr);
+            HtmlUIImageCache::setDecodeLimitForTesting(0);
+            jobs::system().getGate().setMaxOverride(0);
+            Device::setDetection(detection);
+        }
+        void acquire(const std::vector<std::string>& paths){
+            for (const std::string& path : paths){
+                HtmlUIImageCache::Request request;
+                request.path = path;
+                images.push_back(HtmlUIImageCache::get().acquire(request));
+                ASSERT_NE(images.back(), nullptr);
+            }
+        }
+        bool waitBegan(int count){
+            std::unique_lock<std::mutex> lock(state->mutex);
+            return state->changed.wait_for(lock, std::chrono::seconds(60), [&](){ return state->began >= count; });
+        }
+        int beganNow(){ std::lock_guard<std::mutex> lock(state->mutex); return state->began; }
+        void permit(int count){
+            { std::lock_guard<std::mutex> lock(state->mutex); state->permits += count; }
+            state->changed.notify_all();
+        }
+        // a worker, not this thread, runs each of some jobs submitted now
+        bool workersRunOtherJobs(){
+            for (int i = 0; i < 20; i++){
+                auto ran = std::make_shared<std::promise<void>>();
+                std::future<void> done = ran->get_future();
+                jobs::enqueueDetached([ran](){ ran->set_value(); }, jobs::Lane::Background);
+                if (done.wait_for(std::chrono::seconds(60)) != std::future_status::ready)
+                    return false;
+            }
+            return true;
+        }
+
+        std::vector<std::shared_ptr<HtmlUIImageCache::Reference>> images;
+
+    private:
+        struct State {
+            std::mutex mutex;
+            std::condition_variable changed;
+            int began = 0, permits = 0;
+            bool open = false;
+        };
+        AsyncImageDecodes async;
+        const DeviceDetection detection;
+        std::shared_ptr<State> state = std::make_shared<State>();
+    };
+
     std::string imageDocument(const std::string& path, const std::string& attributes = ""){
         return "<rml><head><style>body { margin: 0; } img { width: 128px; height: 128px; }</style></head>"
                "<body><img src=\"" + path + "\" " + attributes + "/></body></rml>";
@@ -775,6 +868,242 @@ TEST_F(RenderRendererGpu, ImageDecodeIsAsync){
     EXPECT_TRUE(shown) << "a fixed UI time did not wait for the decode";
 }
 
+// The images of a page whose decodes ended together, in a long frame, are uploaded within the
+// frame's upload budget; the document is not ready before the last one (#1365)
+TEST_F(RenderRendererGpu, DecodedImagesUploadWithinTheFrameBudget){
+    JASPER_REQUIRE_GPU();
+    test::TempDir dir;
+    AsyncImageDecodes async;
+    HtmlUIImageCache& cache = HtmlUIImageCache::get();
+    cache.clear();
+    RenderTestContext test(128, 128);
+    ASSERT_TRUE(test.isValid());
+    ASSERT_NE(test.loadFromMemory("<rml><body/></rml>", "warm.rml"), nullptr);
+    ASSERT_TRUE(test.renderUntilDrawn());
+
+    constexpr uint64_t IMAGES = 3;
+    constexpr uint64_t IMAGE_BYTES = 2048ull * 2048ull * 4ull;
+    std::string body;
+    std::vector<std::shared_ptr<HtmlUIImageCache::Reference>> images;
+    for (uint64_t i = 0; i < IMAGES; i++){
+        HtmlUIImageCache::Request request;
+        request.path = writeLargePng(dir, "budget" + std::to_string(i) + ".png");
+        body += "<img src=\"" + request.path + "\"/>";
+        images.push_back(cache.acquire(request));
+        ASSERT_TRUE(images.back());
+        images.back()->finish();
+    }
+    const uint64_t kept = SystemRender::getUploadBudget();
+    SystemRender::setUploadBudget(IMAGE_BYTES + IMAGE_BYTES / 2);
+    const uint64_t start = cache.getCounters().uploads;
+    Rml::ElementDocument* document = test.loadFromMemory("<rml><head><style>body { margin: 0; } img { width: 40px; height: 40px; }</style></head><body>" +
+                                                         body + "</body></rml>", "budget.rml");
+    uint64_t most = 0;
+    for (int frame = 0; document && frame < 20 && cache.getCounters().uploads - start < IMAGES; frame++){
+        const uint64_t before = cache.getCounters().uploads;
+        if (!test.renderFrame())
+            break;
+        most = std::max<uint64_t>(most, cache.getCounters().uploads - before);
+        EXPECT_EQ(cache.getDecodingCount() == 0, cache.getCounters().uploads - start == IMAGES) << "frame " << frame;
+    }
+    SystemRender::setUploadBudget(kept);
+    ASSERT_NE(document, nullptr);
+    EXPECT_EQ(cache.getCounters().uploads - start, IMAGES);
+    EXPECT_EQ(most, 1u);
+    test.context->UnloadDocument(document);
+}
+
+namespace {
+
+    // The page and the UI images of one scene, uploaded one image a frame
+    class UploadHoldStage {
+    public:
+        SceneFixture fixture;
+
+        // a decoded image of one colour, larger than half of the budget
+        std::string image(const std::string& name, uint8_t r, uint8_t g, uint8_t b){
+            const std::string path = imageFile(name, r, g, b);
+            decode(path);
+            return path;
+        }
+        std::string imageFile(const std::string& name, uint8_t r, uint8_t g, uint8_t b){
+            const std::string path = dir.file(name + ".png").generic_string();
+            std::vector<uint8_t> rgba((size_t)SIDE * SIDE * 4, 255);
+            for (size_t i = 0; i < rgba.size(); i += 4){
+                rgba[i] = r;
+                rgba[i + 1] = g;
+                rgba[i + 2] = b;
+            }
+            stbi_write_png(path.c_str(), SIDE, SIDE, 4, rgba.data(), SIDE * 4);
+            return path;
+        }
+        // one whose file ends in the middle of its pixels
+        std::string brokenImage(){
+            image("whole", 9, 9, 9);
+            const std::string broken = dir.file("broken.png").generic_string();
+            const std::string bytes = dir.read("whole.png");
+            dir.write("broken.png", bytes.substr(0, bytes.size() / 2));
+            decode(broken);
+            return broken;
+        }
+        UIDocument page(const std::string& name, const std::string& body){
+            const std::string path = dir.file(name + ".html").generic_string();
+            dir.write(name + ".html", "<html><head><style>body { margin: 0; } img, div { position: absolute; width: 40px; height: 40px; }</style></head><body>" +
+                                           body + "</body></html>");
+            return fixture.addDocument(path);
+        }
+        // (by its name: the markup's "/" is the assets folder)
+        static std::string img(const std::string& path, int x, int y){
+            return "<img src=\"" + std::filesystem::path(path).filename().string() + "\" style=\"left: " + std::to_string(x) + "px; top: " + std::to_string(y) + "px\">";
+        }
+        static constexpr int SIDE = 512;
+        static constexpr uint64_t IMAGE_BYTES = (uint64_t)SIDE * SIDE * 4;
+        void decode(const std::string& path){
+            HtmlUIImageCache::Request request;
+            request.path = path;
+            decoded.push_back(HtmlUIImageCache::get().acquire(request));
+            ASSERT_TRUE(decoded.back());
+            decoded.back()->finish();
+        }
+
+    private:
+        test::TempDir dir;
+        std::vector<std::shared_ptr<HtmlUIImageCache::Reference>> decoded;
+    };
+
+    // the points of the last frame that show something, a bit each
+    unsigned int shownAt(const std::vector<std::pair<int, int>>& points, Screen& screen){
+        EXPECT_TRUE(screen.read());
+        unsigned int shown = 0;
+        for (size_t i = 0; i < points.size(); i++)
+            shown |= screen.isBackground(points[i].first, points[i].second) ? 0u : 1u << i;
+        return shown;
+    }
+
+}
+
+// #1365: with their images spread over frames, the pages and the UI Images a scene starts with appear together, whole,
+// and as they look without a budget: the shadow baked while the page waited is in it. A page shown later waits
+// for its own images, not for one that cannot be decoded, and what is on screen stays
+TEST_F(RenderRendererGpu, DocumentsAppearWholeWithTheScenesUI){
+    JASPER_REQUIRE_GPU();
+    AsyncImageDecodes async;
+    const uint64_t kept = SystemRender::getUploadBudget();
+    std::vector<uint8_t> reference;
+    enum class Pace { NO_BUDGET, ONE_IMAGE_A_FRAME, FIRST_UI_WHOLE };
+    for (const Pace pace : {Pace::NO_BUDGET, Pace::ONE_IMAGE_A_FRAME, Pace::FIRST_UI_WHOLE}){
+        const bool paced = pace != Pace::NO_BUDGET;
+        SCOPED_TRACE(!paced ? "no budget" : pace == Pace::ONE_IMAGE_A_FRAME ? "one image a frame" : "the time a scene's first UI has");
+        // (a device so slow that one upload takes that time, or one fast enough for all of them)
+        SokolCmdQueue::set_first_ui_upload_ms(pace == Pace::ONE_IMAGE_A_FRAME ? 0.0 : 1e9);
+        HtmlUIImageCache::get().clear();
+        {
+            // the UI programs first, and a frame: the engine's first applies the device tier's budget
+            SceneFixture warm;
+            warm.addDocument("s93/shared-image.html");
+            warm.add<Image>().setSize(8, 8);
+            ASSERT_TRUE(warm.waitUntilLoaded());
+        }
+        SystemRender::setUploadBudget(paced ? UploadHoldStage::IMAGE_BYTES * 3 / 2 : 1ull << 30);
+        UploadHoldStage stage;
+        std::vector<uint8_t> pixels(UploadHoldStage::IMAGE_BYTES, 200);
+        for (int i = 0; i < 2; i++){
+            Image& image = stage.fixture.add<Image>();
+            image.setSize(40, 40);
+            image.setPosition(10.0f + 50.0f * (float)i, 200.0f);
+            image.setTexture("upload-hold-" + std::to_string((int)pace) + std::to_string(i),
+                             TextureData(UploadHoldStage::SIDE, UploadHoldStage::SIDE, (unsigned int)pixels.size(), ColorFormat::RGBA, 4, pixels.data()));
+        }
+        stage.page("menu", UploadHoldStage::img(stage.image("a", 220, 30, 30), 10, 10) + UploadHoldStage::img(stage.image("b", 30, 220, 30), 60, 10) +
+                           "<div style=\"left: 120px; top: 10px; background: #fff; box-shadow: 0 0 12px 4px #f0f; border-radius: 9px\"></div>");
+        stage.page("score", "<div style=\"left: 10px; top: 100px; background: #ff0\"></div>");
+        const std::vector<std::pair<int, int>> start{{30, 30}, {80, 30}, {140, 30}, {30, 120}, {30, 220}, {80, 220}};
+
+        Screen screen;
+        std::vector<unsigned int> frames;
+        while ((frames.empty() || frames.back() != 0x3Fu) && frames.size() < 100){
+            GpuEnvironment::drawFrames(1);
+            frames.push_back(shownAt(start, screen));
+        }
+        EXPECT_EQ(frames.back(), 0x3Fu) << "the UI never appeared";
+        if (pace == Pace::ONE_IMAGE_A_FRAME){
+            EXPECT_GE(frames.size(), 3u) << "the images were not spread over frames";
+        }else{
+            EXPECT_EQ(frames.size(), 1u) << "what a frame has the time or the bytes for draws in it";
+        }
+        for (size_t frame = 0; frame + 1 < frames.size(); frame++)
+            EXPECT_EQ(frames[frame], 0u) << "frame " << frame;
+
+        stage.page("shop", UploadHoldStage::img(stage.image("c", 30, 30, 220), 200, 10) + UploadHoldStage::img(stage.brokenImage(), 250, 10) +
+                           UploadHoldStage::img(stage.image("d", 220, 220, 30), 300, 10) + "<div style=\"left: 350px; top: 10px; background: #0ff\"></div>");
+        const std::vector<std::pair<int, int>> shop{{220, 30}, {320, 30}, {370, 30}};
+        unsigned int shown = 0;
+        int shopFrames = 0;
+        for (int frame = 0; frame < 100 && shown != 7u; frame++, shopFrames++){
+            GpuEnvironment::drawFrames(1);
+            shown = shownAt(shop, screen);
+            EXPECT_TRUE(shown == 0u || shown == 7u) << "frame " << frame << " shows " << shown;
+            EXPECT_EQ(shownAt(start, screen), 0x3Fu) << "frame " << frame;
+        }
+        EXPECT_EQ(shown, 7u) << "the page waits for an image that does not come";
+        if (paced){
+            EXPECT_GE(shopFrames, 2) << "a page shown later did not keep to the budget";
+        }
+        if (!paced)
+            reference = screen.rgba;
+        else
+            EXPECT_EQ(screen.rgba, reference) << "not the image drawn without a budget";
+    }
+    SystemRender::setUploadBudget(kept);
+    SokolCmdQueue::set_first_ui_upload_ms(SokolCmdQueue::FIRST_UI_UPLOAD_MS);
+    // (the broken image's)
+    TestSystem::get().clearLogs();
+}
+
+// #1365: a page is drawn without the images still being decoded. The ones the scene's first page still lacks keep the
+// time of the scene's first UI: decoded together, they come together
+TEST_F(RenderRendererGpu, DocumentsOfTheScenesStartGetLateDecodesAtOnce){
+    JASPER_REQUIRE_GPU();
+    AsyncImageDecodes async;
+    HtmlUIImageCache::get().clear();
+    {
+        SceneFixture warm;
+        warm.addDocument("s93/shared-image.html");
+        ASSERT_TRUE(warm.waitUntilLoaded());
+    }
+    const uint64_t kept = SystemRender::getUploadBudget();
+    SystemRender::setUploadBudget(UploadHoldStage::IMAGE_BYTES * 3 / 2);
+    SokolCmdQueue::set_first_ui_upload_ms(1e9);
+    UploadHoldStage stage;
+    const std::vector<std::string> files{stage.imageFile("a", 220, 30, 30), stage.imageFile("b", 30, 220, 30), stage.imageFile("c", 30, 30, 220)};
+    const std::vector<std::pair<int, int>> points{{30, 30}, {80, 30}, {130, 30}, {180, 30}};
+    Screen screen;
+    unsigned int shown = 0;
+    {
+        // nothing is decoded until the page was drawn
+        testsupport::SingleBackgroundSlot background;
+        jobs::Event entered, release;
+        jobs::Task<void> held = jobs::submit([&](){ entered.set(); release.wait(); },
+                                             jobs::SubmitOptions{jobs::Lane::Background, jobs::GateClass::Heavy, "hold-decodes", jobs::Tag::Asset});
+        entered.wait();
+        stage.page("menu", UploadHoldStage::img(files[0], 10, 10) + UploadHoldStage::img(files[1], 60, 10) + UploadHoldStage::img(files[2], 110, 10) +
+                           "<div style=\"left: 160px; top: 10px; background: #0ff\"></div>");
+        for (int frame = 0; frame < 100 && shown == 0; frame++){
+            GpuEnvironment::drawFrames(1);
+            shown = shownAt(points, screen);
+        }
+        release.set();
+        held.wait();
+    }
+    EXPECT_EQ(shown, 8u) << "the page did not appear without the images being decoded";
+    for (const std::string& file : files)
+        stage.decode(file);
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(shownAt(points, screen), 15u) << "the page's late images were spread over frames";
+    SystemRender::setUploadBudget(kept);
+    SokolCmdQueue::set_first_ui_upload_ms(SokolCmdQueue::FIRST_UI_UPLOAD_MS);
+}
+
 // R19, AC23: one decode for every context that shows a file; released images stay in the LRU
 TEST_F(RenderRendererGpu, ImageCacheSharedAcrossContexts){
     JASPER_REQUIRE_GPU();
@@ -859,6 +1188,124 @@ TEST_F(RenderRendererGpu, ReleaseImageFreesItWhileItsContextLives){
     EXPECT_EQ(cache.getEntryCount(), 1u) << "decoded again for the element that shows it";
     EXPECT_EQ(cache.getCounters().decodes - before.decodes, 3u);
     EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
+}
+
+// #1365: images decode beside each other, as many as their memory allows. Before, one of a phone's three workers
+// decoded them all in turn
+TEST_F(RenderRendererGpu, ImagesDecodeTogetherWithinTheirMemory){
+    test::TempDir dir;
+    HeldDecodes held(3, 2 * 64 * 64 * 8);       // one Heavy slot: as on a phone with three Background slots
+    std::vector<std::string> paths;
+    for (int i = 0; i < 3; i++)
+        paths.push_back(writeFlatPng(dir, "small" + std::to_string(i) + ".png", 64));
+    paths.push_back(writeFlatPng(dir, "large.png", 256));      // over the limit by itself
+    paths.push_back(writeFlatPng(dir, "last.png", 64));
+    held.acquire(paths);
+
+    ASSERT_TRUE(held.waitBegan(2)) << "two images fit the limit and decoded in turn";
+    EXPECT_TRUE(held.workersRunOtherJobs());
+    EXPECT_EQ(held.beganNow(), 2);
+    held.permit(2);
+    ASSERT_TRUE(held.waitBegan(3));
+    EXPECT_TRUE(held.workersRunOtherJobs());
+    EXPECT_EQ(held.beganNow(), 3) << "the large image began beside another";
+    held.permit(1);
+    ASSERT_TRUE(held.waitBegan(4));
+    EXPECT_TRUE(held.workersRunOtherJobs());
+    EXPECT_EQ(held.beganNow(), 4) << "an image began beside the large one";
+
+    // one waited for does not wait for those before it
+    held.images.back()->finish();
+    EXPECT_FALSE(held.images.back()->decoding());
+    EXPECT_EQ(held.beganNow(), 4);
+    held.permit(1);
+    for (const auto& image : held.images){
+        image->finish();
+        EXPECT_FALSE(image->failed());
+        EXPECT_FALSE(image->decoding());
+    }
+}
+
+// where there are more Heavy slots, as many decode at once as before, whatever they hold
+TEST_F(RenderRendererGpu, LargeImagesDecodeAtOnceWhereTheHeavySlotsTakeThem){
+    test::TempDir dir;
+    HeldDecodes held(5, 1);
+    std::vector<std::string> paths;
+    for (int i = 0; i < 5; i++)
+        paths.push_back(writeFlatPng(dir, "image" + std::to_string(i) + ".png", 64));
+    held.acquire(paths);
+    EXPECT_TRUE(held.waitBegan(3)) << "fewer than the three Heavy slots take";
+    EXPECT_TRUE(held.workersRunOtherJobs());
+    EXPECT_EQ(held.beganNow(), 3);
+}
+
+// a device that has little memory, or does not say, or ran short of it, decodes one after the other as before
+TEST_F(RenderRendererGpu, ImagesDecodeTogetherOnlyWithTheMemoryForIt){
+    struct Case { const char* name; int memoryMB; bool warned; int atOnce; };
+    for (const Case& c : {Case{"enough", 3072, false, 2}, Case{"too little", 3071, false, 1}, Case{"unknown", 0, false, 1},
+                          Case{"enough, after a warning", 3072, true, 1}}){
+        SCOPED_TRACE(c.name);
+        test::TempDir dir;
+        HeldDecodes held(3, 0, c.memoryMB);
+        if (c.warned){
+            Engine::systemLowMemory();
+            Device::update(0.0);
+            ASSERT_EQ(Device::getLowMemoryCount(), 1);
+        }
+        std::vector<std::string> paths;
+        for (int i = 0; i < 3; i++)
+            paths.push_back(writeFlatPng(dir, "image" + std::to_string(i) + ".png", 64));
+        held.acquire(paths);
+        EXPECT_TRUE(held.waitBegan(c.atOnce));
+        EXPECT_TRUE(held.workersRunOtherJobs());
+        EXPECT_EQ(held.beganNow(), c.atOnce);
+        held.permit(3);
+        for (const auto& image : held.images){
+            image->finish();
+            EXPECT_FALSE(image->failed());
+        }
+        Device::resetSession();
+    }
+}
+
+// an image waited for while its job decodes it waits for that job: this thread does not decode it a second time
+TEST_F(RenderRendererGpu, AnImageWaitedForIsNotDecodedBesideItsJob){
+    test::TempDir dir;
+    HeldDecodes held(3, 0);
+    held.acquire({writeFlatPng(dir, "image.png", 64)});
+    ASSERT_TRUE(held.waitBegan(1));
+    std::atomic<bool> released{false};
+    std::thread release([&](){
+        // (time for a wrong finish() to return first; a right one cannot return before the permit)
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        released = true;
+        held.permit(1);
+    });
+    held.images[0]->finish();
+    EXPECT_TRUE(released) << "finish() returned while the job still held the image";
+    release.join();
+    EXPECT_FALSE(held.images[0]->failed());
+    EXPECT_FALSE(held.images[0]->decoding());
+}
+
+// and they leave the other Background jobs a slot, however small they are
+TEST_F(RenderRendererGpu, ImagesLeaveOtherJobsASlot){
+    test::TempDir dir;
+    HeldDecodes held(3, 0);
+    std::vector<std::string> paths;
+    for (int i = 0; i < 6; i++)
+        paths.push_back(writeFlatPng(dir, "image" + std::to_string(i) + ".png", 64));
+    held.acquire(paths);
+    ASSERT_TRUE(held.waitBegan(2));
+    EXPECT_TRUE(held.workersRunOtherJobs()) << "a job submitted after six images waits for them";
+    EXPECT_EQ(held.beganNow(), 2);
+    // images nobody wants anymore are not decoded
+    held.images.resize(2);
+    held.permit(2);
+    for (const auto& image : held.images)
+        image->finish();
+    EXPECT_TRUE(held.workersRunOtherJobs());
+    EXPECT_EQ(held.beganNow(), 2);
 }
 
 // R15 (images): a prewarmed image is decoded and uploaded before a document shows it: its first

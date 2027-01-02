@@ -92,6 +92,7 @@ namespace jasperengine::terraincore {
         TexelRect preferredBlock(MapId map) const override;
         bool sparse() const override { return baseStore->sparse(); }
         std::vector<TexelRect> blocksOf(MapId map, TexelRect rect, bool makes) const override;
+        std::vector<TexelRect> leftOutOf(MapId map, TexelRect rect) const override { return baseStore->leftOutOf(map, rect); }
         std::unique_ptr<TerrainLargeEdit> beginLarge(MapId map, TexelRect rect) override;
         std::unique_ptr<TerrainStoreUndoHook> takeUndoHook() override;
 

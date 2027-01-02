@@ -63,6 +63,11 @@
     // the variant's capacity tier: 4, 8 or 16 lights (mesh property bits 'Lc4' / 'L16')
     #define LIGHT_CAPACITY 8
 #endif
+// the lights the blocks hold: LIGHT_CAPACITY, but in a variant for a scene of one light, whose loops turn
+// once (LIGHT_CAPACITY 1) over the blocks of the variant it stands in for
+#ifndef LIGHT_BLOCK_CAPACITY
+    #define LIGHT_BLOCK_CAPACITY LIGHT_CAPACITY
+#endif
 
 // The block layout is engine-internal (RenderSystem::buildObjectLights); shaders use the
 // functions below. Four vectors per light, packed so the vertex stage needs only the first
@@ -81,9 +86,9 @@
 #define LIGHTS_VS_DECLARED
 uniform u_vs_objectLights {
     vec4 counts;                          // x pixel lights, y vertex lights (as floats)
-    vec4 position_type[LIGHT_CAPACITY];
-    vec4 direction_inner[LIGHT_CAPACITY];
-    vec4 color_outer[LIGHT_CAPACITY];
+    vec4 position_type[LIGHT_BLOCK_CAPACITY];
+    vec4 direction_inner[LIGHT_BLOCK_CAPACITY];
+    vec4 color_outer[LIGHT_BLOCK_CAPACITY];
     #ifndef USE_PUNCTUAL
         vec4 shR;                         // L1 SH ambient: rgb_c(n) = dot(sh_c.xyz, n) + sh_c.w
         vec4 shG;
@@ -179,7 +184,7 @@ uniform u_fs_objectLights {
     vec4 shG;
     vec4 shB;
     // per pixel light, two a vector (xy, zw): its scene light (the record), its spot_shadow.w
-    vec4 records[(LIGHT_CAPACITY + 1) / 2];
+    vec4 records[(LIGHT_BLOCK_CAPACITY + 1) / 2];
     LIGHT_DATA_TAIL
     LIGHT_DATA_BAKED
 } objectLights;
@@ -196,19 +201,19 @@ vec2 lightRecordEntry(int index){
 #define LIGHTS_FS_DECLARED
 uniform u_fs_objectLights {
     vec4 counts;                          // x pixel lights, y vertex lights (as floats)
-    vec4 position_type[LIGHT_CAPACITY];
-    vec4 direction_inner[LIGHT_CAPACITY];
-    vec4 color_outer[LIGHT_CAPACITY];
+    vec4 position_type[LIGHT_BLOCK_CAPACITY];
+    vec4 direction_inner[LIGHT_BLOCK_CAPACITY];
+    vec4 color_outer[LIGHT_BLOCK_CAPACITY];
     vec4 shR;                             // L1 SH ambient: rgb_c(n) = dot(sh_c.xyz, n) + sh_c.w
     vec4 shG;
     vec4 shB;
-    vec4 spot_shadow[LIGHT_CAPACITY];
+    vec4 spot_shadow[LIGHT_BLOCK_CAPACITY];
     LIGHT_DATA_BAKED
     #ifdef LIGHTS_BAKED_DATA
-        vec4 bakedLights[LIGHT_CAPACITY];
+        vec4 bakedLights[LIGHT_BLOCK_CAPACITY];
     #endif
     #ifdef LIGHTS_BAKED_DATA2
-        vec4 bakedLights2[LIGHT_CAPACITY];
+        vec4 bakedLights2[LIGHT_BLOCK_CAPACITY];
     #endif
 } objectLights;
 #endif
@@ -234,6 +239,11 @@ uniform u_fs_objectLights {
     // (USE_SHADOWS_HQ: the tier is High or above); the others filter with the Medium grid
     #ifdef USE_SHADOWS_HQ
         #define SHADOW_SAMPLING_HQ
+    #endif
+    // the Low tier's code alone in the 'Lim' variants (USE_SHADOWS_LOW), which a camera draws with
+    // while the tier is Low (RenderSystem::updateShadowTier)
+    #ifdef USE_SHADOWS_LOW
+        #define SHADOW_SAMPLING_LOW
     #endif
     // PCSS reads raw depths through a second view of the atlas, one texture and sampler more. A
     // variant it would take past 16 samplers (both stages) or 16 fragment textures (GLES3, WebGL2,
@@ -610,7 +620,14 @@ float lightShadow(int index, vec3 worldPosition, vec3 worldNormal){
     return lightShadowD(index, worldPosition, worldNormal, dpdx, dpdy);
 }
 
-// The shadow debug views of the Scene view (shadowData.header.w): a colour replacing the
+#ifndef SHADING_VIEWS
+// (a fork of Lit made before SHADING_VIEWS calls it in every variant)
+vec4 shadowDebugColor(vec3 worldPosition, vec3 worldNormal){
+    return vec4(0.0);
+}
+#else
+// The shadow debug views of the Scene view (shadowData.header.w; SHADING_VIEWS, the variant the
+// editor alone draws with while one is on, ShaderPool::getShadingViewProperties): a colour replacing the
 // shaded one, alpha 1 when a view is on. 1 cascades (tinted, the blend band hatched), 2 the
 // shadow factor of the main light (grey), 3 the texel density (a checker of its shadow
 // texels), 4 the cache (green skipped, yellow restored, red redrawn this frame). The main
@@ -688,6 +705,7 @@ vec4 shadowDebugColor(vec3 worldPosition, vec3 worldNormal){
     vec3 pathColor = (path < 0.5) ? vec3(0.2, 0.85, 0.25) : ((path < 1.5) ? vec3(0.95, 0.85, 0.15) : vec3(0.95, 0.2, 0.15));
     return vec4(pathColor * (0.35 + 0.65 * factor), 1.0);
 }
+#endif // SHADING_VIEWS
 #endif
 
 #endif // LIGHTS_DECLARED

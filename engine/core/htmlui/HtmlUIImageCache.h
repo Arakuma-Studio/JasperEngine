@@ -5,6 +5,7 @@
 #define HTMLUIIMAGECACHE_H
 
 #include "Export.h"
+#include "jobs/Task.h"
 #include "render/Render.h"
 
 #include <cstddef>
@@ -40,10 +41,10 @@ namespace jasperengine {
     // One process-wide cache of the HTML UI's image files (S93 R18, R19, D8, D9): every context and
     // renderer (screen, texture-mode, world documents) shares the GPU texture of a (file, file
     // stamp, filter, wrap, region). LoadTexture reads only the file's header (the dimensions for
-    // layout); the decode and premultiply run on the Background lane and the upload on the main
-    // thread when the image is first drawn after that. A deterministic clock (play fixed_fps, a
-    // fixed UI or effect time, the tests' switch), decoding="sync" and builds without worker
-    // threads decode at once. Released images stay in an LRU bounded by the budget
+    // layout); the decode and premultiply run on the Background lane, beside each other on a device with
+    // the memory for it, and the upload on the main thread when the image is first drawn after that. A
+    // deterministic clock (play fixed_fps, a fixed UI or effect time, the tests' switch), decoding="sync" and
+    // builds without worker threads decode at once. Released images stay in an LRU bounded by the budget
     // (graphics.html_ui_image_cache_mib; 0 = none kept). Hot reload drops a path's images.
     // Main thread only.
     class JASPERENGINE_API HtmlUIImageCache {
@@ -76,6 +77,8 @@ namespace jasperengine {
             // its decode is still running (pending() and not decoded yet)
             bool decoding() const;
             bool failed() const;
+            // decoded, and this frame's upload budget had no room for it (#1365)
+            bool waitsForUpload() const;
             // decodes now if it is still pending (decoding="sync", a deterministic clock)
             void finish();
 
@@ -112,6 +115,8 @@ namespace jasperengine {
         // the main-thread part of prewarm jobs: uploads within budgetMs (at least one image a
         // frame), completes jobs; runs at the start of every frame while jobs are open
         void update(double budgetMs = 2.0);
+        // engine shutdown: the open jobs end without onDone (the main queue that ticks them goes too)
+        void endPrewarms();
 
         // MiB of released images kept; negative: the platform's default (64 on desktop, 32 on
         // Android, iOS and the web); 0 keeps none
@@ -120,6 +125,10 @@ namespace jasperengine {
         static int defaultBudgetMiB();
         // tests: decode at once, as a deterministic clock does
         static void setSynchronousForTesting(bool synchronous);
+        // tests: what the decodes running at once may hold, 4 bytes a pixel twice (0: the engine's bound), and a
+        // function each job calls before it decodes
+        static void setDecodeLimitForTesting(size_t bytes);
+        static void setDecodeHookForTesting(std::function<void()> hook);
         // decodes run at once now (deterministic clock, tests, no worker threads)
         static bool decodesSynchronously();
 
@@ -168,6 +177,13 @@ namespace jasperengine {
         static constexpr const char* viewLossTag = "jasperengine::HtmlUIImageCache_onViewDestroyed";
 
         struct Source;
+        void decodeOnJob(Source& source, int width, int height);
+        // the decodes handed to jobs, oldest first, and what each holds
+        struct Decode {
+            jobs::TaskRef task;
+            size_t bytes = 0;
+        };
+        std::vector<Decode> decodes;
         std::map<std::string, std::shared_ptr<Entry>> entries;      // by key
         std::map<std::string, std::weak_ptr<Source>> sources;       // decodes by file key
         std::map<std::string, std::shared_ptr<Source>> keptSources; // decoded atlases regions are cut from (LRU)

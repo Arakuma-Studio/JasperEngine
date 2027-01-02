@@ -3,6 +3,7 @@
 
 #include "FoliageTools.h"
 #include "PlayViewCommon.h"
+#include "TerrainToolsSupport.h"
 
 #include "Project.h"
 #include "component/TerrainComponent.h"
@@ -20,6 +21,7 @@
 #include "terrain/FoliageRules.h"
 #include "terrain/FoliageScatter.h"
 #include "util/ImpostorBaker.h"
+#include "util/TerrainMapUtils.h"
 
 #include <algorithm>
 #include <chrono>
@@ -213,8 +215,16 @@ void editFoliageFromOps(const CallPtr& call, const TerrainTarget& target, std::v
         const OpParam* layerParam = aim && aim->kind == OpParam::Kind::Object ? aim->find("detail_layer") : nullptr;
         if (!layerParam || layerParam->kind != OpParam::Kind::Number) continue;
         const int layer = static_cast<int>(layerParam->number);
-        if (window && layer >= 0 && layer < static_cast<int>(component.foliageLayers.size()) && component.foliageLayers[layer].densityMap.empty()) {
-            window->ensureDensityMap(target.project, target.scene, target.entity, layer);
+        if (!window || layer < 0 || layer >= static_cast<int>(component.foliageLayers.size())) continue;
+        // (one still to load is not known to be unreadable yet)
+        Texture& densityMap = component.foliageLayers[layer].densityMap;
+        if (TerrainMapUtils::hasMap(densityMap)) TerrainMapUtils::loadNow(densityMap);
+        if (densityMap.empty()) {
+            std::string error;
+            if (!window->ensureDensityMap(target.project, target.scene, target.entity, layer, error)) {
+                call->fail(error);
+                return;
+            }
         }
     }
 
@@ -230,8 +240,10 @@ void editFoliageFromOps(const CallPtr& call, const TerrainTarget& target, std::v
     const std::string undoName = request.undoName;
 
     std::shared_ptr<McpJob> job = call->ctx().jobs().create("edit_terrain", undoName);
-    std::shared_ptr<FoliageOpRunner> runner = FoliageOpRunner::start(target.project, std::move(request), [job, listed, space, undoName, dryRun](const FoliageOpRunner::Outcome& outcome) {
+    std::shared_ptr<FoliageOpRunner> runner = FoliageOpRunner::start(target.project, std::move(request), [job, listed, space, undoName, dryRun, project = target.project, sceneId = target.scene->id,
+                                                                                                             entity = target.entity, files = terrainMapFiles(scene, target.entity)](const FoliageOpRunner::Outcome& outcome) {
         Json data = foliageOutcomeJson(outcome, space, listed, undoName, dryRun);
+        if (SceneProject* now = project->getScene(sceneId)) addOwnMaps(data, now->scene, entity, files);
         if (!outcome.error.empty()) {
             job->fail(outcome.error, data);
         } else if (outcome.cancelled) {

@@ -521,7 +521,7 @@ namespace jasperengine::editor::sprite {
     }
 
     bool SpriteAtlasBuilder::gather(Project& project, const std::string& atlasPath, const SpriteAtlasDocument& doc, const std::string& platform,
-                                    AtlasBuildInput& out) {
+                                    AtlasBuildInput& out, const Project* settings) {
         out = AtlasBuildInput();
         out.atlasPath = atlasPath;
         out.doc = doc;
@@ -611,7 +611,7 @@ namespace jasperengine::editor::sprite {
         out.filter = filter == "point" || (filter == "auto" && pixelArt) ? "point" : "bilinear";
         // a power-of-two texture strategy resizes what is not one: the pages are made power-of-two
         // instead, so nothing resamples them
-        if (textureProjectSettingsOf(project).strategy != TextureSizeStrategy::None) out.doc.settings.powerOfTwo = true;
+        if (textureProjectSettingsOf(settings ? *settings : project).strategy != TextureSizeStrategy::None) out.doc.settings.powerOfTwo = true;
         const std::string folder = doc.guid.isNull() ? sha256Hex(atlasPath).substr(0, 32) : doc.guid.str();
         out.outDir = cacheRootOf(project) / folder / out.platform;
         return true;

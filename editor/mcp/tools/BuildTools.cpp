@@ -42,6 +42,7 @@
 #include "cook/BuildReportHistory.h"
 #include "cook/Reachability.h"
 #include "export/SizeBudget.h"
+#include "SaveGameSettings.h"
 #include "ShippingTypes.h"
 #include "players/PlayerRuntimes.h"
 #include "platform/AndroidTools.h"
@@ -62,6 +63,7 @@
 #include "mcp/McpServer.h"
 #include "recorder/RecordInput.h"
 #include "input/InputScript.h"
+#include "player/PlayerConfig.h"
 #include "player/RunControl.h"
 
 #include "stb_image.h"
@@ -624,8 +626,24 @@ jobmodel::BuildKind buildModelKind(ExportMode mode, BuildPlatform platform, bool
                                                                                                     : jobmodel::BuildKind::CompiledDesktop;
 }
 
+// The method the exporter will pick for a player build of `config` at `settings`, and the player it has for it
+struct PlayerMethod {
+    std::string runtimeId;
+    std::optional<PlayerInfo> runtime;
+    BuildMethodChoice choice;
+};
+PlayerMethod playerMethodOf(Project* project, const Project& settings, ExportConfig config) {
+    PlayerMethod method;
+    if (config.method == BuildMethod::Auto) parseBuildMethod(settings.settings().getBuildMethod(), config.method);
+    method.runtimeId = Exporter::playerIdFor(config, config.developmentBuild || settings.settings().isDevelopmentBuild());
+    std::string ignored;
+    method.runtime = PlayerRuntimes::find(method.runtimeId, config.playersDir, false, ignored);
+    method.choice = Exporter::chooseBuildMethod(project, config, method.runtime ? &*method.runtime : nullptr, &settings);
+    return method;
+}
+
 // S99 R13: the estimate at submit: the files and bytes of the Assets folder, and the method the
-// exporter will pick (chooseBuildMethod, as get_build_info shows it)
+// exporter will pick (playerMethodOf, as get_build_info shows it)
 void estimateBuildJob(BuildRun& run, Project* project) {
     std::error_code ec;
     size_t seen = 0;
@@ -640,13 +658,12 @@ void estimateBuildJob(BuildRun& run, Project* project) {
     }
     bool prebuilt = false;
     uint64_t bytes = 0;
-    if (run.mode == ExportMode::Player) {
-        std::string findError;
-        const std::optional<PlayerInfo> runtime = PlayerRuntimes::find(
-            Exporter::playerIdFor(run.config, run.config.developmentBuild || project->settings().isDevelopmentBuild()), run.config.playersDir, false, findError);
-        const BuildMethodChoice choice = Exporter::chooseBuildMethod(project, run.config, runtime ? &*runtime : nullptr);
-        prebuilt = choice.method == BuildMethod::Prebuilt && runtime;
-        if (prebuilt && runtime->shippedBytes > 0) bytes = runtime->shippedBytes + run.workBytes;
+    std::string error;
+    const std::shared_ptr<Project> settings = run.mode == ExportMode::Player ? settingsOfProfile(*project, run.config.buildProfile, error) : nullptr;
+    if (settings) {
+        const PlayerMethod method = playerMethodOf(project, *settings, run.config);
+        prebuilt = method.choice.method == BuildMethod::Prebuilt && method.runtime;
+        if (prebuilt && method.runtime->shippedBytes > 0) bytes = method.runtime->shippedBytes + run.workBytes;
     }
     const jobmodel::BuildKind kind = buildModelKind(run.mode, run.config.platform, prebuilt);
     run.job->estimateFor(project->getProjectPath(), buildHistoryKind(run.mode, run.config.platform, kind),
@@ -819,6 +836,8 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
             else if (warning.code == "W-ANDROID-MIN-SDK")
                 hint = "W-ANDROID-MIN-SDK: set_project_settings android.min_sdk " + std::to_string(AndroidProjectSettings::MIN_SDK_FLOOR) +
                        " or higher";
+            else if (warning.code == "W-KEYBOARD-COVERS-FIELDS")
+                hint = "W-KEYBOARD-COVERS-FIELDS: ask the user, then set_project_settings ui.keyboard_avoidance true, or false to keep it";
             else if (warning.code == "W-IOS-AUDIO-SESSION")
                 hint = "W-IOS-AUDIO-SESSION: ask the user, then set_project_settings audio.ios_session_category ambient and "
                        "audio.other_apps mix, or audio.ios_session_category playback to keep the sound";
@@ -1118,8 +1137,7 @@ void buildProjectTool(const CallPtr& call) {
 
     ExportConfig config;
     config.mode = mode;
-    config.assetsDir = project->getAssetsPath();
-    config.luaDir = project->getLuaPath();
+    applyProjectBuildSettings(*project, config);
     config.packNativeResources = project->settings().shouldPackNativeResources();
     config.allowMissingAssets = args.value("allow_missing_assets", false);
     std::string error;
@@ -1222,12 +1240,7 @@ void buildProjectTool(const CallPtr& call) {
     } else if (mode == ExportMode::Player) {
         config.platform = platform;
         const std::vector<std::string> backends = jasperengine::editor::platformBackends(platform);
-        std::string backend;
-        if (platform == hostBuildPlatform()) {
-            // this computer's player remembers its API as the Desktop build did
-            const auto& settings = project->settings().getDesktopExportSettings();
-            if (settings.graphicBackendConfigured) backend = normalizeBackend(Exporter::getCMakeGraphicBackend(settings.graphicBackend));
-        }
+        std::string backend = projectPlayerBackend(*project, platform);
         if (args.contains("graphics_api") && args["graphics_api"].is_string()) {
             backend = normalizeBackend(args["graphics_api"].get<std::string>());
             if (backend.empty() || std::find(backends.begin(), backends.end(), backend) == backends.end()) {
@@ -1257,8 +1270,17 @@ void buildProjectTool(const CallPtr& call) {
         }
         config.developmentBuild = profileGiven && profile.development ? *profile.development : args.value("development", false);
         if (profileGiven) config.buildProfile = profile.name;
-        // the project's package format (Project Settings > Android), unless the call names one
-        const std::string format = lowerText(args.value("android_format", project->settings().getAndroidProjectSettings().packageFormat));
+        // the build's package format (Project Settings > Android, or the Build Profile's), unless the call names one
+        std::string format = args.value("android_format", project->settings().getAndroidProjectSettings().packageFormat);
+        if (!args.contains("android_format") && profileGiven && config.platform == BuildPlatform::Android) {
+            const std::shared_ptr<Project> settings = settingsOfProfile(*project, profile.name, error);
+            if (!settings) {
+                call->fail(error + ".");
+                return;
+            }
+            format = settings->settings().getAndroidProjectSettings().packageFormat;
+        }
+        format = lowerText(format);
         if (!parseAndroidFormat(format, config.androidFormat)) {
             call->fail("android_format must be aab (Google Play: one ABI per device), apk-per-abi or apk (one universal APK).");
             return;
@@ -1298,7 +1320,6 @@ void buildProjectTool(const CallPtr& call) {
     }
 
     // ---- toolchain
-    const fs::path projectFile = project->getProjectPath() / "project.yaml";
     if (mode != ExportMode::SourceCode) {
         const std::string buildType = args.value("build_type", "Release");
         static const std::set<std::string> buildTypes = {"Release", "Debug", "RelWithDebInfo", "MinSizeRel"};
@@ -1309,12 +1330,6 @@ void buildProjectTool(const CallPtr& call) {
         config.buildType = buildType;
     }
     if (mode == ExportMode::Player) {
-        const LocalBuildSettings build = AppSettings::getBuildSettings(projectFile);
-        config.cmakeCCompiler = build.cCompiler;
-        config.cmakeCxxCompiler = build.cxxCompiler;
-        config.cmakeGenerator = build.generator;
-        config.buildJobs = build.buildJobs;
-        config.emsdkPath = AppSettings::getEmsdkPath();
         // Android signing: the environment's (never stored, never an argument)
         if (const char* value = std::getenv("JASPER_ANDROID_KS_PASS")) config.keystorePassword = value;
         if (const char* value = std::getenv("JASPER_ANDROID_KEY_PASS")) config.keyPassword = value;
@@ -1325,13 +1340,7 @@ void buildProjectTool(const CallPtr& call) {
                        "Install them, or export mode source and build it elsewhere.");
             return;
         }
-        const LocalBuildSettings build = AppSettings::getBuildSettings(projectFile);
-        config.cmakeCCompiler = build.cCompiler;
-        config.cmakeCxxCompiler = build.cxxCompiler;
-        config.cmakeGenerator = build.generator;
-        config.buildJobs = build.buildJobs;
     } else if (mode == ExportMode::Web) {
-        config.emsdkPath = AppSettings::getEmsdkPath();
         const EmsdkInfo emsdk = Exporter::detectEmsdk(config.emsdkPath);
         if (!emsdk.found) {
             call->fail("Emscripten SDK not found: the user sets it in Edit > Preferences > External Tools (preferences.emsdk_path "
@@ -1348,7 +1357,7 @@ void buildProjectTool(const CallPtr& call) {
     }
 
     // ---- build jobs, for every mode that compiles (player, desktop and web are all Player builds):
-    // the argument, else the preference read above (0: automatic)
+    // the argument, else the preference applyProjectBuildSettings read (0: automatic)
     if (mode != ExportMode::SourceCode) {
         if (args.contains("build_jobs") && args["build_jobs"].is_number_integer()) {
             const long long jobs = args["build_jobs"].get<long long>();
@@ -1372,6 +1381,7 @@ void buildProjectTool(const CallPtr& call) {
             return;
         }
     }
+    // as the edit above left them
     const ShaderOverrides& overrides = project->shaders().getShaderOverrides();
     config.shaderAdditions = overrides.additions;
     config.shaderExclusions = overrides.exclusions;
@@ -1381,7 +1391,6 @@ void buildProjectTool(const CallPtr& call) {
         return;
     }
     // (an agent's output folder is not saved as the project's export folder: only the user picks that)
-    (void)projectFile;
 
     // ---- start
     if (const std::string escape = buildFoldersEscape(project, {config.targetDir, config.destinationDir}); !escape.empty()) {
@@ -1924,11 +1933,7 @@ void getBuildInfoTool(const CallPtr& call) {
         ExportConfig config;
         config.mode = ExportMode::Player;
         config.platform = target;
-        parseBuildMethod(project->settings().getBuildMethod(), config.method);
-        std::string findError;
-        const std::string runtimeId = Exporter::playerIdFor(config, project->settings().isDevelopmentBuild());
-        const std::optional<PlayerInfo> runtime = PlayerRuntimes::find(runtimeId, {}, false, findError);
-        const BuildMethodChoice choice = Exporter::chooseBuildMethod(project, config, runtime ? &*runtime : nullptr);
+        const auto [runtimeId, runtime, choice] = playerMethodOf(project, *project, config);
         // a development editor's missing runtime this computer cannot build (an Apple one off a Mac, a
         // Windows one off Windows): where it is built, and the source export that works here
         const std::string host = buildPlatformName(hostBuildPlatform());
@@ -2010,6 +2015,18 @@ void getBuildInfoTool(const CallPtr& call) {
         Json item = {{"name", entry.name}, {"platform", entry.readable ? buildPlatformName(entry.profile.platform) : ""},
                      {"active", buildprofiles::find({entry}, activeProfile) != nullptr}, {"readable", entry.readable}};
         if (!entry.readable) item["error"] = entry.error;
+        // platforms[] is of a build without a profile: what this one's own settings make of it
+        std::string error;
+        if (const std::shared_ptr<Project> settings = entry.readable ? settingsOfProfile(*project, entry.name, error) : nullptr) {
+            ExportConfig config;
+            config.mode = ExportMode::Player;
+            if (applyBuildProfile(*project, entry.name, config, error)) {
+                const BuildMethodChoice choice = playerMethodOf(project, *settings, config).choice;
+                item["method"] = buildMethodName(choice.method);
+                item["compile_reasons"] = choice.reasons;
+            }
+        }
+        if (!error.empty()) item["error"] = error;
         profiles.push_back(item);
     }
     data["profiles"] = profiles;
@@ -2488,6 +2505,11 @@ struct PlayerRun {
     fs::path logPath;
     fs::path playerShot;             // the player's own --screenshot (run_build quit_after/screenshot_frame)
     LogFile logFile;                 // opened beneath the project when the run starts
+    size_t outputRead = 0;           // bytes of the player's output so far
+    size_t outputLogged = 0;         // the first of them already in logFile
+    // quit_after: the count of the player's last "Drawn N of M frames" line, and when it came
+    unsigned long long framesDrawn = 0;
+    std::chrono::steady_clock::time_point framesDrawnAt;
     // input script
     std::vector<PlayerAction> actions;
     size_t nextAction = 0;
@@ -2504,6 +2526,23 @@ struct PlayerRun {
 };
 
 constexpr size_t MAX_PLAYER_OUTPUT = 4 * 1024 * 1024;
+// A player that ends the run itself (quit_after): how long it may take when the call names no seconds.
+// Below the 300 s an MCP client waits for the reply (tools/mcp/harness.py call_timeout), so that the
+// answer and the log of a run that is too slow still arrive
+constexpr double PLAYER_ENDED_RUN_SECONDS = 240.0;
+// the player logs its count every 10 s, after a whole frame: silent this long, it draws none
+constexpr double FRAME_COUNT_SILENCE_SECONDS = 45.0;
+
+void noteFramesDrawn(PlayerRun& run, size_t from) {
+    const size_t at = run.output.rfind("Drawn ");
+    unsigned long long drawn = 0, asked = 0;
+    int length = 0;
+    if (at == std::string::npos || at < from ||
+        std::sscanf(run.output.c_str() + at, "Drawn %llu of %llu frames%n", &drawn, &asked, &length) != 2 || length == 0) return;
+    if (drawn == run.framesDrawn) return;
+    run.framesDrawn = drawn;
+    run.framesDrawnAt = std::chrono::steady_clock::now();
+}
 
 void readPlayerOutput(PlayerRun& run) {
     if (run.fd < 0) return;
@@ -2511,7 +2550,16 @@ void readPlayerOutput(PlayerRun& run) {
     while (true) {
         const ssize_t n = ::read(run.fd, buffer, sizeof(buffer));
         if (n > 0) {
+            const size_t before = run.output.size();
             run.output.append(buffer, static_cast<size_t>(n));
+            run.outputRead += static_cast<size_t>(n);
+            // as it comes: the log of a run nobody waited for is there too
+            if (run.logFile && run.outputRead <= MAX_PLAYER_OUTPUT) {
+                run.logFile.write(std::string(buffer, static_cast<size_t>(n)));
+                run.logFile.flush();
+                run.outputLogged = run.outputRead;
+            }
+            noteFramesDrawn(run, before > 64 ? before - 64 : 0);   // (a line may come in two reads)
             if (run.output.size() > MAX_PLAYER_OUTPUT) {
                 const size_t drop = run.output.size() - MAX_PLAYER_OUTPUT / 2;
                 run.output.erase(0, drop);
@@ -2656,7 +2704,13 @@ void finishPlayerRun(const CallPtr& call, const std::shared_ptr<PlayerRun>& run)
     }
 
     if (run->logFile) {
-        run->logFile.write(run->output);
+        // (a flood: the end of it, after the start written as it came)
+        if (run->outputLogged < run->outputRead) {
+            const size_t rest = std::min(run->outputRead - run->outputLogged, run->output.size());
+            const size_t dropped = run->outputRead - run->outputLogged - rest;
+            if (dropped) run->logFile.write("\n[run_build: " + std::to_string(dropped) + " bytes left out]\n");
+            run->logFile.write(run->output.substr(run->output.size() - rest));
+        }
         run->logFile.close();
     }
 
@@ -2695,6 +2749,17 @@ void finishPlayerRun(const CallPtr& call, const std::shared_ptr<PlayerRun>& run)
         data["stopped_by_run_build"] = true;
         data["exit_code"] = nullptr;
         how = "ran for " + std::to_string(static_cast<int>(ran + 0.5)) + " s and was stopped";
+        // stopped before it ended the run itself: slow, or stuck (a player built before the count says neither)
+        if (run->framesDrawn > 0) {
+            const long long asked = call->args().value("quit_after", 0LL);
+            const int silent = static_cast<int>(secondsSince(run->framesDrawnAt) + 0.5);
+            const bool drawing = silent < FRAME_COUNT_SILENCE_SECONDS;
+            data["frames"] = {{"drawn", run->framesDrawn}, {"asked", asked}, {"still_drawing", drawing}};
+            how += " at " + std::to_string(run->framesDrawn) + " of " + std::to_string(asked) + " frames, " +
+                   (drawing ? std::string("still drawing") : "no frame in its last " + std::to_string(silent) + " s");
+            data["next"] = drawing ? "slow, not stuck: run_build again with a lower quit_after"
+                                   : "stuck: log_file ends with what it did last";
+        }
     } else if (WIFEXITED(run->status)) {
         data["exit_code"] = WEXITSTATUS(run->status);
         data["exited_early"] = true;
@@ -2897,12 +2962,26 @@ void runBuildResolutions(const CallPtr& call, std::vector<std::string> sizes) {
     (*step)(0);
 }
 
+// The per-user folder of a desktop game on this computer, as the platform layers name it (System::getUserDataPath);
+// empty: the user has none
+fs::path desktopDataFolder(const std::string& identifier) {
+#if defined(_WIN32)
+    const char* appData = std::getenv("APPDATA");
+    return appData && *appData ? fs::path(appData) / identifier : fs::path();
+#elif defined(__APPLE__)
+    const char* home = std::getenv("HOME");
+    return home && *home ? fs::path(home) / "Library" / "Application Support" / identifier : fs::path();
+#else
+    return FileUtils::pathFromUtf8(jasperengine::FileUtils::xdgDataFolder(identifier));
+#endif
+}
+
 // run_build bundles (content-bundles R44): copies the .jbundle files into the run's data://bundles/,
 // in place of the ones an earlier run left there, so the run sees exactly these. Where that is, as
 // the player resolves data:// (System::getUserDataPath): a prebuilt player's is its working
-// directory, which run_build makes the build's folder (the project's Application Identifier names
-// no folder for it: the runtime is the same for every game); a compiled game's is its per-user
-// folder, named after the identifier of the settings it was built with (its Build Profile's).
+// directory, which run_build makes the build's folder; a compiled game's, and a prebuilt one's
+// whose game.json says User Folder (Save Location), its per-user folder, named after the
+// identifier of the settings it was built with (its Build Profile's).
 bool runDataFolder(Project* project, const fs::path& exe, fs::path& dataDir, std::string& error) {
     std::string method, profileName;
     {
@@ -2926,36 +3005,44 @@ bool runDataFolder(Project* project, const fs::path& exe, fs::path& dataDir, std
         if (fs::is_regular_file(pack, ec) && reader.openFile(pack) == jasperengine::bundle::PackStatus::Ok && reader.isEncrypted())
             method = reader.clearBlock(block) ? "prebuilt" : "compile";
     }
-    if (method == "prebuilt") {
-        dataDir = exe.parent_path();
-        return true;
-    }
-    if (method != "compile") {
+    const bool prebuilt = method == "prebuilt";
+    if (!prebuilt && method != "compile") {
         error = "bundles: " + FileUtils::pathToGenericUtf8(exe.parent_path()) + " has no content-manifest.json naming its build method: build it "
                 "again with build_project.";
         return false;
     }
-    std::shared_ptr<Project> settings;
-    std::vector<BuildWarning> warnings;
-    if (profileName.empty()) {
-        settings = resolveBuildSettings(*project, nullptr, warnings, error);
-    } else {
-        BuildProfile profile;
-        if (buildprofiles::load(project->getProjectPath(), profileName, profile, error))
-            settings = resolveBuildSettings(*project, &profile, warnings, error);
+    std::string identifier;
+    {
+        std::ifstream in(exe.parent_path() / "game.json", std::ios::binary);
+        const Json game = in ? Json::parse(in, nullptr, false) : Json();
+        jasperengine::player::PlayerConfig config;
+        std::string unread;
+        if (prebuilt && game.is_object() && jasperengine::player::PlayerConfig::fromJson(game, config, unread)) {
+            identifier = config.saveLocation == "user" ? config.userDataId : std::string();
+            if (identifier.empty()) {
+                dataDir = exe.parent_path();
+                return true;
+            }
+        }
     }
-    if (!settings) {
-        error = "bundles: the settings this compiled game was built with do not resolve (" + error + "): build it again with build_project.";
+    if (identifier.empty()) {
+        // a compiled game, or a prebuilt one whose game.json is in its pack
+        const std::shared_ptr<Project> settings = settingsOfProfile(*project, profileName, error);
+        if (!settings) {
+            error = "bundles: the settings this game was built with do not resolve (" + error + "): build it again with build_project.";
+            return false;
+        }
+        if (prebuilt && settings->settings().getSaveGameSettings().location != SaveLocation::UserFolder) {
+            dataDir = exe.parent_path();
+            return true;
+        }
+        identifier = Exporter::desktopDataIdentifier(*settings, project->getName());
+    }
+    dataDir = desktopDataFolder(identifier);
+    if (dataDir.empty()) {
+        error = "bundles: this game keeps data:// in its per-user folder (" + identifier + "), and this user has no home folder.";
         return false;
     }
-    const std::string identifier = Exporter::desktopDataIdentifier(*settings, project->getName());
-    const std::string folder = jasperengine::FileUtils::xdgDataFolder(identifier);
-    if (folder.empty()) {
-        error = "bundles: a compiled game keeps data:// in its per-user folder (" + identifier + "), which run_build finds on Linux "
-                "only. Build it with method prebuilt, whose data:// is the build's folder.";
-        return false;
-    }
-    dataDir = FileUtils::pathFromUtf8(folder);
     return true;
 }
 
@@ -3211,7 +3298,7 @@ void runBuildTool(const CallPtr& call) {
             return;
         }
         // the player ends the run itself: seconds is only the limit
-        if (!run->secondsGiven) run->seconds = 300.0;
+        if (!run->secondsGiven) run->seconds = PLAYER_ENDED_RUN_SECONDS;
     }
     const bool wantScreenshot = args.value("screenshot", run->shots.empty() && !hasInputShots && run->inputShots.empty());
     if (playerControl && wantScreenshot && run->shots.empty()) {

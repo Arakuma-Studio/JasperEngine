@@ -3,16 +3,22 @@
 
 #include "ProjectNotices.h"
 
+#include "Generator.h"
 #include "Out.h"
 #include "Project.h"
 #include "Workspace.h"
 #include "command/CommandHistory.h"
 #include "command/type/DeviceSettingsCmd.h"
+#include "command/type/InputActionsCmd.h"
+#include "command/type/ProjectSettingsValuesCmd.h"
+#include "component/CharacterController2DComponent.h"
+#include "component/CharacterControllerComponent.h"
 #include "device/DeviceSettings.h"
 #include "io/AtomicFile.h"
 #include "mcp/McpValues.h"
 #include "project/ProjectCook.h"
 #include "project/ProjectSettings.h"
+#include "settings/SettingsRegistry.h"
 #include "util/FileUtils.h"
 
 #include <algorithm>
@@ -87,6 +93,106 @@ namespace {
         return notice;
     }
 
+    // Play loads as the exported game does since new projects have Async Loading on: one with it off had
+    // its loads in the background in Play whatever the setting said
+    ProjectNotice asyncLoadingOff() {
+        ProjectNotice notice;
+        notice.id = "async-loading-off";
+        notice.raisedBy = [](const YAML::Node& root) {
+            return !root["loading"].IsDefined() || !root["loading"]["asyncLoading"].IsDefined();
+        };
+        notice.text = "Play now loads as the exported game does. With Async Loading off, as in this project, Play can start slower and "
+                      "pauses while a scene, model, texture or sound loads.";
+        notice.details = "Loads them in the background, in Play and in exported games: the game keeps running and objects appear once "
+                         "loaded. One undo step.";
+        notice.button = "Turn On Async Loading";
+        notice.setting = "player.async_loading";
+        notice.pending = [](const Project& project, const mcp::Json&) { return !project.settings().getLoadingSettings().asyncLoading; };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new ProjectSettingsValuesCmd(&project, {{"player.async_loading", mcp::Json(true)}}, "Turn On Async Loading");
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
+    // Undoing it gives back "nobody chose", which the setting's own row cannot say
+    class DragThresholdSettingsCmd: public Command{
+        Project* project;
+        std::optional<float> before;
+        float after;
+
+        static std::optional<float> chosen(const Project& project) {
+            if (!project.settings().isDragThresholdChosen()) return std::nullopt;
+            return project.settings().getDragThreshold();
+        }
+
+        bool apply(std::optional<float> millimetres) {
+            // a refused save puts the previous value back, so memory and project.yaml never disagree
+            const std::optional<float> previous = chosen(*project);
+            project->settings().setDragThreshold(millimetres);
+            if (!project->getProjectPath().empty() && !project->saveProjectFile()) {
+                project->settings().setDragThreshold(previous);
+                return false;
+            }
+            // the exported game.json carries it
+            project->cook().markGeneratedSourcesDirty();
+            return true;
+        }
+
+    public:
+        DragThresholdSettingsCmd(Project* project, float after): project(project), before(chosen(*project)), after(after) {}
+
+        bool execute() override { return apply(after); }
+        void undo() override { apply(before); }
+        std::vector<Touched> touchedPaths(bool) const override {
+            if (project->getProjectPath().empty()) return {};
+            return {{project->getProjectPath() / "project.yaml", false}};
+        }
+        bool affectsStructure() const override { return false; }
+        std::string describe() const override { return "Change Drag Threshold"; }
+        const char* typeName() const override { return "DragThresholdSettingsCmd"; }
+    };
+
+    // nothing changed for the project: its fingers drag after today's UI units until somebody chooses
+    ProjectNotice dragThreshold() {
+        ProjectNotice notice;
+        notice.id = "drag-threshold";
+        notice.raisedBy = [](const YAML::Node& root) { return !root["dragThreshold"].IsDefined(); };
+        notice.text = "On phones a finger that trembles while it taps this project's UI drags after a fraction of a millimetre, and the button "
+                      "misses its click. New projects wait for 1.3 mm.";
+        notice.details = "Sets Project Settings > Input > Drag Threshold to 1.3 mm, the same distance on every touch screen. The mouse is not "
+                         "affected. One undo step.";
+        notice.button = "Use 1.3 mm";
+        notice.setting = "input.drag_threshold";
+        notice.pending = [](const Project& project, const mcp::Json&) { return !project.settings().isDragThresholdChosen(); };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new DragThresholdSettingsCmd(&project, ProjectSettings::newProjectDragThreshold);
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
+    // raised by the first export that serves Linux: who never ships there has nothing to choose
+    ProjectNotice linuxTouch() {
+        ProjectNotice notice;
+        notice.id = "linux-touch";
+        notice.text = "On a Linux touch screen the first finger is the mouse in this project's game and the others do nothing. New projects get "
+                      "every finger.";
+        notice.details = "Sets Project Settings > Input > Touch Screens on Linux to Touches, as on Windows. A game that only listens to the mouse "
+                         "needs Mouse Click there instead. One undo step.";
+        notice.button = "Use Touches";
+        notice.setting = "input.linux_touch";
+        notice.pending = [](const Project& project, const mcp::Json&) { return project.settings().getLinuxTouch() == LinuxTouch::NotChosen; };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new ProjectSettingsValuesCmd(&project, {{"input.linux_touch", "touches"}}, "Change Touch Screens on Linux");
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
     // Voice Processing off, and back to never chosen: through the setting's own row an undo would choose on
     class MicrophoneProcessingOffCmd: public Command{
         Project* project;
@@ -134,9 +240,125 @@ namespace {
         return notice;
     }
 
+    // The button gives a web setting the project never chose the value `button`; `asBefore`: it is still what
+    // an older project has without it (Exporter::webNoticesToRaise)
+    ProjectNotice webSetting(const std::string& id, const std::string& key, mcp::Json button, std::function<bool(const WebProjectSettings&)> asBefore) {
+        ProjectNotice notice;
+        notice.id = id;
+        notice.setting = key;
+        notice.pending = [asBefore](const Project& project, const mcp::Json&) {
+            return asBefore(project.settings().getWebProjectSettings());
+        };
+        notice.restore = [key, button](Project& project, const mcp::Json&) {
+            const SettingRow* row = SettingsRegistry::get().find(key);
+            project.getProjectCommandHistory()->addCommandNoMerge(
+                new ProjectSettingsValuesCmd(&project, {{key, button}}, std::string(button.is_boolean() ? "Turn On " : "Change ") + (row ? row->label : key)));
+        };
+        return notice;
+    }
+
+    template <typename T>
+    bool anyDrawnOnTheSteps(const Scene& scene) {
+        const auto controllers = scene.getComponentArray<T>();
+        for (size_t i = 0; i < controllers->size(); i++) {
+            if (controllers->getComponentFromIndex(i).interpolation == RigidbodyInterpolation::NONE) return true;
+        }
+        return false;
+    }
+
+    // Character Controllers saved before they had an Interpolation read None and look as they did
+    // (raised once a scene is loaded: Project::loadScene, and loadProject for those it opens)
+    ProjectNotice characterInterpolationNone() {
+        ProjectNotice notice;
+        notice.id = "character-interpolation-none";
+        notice.text = "Characters can judder against objects that move smoothly, at some screen refresh rates: a Character Controller here has "
+                      "Interpolation None. To smooth it, set its Interpolation to Scene in the Inspector. Until then nothing changes.";
+        notice.pending = [](const Project& project, const mcp::Json&) {
+            for (const SceneProject& scene : project.getScenes()) {
+                if (scene.scene && scene.scene->isPhysicsInterpolation() &&
+                    (anyDrawnOnTheSteps<CharacterControllerComponent>(*scene.scene) || anyDrawnOnTheSteps<CharacterController2DComponent>(*scene.scene)))
+                    return true;
+            }
+            return false;
+        };
+        return notice;
+    }
+
+    ProjectNotice webCanvasSolid() {
+        ProjectNotice notice = webSetting("web-canvas-solid", "web.transparent_canvas", true,
+                                          [](const WebProjectSettings& web) { return !web.transparentCanvas.value_or(false); });
+        notice.text = "The web game is now solid, as in Play: the page no longer shows through where a scene's background colour has an alpha below 1.";
+        notice.details = "Turns on Transparent Canvas: the page shows through the background again, as in this project's earlier web builds. One undo step.";
+        notice.button = "Show The Page";
+        return notice;
+    }
+
+    ProjectNotice webWheelStrength() {
+        ProjectNotice notice = webSetting("web-wheel-strength", "web.one_step_per_wheel_notch", true,
+                                          [](const WebProjectSettings& web) { return !web.oneStepPerWheelNotch.value_or(false); });
+        notice.text = "The mouse wheel is four times stronger in this project's web game than on desktop and in Play. New projects get the same strength everywhere.";
+        notice.details = "Turns on One Step Per Wheel Notch: the wheel scrolls and zooms as far on the web as on desktop. A web game tuned to the old "
+                         "strength then scrolls four times less. One undo step.";
+        notice.button = "Use Desktop Strength";
+        return notice;
+    }
+
+    ProjectNotice webPixelRatio() {
+        ProjectNotice notice = webSetting("web-pixel-ratio", "web.max_pixel_ratio", WebProjectSettings::NEW_PROJECT_MAX_PIXEL_RATIO,
+                                          [](const WebProjectSettings& web) { return web.maxPixelRatio.value_or(1.0f) == 1.0f; });
+        notice.text = "This project's web game is blurrier than its other builds on phones, Retina Macs and scaled displays: the browser enlarges a "
+                      "smaller picture. New projects draw at up to 2 pixels for one of the page's.";
+        notice.details = "Sets Max Pixel Ratio to 2: the web game is as sharp as the screen, and the GPU draws up to four times the pixels there. "
+                         "Screen.width and UI sized in pixels then count the screen's pixels, as on a phone. One undo step.";
+        notice.button = "Use Sharp Screens";
+        return notice;
+    }
+
+    // raised by Play, when the game of a project older than the setting captures the mouse (PlayInput)
+    ProjectNotice mouseDeltaCanvas() {
+        ProjectNotice notice;
+        notice.id = "mouse-delta-canvas";
+        notice.text = "This game looks around with the captured mouse, and turns slower in a larger window. Mouse Delta = Raw, the setting new projects start with, turns the same in every window.";
+        notice.details = "Sets Mouse Delta to Raw: Input.getMouseDelta() then gives the captured mouse's own movement, from the next Play on. The game turns at "
+                         "another speed than before, so adjust its mouse sensitivity afterwards. One undo step.";
+        notice.button = "Use Raw";
+        notice.setting = "input.mouse_delta";
+        notice.pending = [](const Project& project, const mcp::Json&) { return !project.settings().isMouseDeltaDeclared(); };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new MouseDeltaCmd(&project, true);
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
+    // A project made before Platform Defaults keeps its values per platform: said once, until it is equalized
+    ProjectNotice platformsDiffer() {
+        ProjectNotice notice;
+        notice.id = "platforms-differ";
+        notice.raisedBy = [](const YAML::Node& root) { return !root["platformDefaults"].IsDefined(); };
+        notice.raisedByEveryLoad = true;
+        notice.text = "This game looks different on phones and the web than on this computer. Window > General > Device Preview lists how.";
+        notice.details = "Gives every platform the same value for each quality setting that the project has not set itself: phones and the web "
+                         "draw more and work more than now, computers draw a little less. Memory limits stay per platform. One undo step.";
+        notice.button = "Equalize";
+        notice.setting = "quality.platform_defaults";
+        notice.pending = [](const Project& project, const mcp::Json&) {
+            return project.settings().getPlatformDefaults() == PlatformDefaultsMode::PER_PLATFORM;
+        };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new PlatformDefaultsCmd(&project, PlatformDefaultsMode::EQUAL);
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
     // (a list: find() hands out pointers)
     std::list<ProjectNotice>& noticeTable() {
-        static std::list<ProjectNotice> table = {deviceQualityOff(), microphoneVoiceProcessing()};
+        static std::list<ProjectNotice> table = {deviceQualityOff(), asyncLoadingOff(), dragThreshold(), linuxTouch(), webCanvasSolid(), webWheelStrength(),
+                                                 webPixelRatio(), microphoneVoiceProcessing(), mouseDeltaCanvas(),
+                                                 characterInterpolationNone(), platformsDiffer()};
         return table;
     }
 
@@ -162,10 +384,13 @@ const ProjectNotice* ProjectNotices::find(const std::string& id) {
 void ProjectNotices::load(const Project& project, int versionRead, const YAML::Node& root) {
     open.clear();
     readAnswers(project.getProjectPath());
+    loaded = true;
     if (root["notices"].IsDefined() && root["notices"].IsSequence()) {
         for (const YAML::Node& entry : root["notices"]) {
             if (!entry.IsMap() || !entry["id"].IsDefined() || !entry["id"].IsScalar()) continue;
-            open.emplace_back(entry["id"].as<std::string>(),
+            const std::string id = entry["id"].as<std::string>();
+            if (!isStored(id)) continue;
+            open.emplace_back(id,
                               entry["before"].IsDefined() ? mcp::McpValues::yamlToJson(entry["before"]) : mcp::Json::object());
         }
     }
@@ -189,12 +414,17 @@ void ProjectNotices::load(const Project& project, int versionRead, const YAML::N
 
 bool ProjectNotices::raise(const Project& project, const std::string& id, mcp::Json before) {
     const ProjectNotice* notice = find(id);
-    if (!notice || dismissed.count(id) != 0 || entryOf(id)) return false;
+    if (!loaded || !notice || dismissed.count(id) != 0 || entryOf(id)) return false;
     std::pair<std::string, mcp::Json> entry(id, std::move(before));
     if (!isPending(project, entry)) return false;
     open.push_back(std::move(entry));
     Out::info("%s", notice->text.c_str());
     return true;
+}
+
+bool ProjectNotices::isStored(const std::string& id) {
+    const ProjectNotice* notice = find(id);
+    return !notice || (!notice->button.empty() && !notice->raisedByEveryLoad);
 }
 
 bool ProjectNotices::isPending(const Project& project, const std::pair<std::string, mcp::Json>& entry) const {
@@ -205,7 +435,7 @@ bool ProjectNotices::isPending(const Project& project, const std::pair<std::stri
 YAML::Node ProjectNotices::encode(const Project& project) const {
     YAML::Node list;
     for (const auto& entry : open) {
-        if (!isPending(project, entry)) continue;
+        if (!isStored(entry.first) || !isPending(project, entry)) continue;
         YAML::Node node;
         node["id"] = entry.first;
         if (!entry.second.empty()) node["before"] = mcp::McpValues::jsonToYaml(entry.second);
@@ -235,7 +465,7 @@ bool ProjectNotices::isOpen(const Project& project, const std::string& id) const
 
 bool ProjectNotices::restore(Project& project, const std::string& id) {
     const ProjectNotice* notice = find(id);
-    if (!notice || !isOpen(project, id)) return false;
+    if (!notice || notice->button.empty() || !isOpen(project, id)) return false;
     const mcp::Json before = entryOf(id)->second;
     // Kept where `pending` hides it, so an undo brings it back. Without one it is answered now, before the
     // command, which may write project.yaml itself
@@ -253,7 +483,9 @@ bool ProjectNotices::dismiss(const Project& project, const std::string& id) {
 }
 
 std::string ProjectNotices::agentText(const ProjectNotice& notice) {
-    return notice.text + " Tell the user: set_project_settings {\"values\": {\"project_notices." + notice.id +
+    const std::string answer = notice.text + " Tell the user: set_project_settings {\"values\": {\"project_notices." + notice.id;
+    if (notice.button.empty()) return answer + "\": \"dismiss\"}} leaves the project as it is.";
+    return answer +
            "\": \"restore\"}} is its button, " + notice.button + ": " + notice.details +
            " \"dismiss\" leaves the project as it is.";
 }

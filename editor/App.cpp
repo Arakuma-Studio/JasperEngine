@@ -134,6 +134,7 @@
 #include "mcp/McpActivityWindow.h"
 #include "window/JobsMemoryWindow.h"
 #include "window/MeshAuditWindow.h"
+#include "window/ShaderCostWindow.h"
 #include "window/BuildReportWindow.h"
 #include "window/CrashReportsWindow.h"
 #include "window/ImporterFields.h"
@@ -339,12 +340,13 @@ editor::App::App(){
         [this](const std::string& message) {
             const std::string path = PlayContentCheck::pathOfMessage(message);
             const std::vector<std::string>& include = project.settings().getAssetStripping().alwaysInclude;
-            return !path.empty() && message.find("(unreferenced)") != std::string::npos &&
+            // (a Build Profile's own list is not the project's)
+            return !path.empty() && message.find("change Always Include (") != std::string::npos &&
                    std::find(include.begin(), include.end(), path) == include.end();
         },
         [this](const std::string& message) { PlayContentCheck::addToAlwaysInclude(project, PlayContentCheck::pathOfMessage(message)); });
     ConsoleWindow::addMessageCommand(PlayContentCheck::PREFIX, ICON_FA_BAN " Show Exclude From Build",
-        [](const std::string& message) { return message.find("(excluded: ") != std::string::npos; },
+        [](const std::string& message) { return message.find("change Exclude From Build (") != std::string::npos; },
         [this](const std::string&) { projectSettingsWindow.open(&project, "Player", "Exclude From Build"); });
     playInput = new PlayInput(&project);
     sceneWindow = new SceneWindow(&project);
@@ -416,6 +418,7 @@ editor::App::App(){
     assetReferencesWindow = new AssetReferencesWindow(&project);
     jobsMemoryWindow = new JobsMemoryWindow();
     meshAuditWindow = new MeshAuditWindow(&project);
+    shaderCostWindow = new ShaderCostWindow(&project);
     buildReportWindow = new BuildReportWindow(&project);
     crashReportsWindow = new CrashReportsWindow(&project);
     animationStatisticsWindow = new AnimationStatisticsWindow(&project);
@@ -1009,6 +1012,7 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
             catalogItem("window.systems", windowMenuLabel(SystemsWindow::WINDOW_NAME)),
             catalogItem("window.jobsMemory", windowMenuLabel(JobsMemoryWindow::WINDOW_NAME)),
             catalogItem("window.meshAudit", windowMenuLabel(MeshAuditWindow::WINDOW_NAME)),
+            catalogItem("window.shaderCost", windowMenuLabel(ShaderCostWindow::WINDOW_NAME)),
             catalogItem("window.buildReport", windowMenuLabel(BuildReportWindow::WINDOW_NAME)),
             catalogItem("window.crashReports", windowMenuLabel(CrashReportsWindow::WINDOW_NAME)),
             catalogItem("window.animationStatistics", windowMenuLabel(AnimationStatisticsWindow::WINDOW_NAME))
@@ -1315,6 +1319,9 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             break;
         case AppMenuCommand::ToggleMeshAudit:
             showEditorWindow(meshAuditWindow);
+            break;
+        case AppMenuCommand::ToggleShaderCost:
+            showEditorWindow(shaderCostWindow);
             break;
         case AppMenuCommand::ToggleBuildReport:
             showEditorWindow(buildReportWindow);
@@ -2282,16 +2289,19 @@ void editor::App::showProjectNotice(){
     const ProjectNotice& notice = *unanswered.front();
     // the next one takes its place once it is answered
     const std::string text = unanswered.size() == 1 ? notice.text : "(1 of " + std::to_string(unanswered.size()) + ") " + notice.text;
-    drawNotice("##ProjectNotice", ImVec4(0.36f, 0.27f, 0.08f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION, Theme::Colors::WarningText, text, {
-        {notice.button.c_str(), notice.details, [this, &notices, &notice]() { notices.restore(project, notice.id); }},
-        {"Show Setting", "", [this, &notice]() {
+    std::vector<NoticeAction> actions;
+    if (!notice.button.empty())
+        actions.push_back({notice.button.c_str(), notice.details, [this, &notices, &notice]() { notices.restore(project, notice.id); }});
+    if (!notice.setting.empty()) {
+        actions.push_back({"Show Setting", "", [this, &notice]() {
             const SettingRow* row = SettingsRegistry::get().find(notice.setting);
             if (!row) return;
             projectSettingsWindow.open(&project, row->page.c_str());
             settingsui::requestReveal(notice.setting);
-        }},
-        {"Dismiss", "Not shown to you again; whoever else works on the project still sees it", [this, &notices, &notice]() { notices.dismiss(project, notice.id); }}
-    });
+        }});
+    }
+    actions.push_back({"Dismiss", "Not shown to you again; whoever else works on the project still sees it", [this, &notices, &notice]() { notices.dismiss(project, notice.id); }});
+    drawNotice("##ProjectNotice", ImVec4(0.36f, 0.27f, 0.08f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION, Theme::Colors::WarningText, text, actions);
 }
 
 void editor::App::showHangToast(){
@@ -2374,6 +2384,14 @@ void editor::App::migrateAssetReferences(){
 }
 
 void editor::App::showAlert(){
+    drawAlert();
+    if (!alert.needShow && replacedAlert) {
+        alert = std::move(*replacedAlert);
+        replacedAlert.reset();
+    }
+}
+
+void editor::App::drawAlert(){
     if (alert.needShow && !alertPendingChoice.empty()) {
         // An MCP agent answered the alert (respond_dialog): press that button
         const std::string choice = std::move(alertPendingChoice);
@@ -2392,6 +2410,9 @@ void editor::App::showAlert(){
         return;
     }
     if (alert.needShow) {
+        EditorDialogInfo top;
+        alertWaits = alert.drawn && usersAlert() != 0 && EditorModal::topModal(top) && top.title != alert.title;
+        if (alertWaits) return;
         ImGui::OpenPopup((alert.title + "##AlertModal").c_str());
 
         ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
@@ -2402,6 +2423,7 @@ void editor::App::showAlert(){
                                 ImGuiWindowFlags_Modal;
 
         if (EditorModal::begin((alert.title + "##AlertModal").c_str(), nullptr, flags)) {
+            alert.drawn = true;
             // the last button is the one Escape stands for
             std::vector<std::string> labels;
             size_t initial = 0;
@@ -3696,6 +3718,7 @@ void editor::App::show(){
     assetReferencesWindow->show();
     jobsMemoryWindow->show();
     meshAuditWindow->show();
+    shaderCostWindow->show();
     buildReportWindow->show();
     crashReportsWindow->show();
     animationStatisticsWindow->show();
@@ -4572,6 +4595,8 @@ void editor::App::updateHubCreation() {
             // S94 F51: and imports an FBX of one top node as Unity does (Preserve Hierarchy off)
             models.collapseSingleRoot = true;
             project.models().setModelSettings(models);
+            project.settings().applyNewProjectSaveLocation();
+            project.settings().applyNewProjectWebSaveFolder(done.name);
             project.saveProject();
             project.writeVersionControlMetadata();
             const std::filesystem::path start = done.dir / (done.info.startScene + ".scene");
@@ -4755,7 +4780,7 @@ bool editor::App::getOpenDialog(EditorDialogInfo& out) const {
     out = EditorDialogInfo();
     // it holds the main thread, so nothing below can change while it is open
     if (EditorFilePicker::info(out)) return true;
-    if (alert.needShow) {
+    if (alert.needShow && !alertWaits) {
         out.kind = "alert";
         out.title = alert.title;
         out.message = alert.message;
@@ -4767,6 +4792,7 @@ bool editor::App::getOpenDialog(EditorDialogInfo& out) const {
         switch (alert.type) {
             case AlertType::Info:
                 out.choices = {"ok"};
+                out.blocksEdits = usersAlert() == 0;
                 break;
             case AlertType::Confirm:
                 out.choices = {"yes", "no"};
@@ -4852,8 +4878,20 @@ void editor::App::beforeFrame() {
         return;
     }
     processProjectChange();
+    attachImportQueues();
     // a layout applies between frames: a preset picked, or a project that opened (S25 R17)
     layouts.beforeFrame();
+}
+
+// Before the frame that runs a call and draws the scene it opens: without its queue a model loads at its
+// source's size (MeshSystem::setModelCookGate), and an imported sprite or a cooked texture does not resolve
+void editor::App::attachImportQueues() {
+    if (projectLoading || project.getProjectPath().empty()) return;
+    // texture cooks (S14 R8), model cooks (S53 R13), .aseprite imports (S44) and Sprite Atlas builds (S45)
+    TextureCookQueue::get().attach(&project);
+    ModelCookQueue::get().attach(&project);
+    pixelart::aseprite::AsepriteImporter::get().attach(&project);
+    sprite::SpriteAtlasBuilder::get().attach(&project);
 }
 
 void editor::App::processProjectChange() {
@@ -4900,23 +4938,14 @@ void editor::App::pollExternalChanges(){
     wake = htmlui::HtmlUiAutoImport::get().update(&project) || wake;
     // the asset database's walk a watcher batch started (S04 refresh, no poll)
     project.updateAssetScan();
-    // texture cooks (S14 R8): planned and cooked on the Background lane, swapped in here
-    if (!projectLoading && !project.getProjectPath().empty()) {
-        TextureCookQueue& cooks = TextureCookQueue::get();
-        if (cooks.getProject() != &project) cooks.attach(&project);
-        wake = cooks.update() || wake;
-        // and model cooks (S53 R13): cooked on the Background lane, the models showing them reloaded here
-        ModelCookQueue& models = ModelCookQueue::get();
-        if (models.getProject() != &project) models.attach(&project);
-        wake = models.update() || wake;
-        // .aseprite imports (S44): run on the Background lane, swapped in here
-        pixelart::aseprite::AsepriteImporter& imports = pixelart::aseprite::AsepriteImporter::get();
-        if (imports.getProject() != &project) imports.attach(&project);
-        wake = imports.update() || wake;
-        // Sprite Atlas builds (S45): packed on the Background lane, swapped in here
-        sprite::SpriteAtlasBuilder& atlases = sprite::SpriteAtlasBuilder::get();
-        if (atlases.getProject() != &project) atlases.attach(&project);
-        wake = atlases.update() || wake;
+    // what the import queues (attachImportQueues) cook and build on the Background lane starts and is swapped in here.
+    // Not in the frame that applies a layout: the calls held back in it (processMainThreadTasks) run before this work
+    // starts, as without a layout (the models of a scene one opens import as one batch)
+    if (!projectLoading && !layouts.isApplying() && !project.getProjectPath().empty()) {
+        wake = TextureCookQueue::get().update() || wake;
+        wake = ModelCookQueue::get().update() || wake;
+        wake = pixelart::aseprite::AsepriteImporter::get().update() || wake;
+        wake = sprite::SpriteAtlasBuilder::get().update() || wake;
     }
 
     const auto now = std::chrono::steady_clock::now();
@@ -5144,6 +5173,13 @@ void editor::App::engineRender(){
         if (sceneProject.playState == ScenePlayState::SAVING || sceneProject.playState == ScenePlayState::LOADING || sceneProject.playState == ScenePlayState::CANCELLING) continue;
 
         const bool isSelected = (sceneProject.id == selectedSceneId);
+
+        // Beside the Engine's frame a second view keeps shadow maps of its own, fitted to its camera, only
+        // while it is drawn: the Game view's preview while nothing plays, the Scene view in Play
+        RenderSystem& renderSystem = *sceneProject.scene->getSystem<RenderSystem>();
+        if (!gameWindow->wantsEditPass(sceneProject.id)) renderSystem.releaseViewShadows(GAME_VIEW_ID);
+        if (project.getPlaySessionSceneId() == NULL_PROJECT_SCENE || !sceneProject.isVisible || gameWindow->isMaximizedNow())
+            renderSystem.releaseViewShadows(SCENE_VIEW_ID);
 
         // The running game renders into the Game view's framebuffer, shown or not, and
         // the Scene view is a second, draw-only view of the same frame
@@ -5737,11 +5773,7 @@ void editor::App::renderGameViewPass(SceneProject& sceneProject) {
         childScene->getSystem<RenderSystem>()->update(0);
     }
     sceneRender->updateRenderSystem();
-    // the Game view's atmosphere: the scene's fog and clouds whatever the Scene view's toggles
-    // show, at its Preview Atmosphere Quality
     RenderSystem* renderSystem = sceneProject.scene->getSystem<RenderSystem>().get();
-    renderSystem->setDisableFog(false);
-    renderSystem->setDisableClouds(false);
     renderSystem->setPreviewAtmosphereQuality(gameWindow->getSettings().atmosphereQuality);
 
     // the Game view's transition preview: this frame is the game's, the Engine draws it over the scenes
@@ -6395,6 +6427,7 @@ void editor::App::engineViewDestroyed(){
     ParticleEffectPreview::releaseGpu();
     pixelart::fx::EffectCapture::releaseGpu();
     shadercost::ShaderComparison::releaseGpu();
+    shaderCostWindow->releaseGpu();
     procmat::ProceduralRun::releaseGpu();
     ProceduralMaterialWindow::releaseGpu();
     // Closing during project loading can leave uploads committed before any scene frame
@@ -6733,14 +6766,33 @@ void editor::App::importUnityParticles() {
     }
 }
 
+void editor::App::newAlert() {
+    std::vector<uint64_t> toolCalls = mcp::McpServer::get().runningCalls();
+    const bool usersIsOpen = alert.needShow && alert.toolCalls.empty() && alertPendingChoice.empty();
+    if (usersIsOpen && !toolCalls.empty() && !Platform::isHeadless()) replacedAlert = alert;
+    alert.needShow = true;
+    alert.serial = ++alertSerial;
+    alert.drawn = false;
+    alertWaits = false;
+    alert.toolCalls = std::move(toolCalls);
+    alertPendingChoice.clear();
+}
+
+bool editor::App::isAlertOfCall(uint64_t callSerial) const {
+    return alert.needShow && std::find(alert.toolCalls.begin(), alert.toolCalls.end(), callSerial) != alert.toolCalls.end();
+}
+
+uint64_t editor::App::usersAlert() const {
+    const bool users = alert.needShow && alert.type == AlertType::Info && alert.toolCalls.empty() && !Platform::isHeadless();
+    return users ? alert.serial : 0;
+}
+
 void editor::App::registerAlert(std::string title, std::string message) {
     registerAlert(title, message, "");
 }
 
 void editor::App::registerAlert(std::string title, std::string message, std::string note) {
-    alert.needShow = true;
-    alertSerial++;
-    alertPendingChoice.clear();
+    newAlert();
     alert.title = title;
     alert.message = message;
     alert.note = note;
@@ -6760,9 +6812,7 @@ void editor::App::registerOutsideAssetsAlert(const std::string& path) {
 }
 
 void editor::App::registerConfirmAlert(std::string title, std::string message, std::function<void()> onYes, std::function<void()> onNo) {
-    alert.needShow = true;
-    alertSerial++;
-    alertPendingChoice.clear();
+    newAlert();
     alert.title = title;
     alert.message = message;
     alert.note.clear();
@@ -6795,9 +6845,7 @@ void editor::App::registerCheckboxConfirmAlert(std::string title, std::string me
 }
 
 void editor::App::registerThreeButtonAlert(std::string title, std::string message, std::function<void()> onYes, std::function<void()> onNo, std::function<void()> onCancel) {
-    alert.needShow = true;
-    alertSerial++;
-    alertPendingChoice.clear();
+    newAlert();
     alert.title = title;
     alert.message = message;
     alert.note.clear();
@@ -7165,7 +7213,20 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      under their existing keys; an older cache draws the same at twice the cost.
     // v85: a terrain's vertex, depth and G-buffer programs read its heights unfiltered where the device cannot
     //      filter them (heightRead in u_vs_terrainParams), under their existing keys.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v85";
+    // v87: the atmosphere's RGBA8 targets hold a square root and are dithered (atmospherePack,
+    //      heightFogSlice), under the existing keys of the passes that write and read them.
+    // v88: every points variant draws instanced quads (includes/point_quad.glsl), a project's fork too: an older
+    //      cache draws point primitives, 1 pixel wide on Direct3D 11.
+    // v89: the built-in Lit's programs without the code of the Scene view's shadow debug views and baked
+    //      Draw Modes (SHADING_VIEWS, a view variant of their own), under their existing keys; an older cache draws
+    //      the same at a higher cost.
+    // v90: the shadowed Lit programs read the shadows before the material, under their existing keys; the
+    //      editor's views are one number in MESH bits 56-59, and bit 63 is the Low shadow tier ('Lim').
+    // v91: a lit program without shadows in a scene of one light has a variant of its own (MESH bit 63 without
+    //      'Shw', 'Lim'), whose light loops turn once; an older cache has the Low shadow tier's meaning alone.
+    // v92: the unshadowed Lit programs add up their lights in one sum, under their existing keys; an older cache
+    //      draws the same at a higher cost.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v92";
 }
 
 void editor::App::pushTabNotificationStyle(){
@@ -7647,6 +7708,12 @@ void editor::App::cancelSaveDialogs() {
 
 void editor::App::processMainThreadTasks() {
     if (projectLoading) return;
+    // a layout (a project's as it opens) is applied later in this frame: a call that opens a panel waits for it.
+    // One frame, not until it is applied: a frame that shows no panels (the Project Hub) never holds them back
+    if (layouts.takeFrameBeforeApply()) {
+        requestRedraw();
+        return;
+    }
     // the assets that arrived while the editor was closed are imported first, a few per frame with
     // the bar saying so: what runs here next (an MCP call too) sees them imported, as after a load
     if (!project.applyOpenAssetChanges(OPEN_IMPORT_FRAME_MS)) {

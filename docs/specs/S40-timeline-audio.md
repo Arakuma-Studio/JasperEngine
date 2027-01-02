@@ -254,7 +254,7 @@ same samples under S35's deterministic driver.
   `applied` on start; on stop it reverts (R18's rule).
 - **R20. Passes and frame end** (sound-layer P6 §2.2.3, on target's loop): `AnimationComponent`
   gains a runtime `pass` (incremented at each start and loop wrap) and `ActionFrame` runtime
-  `audioPass` (never serialized). An audio or snapshot child starts **once per pass** when
+  `startedPass` (never serialized). An audio or snapshot child starts **once per pass** when
   `startTime < T + a` and `T < E` (T the parent's `timecount` at entry, `a` this frame's advance,
   E = `startTime + frameDuration / childSpeed`); it is **not** restarted every frame as other
   ended children are (`ActionSystem.cpp:269-283`). It stops when `T ≥ E` (its frame ended) and

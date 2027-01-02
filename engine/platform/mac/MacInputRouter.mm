@@ -3,6 +3,7 @@
 
 #include "MacInputRouter.h"
 #include "KeyCodesMac.h"
+#include "MacPointer.h"
 
 #include "Engine.h"
 #include "Input.h"
@@ -98,8 +99,9 @@ namespace {
     // Captured: the pointer is pinned, so only the deltas are meaningful. A move
     // event's deltaY points down, like the engine coordinates.
     const NSSize delta = [view convertSizeToBacking:NSMakeSize([event deltaX], [event deltaY])];
-    _mousePoint.x += delta.width;
-    _mousePoint.y += delta.height;
+    const Vector2 step = Engine::capturedMouseStep(Vector2(delta.width, delta.height), Vector2([event deltaX], [event deltaY]));
+    _mousePoint.x += step.x;
+    _mousePoint.y += step.y;
     return _mousePoint;
 }
 
@@ -161,10 +163,18 @@ namespace {
     Engine::systemMouseUp(button, point.x, point.y, macKeyModifiers([event modifierFlags]));
 }
 
+// MouseMode.CONFINED, while the game has the focus
+- (void)confinePointer {
+    NSView* view = _view;
+    if (Engine::getMouseMode() == MouseMode::CONFINED && [NSApp isActive] && [[view window] isKeyWindow])
+        confinePointerToView(view);
+}
+
 - (void)mouseMoved:(NSEvent*)event {
     Input::setPenPressure(macPenPressure(event));
     const CGPoint point = [self trackedMousePointOf:event];
     Engine::systemMouseMove(point.x, point.y, macKeyModifiers([event modifierFlags]));
+    [self confinePointer];
 }
 
 - (void)tabletEvent:(NSEvent*)event {
@@ -193,6 +203,7 @@ namespace {
 - (void)mouseExited:(NSEvent*)event {
     (void)event;
     Engine::systemMouseLeave();
+    [self confinePointer];
 }
 
 // Keys the input manager reports as editing commands instead of characters. The

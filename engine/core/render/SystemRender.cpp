@@ -55,6 +55,14 @@ uint64_t SystemRender::getContextId(){
     return contextCounter().load(std::memory_order_relaxed);
 }
 
+void SystemRender::setWindowShift(int pixelsUp){
+    SokolSystem::setWindowShift(pixelsUp);
+}
+
+int SystemRender::getWindowShift(){
+    return SokolSystem::getWindowShift();
+}
+
 const std::atomic<uint64_t>& SystemRender::getContextCounter(){
     return contextCounter();
 }
@@ -160,6 +168,16 @@ void SystemRender::updateGpuCreation(){
     SokolAsyncCreate::update();
 }
 
+static std::optional<bool> idleShaderCompilerForTesting;
+
+bool SystemRender::hasIdleShaderCompiler(){
+    return idleShaderCompilerForTesting ? *idleShaderCompilerForTesting : SokolAsyncCreate::hasIdleCompiler();
+}
+
+void SystemRender::setIdleShaderCompilerForTesting(std::optional<bool> idle){
+    idleShaderCompilerForTesting = idle;
+}
+
 GpuCreationStats SystemRender::getGpuCreationStats(){
     return SokolAsyncCreate::getStats();
 }
@@ -262,6 +280,28 @@ bool SystemRender::takeFrameUploadBudget(uint64_t bytes){
     return SokolCmdQueue::take_frame_upload(bytes);
 }
 
+bool SystemRender::hasFrameUploadRoom(){
+    return SokolCmdQueue::has_frame_upload_room();
+}
+
+bool SystemRender::hasFrameUploadTime(){
+    return SokolCmdQueue::has_frame_upload_time();
+}
+
+SystemRender::FrameUploadTimer::FrameUploadTimer(): start(std::chrono::steady_clock::now()){}
+
+SystemRender::FrameUploadTimer::~FrameUploadTimer(){
+    SokolCmdQueue::add_frame_upload_ms(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+}
+
+SystemRender::FirstUIUploads::FirstUIUploads(bool firstUI): previous(SokolCmdQueue::is_first_ui_uploads()){
+    SokolCmdQueue::set_first_ui_uploads(firstUI);
+}
+
+SystemRender::FirstUIUploads::~FirstUIUploads(){
+    SokolCmdQueue::set_first_ui_uploads(previous);
+}
+
 uint64_t SystemRender::getUploadBudget(){
     return SokolCmdQueue::get_upload_budget();
 }
@@ -318,7 +358,10 @@ const RenderFeatures& SystemRender::getFeatures(){
 }
 
 namespace {
+    constexpr int SCENE_DEPTH_BITS = 24;    // DepthStencilFormat::DEPTH_STENCIL has them everywhere
+
     std::atomic<bool> swapchainStencil{true};
+    std::atomic<int> swapchainDepthBits{SCENE_DEPTH_BITS};
 }
 
 void SystemRender::setSwapchainStencil(bool stencil){
@@ -327,6 +370,16 @@ void SystemRender::setSwapchainStencil(bool stencil){
 
 bool SystemRender::hasSwapchainStencil(){
     return swapchainStencil.load();
+}
+
+void SystemRender::setSwapchainDepthBits(int bits){
+    if (swapchainDepthBits.exchange(bits) != bits && bits < SCENE_DEPTH_BITS)
+        Log::warn("The window has a %d-bit depth buffer: 3D cameras draw offscreen with %d bits, so far surfaces do not flicker",
+                  bits, SCENE_DEPTH_BITS);
+}
+
+bool SystemRender::hasDeepSwapchain(){
+    return swapchainDepthBits.load() >= SCENE_DEPTH_BITS;
 }
 
 namespace {
@@ -349,6 +402,10 @@ TextureFormatSupport SystemRender::getTextureFormatSupport(){
             return textureSupportOverride;
     }
     return SokolSystem::getFeatures().textureFormats;
+}
+
+bool SystemRender::areTextureFormatsKnown(){
+    return hasTextureFormatSupportOverride() || Engine::isViewLoaded();
 }
 
 void SystemRender::setTextureFormatSupportOverride(const TextureFormatSupport* support){
@@ -389,6 +446,10 @@ void SystemRender::waitGpuIdle(){
 
 void SystemRender::shutdown(){
     SokolSystem::shutdown();
+}
+
+void SystemRender::setProcessEnding(){
+    SokolAsyncCreate::setProcessEnding();
 }
 
 namespace{

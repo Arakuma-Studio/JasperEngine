@@ -12,16 +12,16 @@
 #include "BundleSession.h"
 #include "Log.h"
 #include "io/watch/FileWatcher.h"
+#include "io/watch/SharedFileReader.h"
 #include "jobs/JobSystem.h"
 #include "script/LuaBinding.h"
+#include "thread/GameCallbacks.h"
 #include "thread/MainThreadQueue.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <fstream>
 #include <map>
-#include <iterator>
 #include <system_error>
 
 using namespace jasperengine;
@@ -171,7 +171,7 @@ namespace {
             const std::string busy = bundle::BundleRuntime::loadInFlight();
             const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
             if (!busy.empty() && waited < session->options.applyWaitSeconds) {
-                jobs::postToMain([sessionId, check, options, callback, since]() { bundlesApplyWhenSafe(sessionId, check, options, callback, since); });
+                jobs::postToMain([sessionId, check, options, callback, since]() { bundlesApplyWhenSafe(sessionId, check, options, callback, since); }, jobs::MainPost::Engine);
                 return;
             }
             result = bundlesFinishWhenMounted(*session, std::move(*check), options, busy, waited);
@@ -180,13 +180,6 @@ namespace {
         MainThreadQueue::post([callback, result]() {
             if (callback) callback(result);
         });
-    }
-
-    bool bundlesReadFile(const std::filesystem::path& path, std::vector<uint8_t>& out) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        return !in.bad();
     }
 
     // what a file of data://bundles/ is for Bundles.compare: in use, waiting, or refused and why
@@ -406,11 +399,12 @@ BundleError Bundles::compareFile(const std::string& path, std::vector<BundleComp
     std::filesystem::path file;
     std::vector<uint8_t> bytes;
     if (!bundle::sessionDataFile(*session, path, file)) return {"not_in_bundle_directory", "Bundles.compare reads a catalog of data:// ('" + path + "' is not one)"};
-    if (!bundlesReadFile(file, bytes)) return {bundle::kCorrupt, "the catalog " + path + " cannot be read: download it again"};
+    if (!SharedFileReader::readAll(file, bytes)) return {bundle::kCorrupt, "the catalog " + path + " cannot be read: download it again"};
     return compare(bytes, rows);
 }
 
 void Bundles::mount(const std::string& path, const BundleMountOptions& options, MountCallback callback) {
+    callback = GameCallbacks::keep(std::move(callback));
     bundle::BundleSession* session = bundle::bundleSession();
     if (!session && bundle::bundlePlayHost()) {
         bundle::bundlePlayHost()->mount(path, options, std::move(callback));
@@ -434,7 +428,7 @@ void Bundles::mount(const std::string& path, const BundleMountOptions& options, 
         auto check = std::make_shared<bundle::BundleFileCheck>(bundle::checkBundleFile(file, verify));
         if (whenMounted) {
             const auto since = std::chrono::steady_clock::now();
-            jobs::postToMain([check, sessionId, options, callback, since]() { bundlesApplyWhenSafe(sessionId, check, options, callback, since); });
+            jobs::postToMain([check, sessionId, options, callback, since]() { bundlesApplyWhenSafe(sessionId, check, options, callback, since); }, jobs::MainPost::Engine);
             return;
         }
         MainThreadQueue::post([check, sessionId, options, callback]() {
@@ -533,7 +527,7 @@ namespace {
             apply.apply = "when_mounted";
             const uint64_t sessionId = session->id;
             const auto since = std::chrono::steady_clock::now();
-            jobs::postToMain([sessionId, scheduled, apply, callback, since]() { bundlesApplyWhenSafe(sessionId, scheduled, apply, callback, since); });
+            jobs::postToMain([sessionId, scheduled, apply, callback, since]() { bundlesApplyWhenSafe(sessionId, scheduled, apply, callback, since); }, jobs::MainPost::Engine);
         }
         return result;
     }
@@ -547,6 +541,7 @@ BundleMountResult Bundles::unlock(const std::string& name, const std::string& ke
 }
 
 BundleMountResult Bundles::unlock(const std::string& name, const std::string& key, const BundleUnlockOptions& options, MountCallback callback) {
+    callback = GameCallbacks::keep(std::move(callback));
     // the editor's Play (R40)
     if (!bundle::bundleSession() && bundle::bundlePlayHost()) return bundle::bundlePlayHost()->unlock(name, key, options, std::move(callback));
     BundleMountResult result = bundlesUnlockNow(name, key, options, callback);

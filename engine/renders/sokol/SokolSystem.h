@@ -81,6 +81,12 @@ namespace jasperengine{
         // skipped and counted). `bindings` becomes true when they went to another page: a draw that
         // has bindings (`hasBindings`) then applies them again
         static bool reserveDescriptorBytes(bool& bindings, bool hasBindings);
+        // For what the editor draws again in the frame (SokolDrawCoverage), inside its pass: room for a
+        // uniform block, and for the descriptor sets of the draw about to be drawn (its pipeline and
+        // uniforms applied, its bindings after this). The buffers grow for it as for the frame's own
+        // draws, but nothing refused is counted or logged as the scene's
+        static bool reserveReplayUniforms(uint32_t size);
+        static bool reserveReplayDescriptors(bool hasBindings);
 
         // The pipeline and bindings the current pass applied last (render thread, every draw
         // path): a draw with the same skips the sokol call, which on D3D11 sets every state again
@@ -127,6 +133,8 @@ namespace jasperengine{
         static void restoreBudgets();
         // (tests) RenderFeatures::unfilteredHeights as on a device that cannot filter them
         static void simulateUnfilteredHeights(bool simulate);
+        // (tests) RenderFeatures::maxTextureSize2D as on a device that takes no larger ones (0: this device's)
+        static void simulateMaxTextureSize(int size);
         // (tests, Vulkan) sokol's own count of the frame being recorded in a per-frame buffer
         // (0 stream staging, 1 uniforms, 2 descriptors) and its size; false on other backends
         static bool getVulkanFrameBufferUsage(int which, uint64_t& used, uint64_t& size);
@@ -212,6 +220,16 @@ namespace jasperengine{
         // vkCmdEndRendering crash NVIDIA's driver; GL only rebinds its framebuffer). It is
         // logged and counted (getNestedPassCount), and begun anyway, as before.
         static void beginPass(const sg_pass& pass);
+        // sg_apply_viewport, in a pass that draws into the window with the window's shift
+        static void applyViewport(int x, int y, int width, int height, bool originTopLeft);
+        // The part of a scissor inside its target once the image is that many pixels higher. sokol's
+        // own clip (Metal, Vulkan) keeps the height of a rect that starts over the top and leaves one
+        // row of a rect that is all over it: such a rect becomes the last row, where the moved image
+        // draws nothing
+        static ScissorRect shiftedScissor(ScissorRect rect, int pixelsUp, int targetHeight);
+        // SystemRender::setWindowShift
+        static void setWindowShift(int pixelsUp);
+        static int getWindowShift();
         // (runs the Frame Debugger's preview of the pass, SokolPassPreview::afterEndPass)
         static void endPass();
         // passes begun while another was open, since start (0 in a correct program)

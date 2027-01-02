@@ -26,7 +26,9 @@
 #include "SokolPipelineCache.h"
 #include "SokolTraceHub.h"
 #include "SokolDrawRangeCheck.h"
+#include "render/DrawCoverage.h"
 #include "render/SystemRender.h"
+#include "render/ViewDrawMode.h"
 #include "device/GpuQuirks.h"
 #include "SokolTexture.h"
 #include "Log.h"
@@ -42,6 +44,7 @@ namespace {
     RenderFeatures features;
     bool featuresQueried = false;
     bool unfilteredHeightsSimulated = false;
+    int maxTextureSizeSimulated = 0;
     // JASPERENGINE_FRAME_STATS asked for the per-frame line at setup
     bool frameStatsRequested = false;
 
@@ -134,6 +137,7 @@ namespace {
         bool paged = false;          // (tests) overrideBudgetPages changed sokol's page size
         int growthBlocked = 0;       // frames to go before a page is asked for again (there was no memory)
         uint64_t frameUsed = 0;
+        uint64_t frameReplay = 0;    // the part of it the editor's count of the frame's pixels took
         uint64_t frameNeeded = 0;
         uint64_t frameSkipped = 0;
         uint64_t lastFrame = 0;
@@ -167,7 +171,7 @@ namespace {
             setPages(bytes);
             growthLogged = false;
             enforced = hasBuffer;
-            frameUsed = frameNeeded = frameSkipped = lastFrame = peak = skipped = 0;
+            frameUsed = frameReplay = frameNeeded = frameSkipped = lastFrame = peak = skipped = 0;
             overflowLogged = false;
             frameAlone = frameDelayed = 0;
             aloneWaiting = aloneAsked = aloneLogged = false;
@@ -241,7 +245,7 @@ namespace {
         // a frame committed: the first one that filled more than a page is logged, and the first one
         // that needed more than there was
         void endFrame(){
-            if (enforced && frameUsed > limit && ceiling > limit && !growthLogged){
+            if (enforced && frameUsed - frameReplay > limit && ceiling > limit && !growthLogged){
                 growthLogged = true;
                 Log::warn("A frame needed %llu bytes of %s, more than the GPU %s of %llu: it grew for it, up to %llu bytes a "
                           "frame (nothing was skipped, it takes more memory while frames need it). Fewer objects or GPU Instancing "
@@ -265,7 +269,7 @@ namespace {
             }
             lastFrame = frameNeeded + frameAlone + frameDelayed;
             peak = std::max(peak, lastFrame);
-            frameUsed = frameNeeded = frameSkipped = frameAlone = frameDelayed = 0;
+            frameUsed = frameReplay = frameNeeded = frameSkipped = frameAlone = frameDelayed = 0;
             frameRefused = false;
             if (growthBlocked > 0)
                 growthBlocked--;
@@ -528,6 +532,14 @@ namespace{
     // reset to the whole target keeps a batch's runs together with the draws before any scissor
     int passWidth = 0;
     int passHeight = 0;
+    // setWindowShift's, and the open pass's: 0 where it draws offscreen
+    int windowShift = 0;
+    int passShift = 0;
+
+    // up on the screen: a larger y from the bottom, a smaller one from the top
+    int shiftedY(int y, bool originTopLeft){
+        return originTopLeft ? y - passShift : y + passShift;
+    }
 
     SokolSystem::ScissorRect wholePass(){
         SokolSystem::ScissorRect rect;
@@ -545,17 +557,21 @@ namespace{
             const sg_image image = sg_query_view_image(view);
             passWidth = std::max(1, sg_query_image_width(image) >> mip);
             passHeight = std::max(1, sg_query_image_height(image) >> mip);
+            passShift = 0;
         }else{
             passWidth = pass.swapchain.width;
             passHeight = pass.swapchain.height;
+            passShift = pass.swapchain.invalid ? 0 : windowShift;
         }
     }
 
     void applyScissorRect(const SokolSystem::ScissorRect& rect){
         // what the instancing batch holds was for the rect before
         SokolDrawBatch::flush();
-        if (rect.set)
-            sg_apply_scissor_rect(rect.x, rect.y, rect.width, rect.height, rect.originTopLeft);
+        if (rect.set){
+            const SokolSystem::ScissorRect shifted = SokolSystem::shiftedScissor(rect, passShift, passHeight);
+            sg_apply_scissor_rect(shifted.x, shifted.y, shifted.width, shifted.height, shifted.originTopLeft);
+        }
         appliedScissor = rect;
     }
 
@@ -683,8 +699,38 @@ void SokolSystem::beginPass(const sg_pass& pass){
     measurePass(pass);
     requestedScissor = wholePass();
     appliedScissor = requestedScissor;
+    // and with its whole target as the viewport
+    if (passShift != 0 && passWidth > 0 && passHeight > 0)
+        applyViewport(0, 0, passWidth, passHeight, false);
     // a new pass has no pipeline, uniforms or bindings applied
     forgetAppliedState();
+}
+
+void SokolSystem::applyViewport(int x, int y, int width, int height, bool originTopLeft){
+    sg_apply_viewport(x, shiftedY(y, originTopLeft), width, height, originTopLeft);
+}
+
+SokolSystem::ScissorRect SokolSystem::shiftedScissor(ScissorRect rect, int pixelsUp, int targetHeight){
+    if (pixelsUp <= 0 || targetHeight <= 0)
+        return rect;
+    int top = (rect.originTopLeft ? rect.y : targetHeight - rect.y - rect.height) - pixelsUp;
+    int bottom = std::min(top + rect.height, targetHeight);
+    top = std::max(top, 0);
+    if (bottom <= top){
+        bottom = targetHeight;
+        top = targetHeight - 1;
+    }
+    rect.y = rect.originTopLeft ? top : targetHeight - bottom;
+    rect.height = bottom - top;
+    return rect;
+}
+
+void SokolSystem::setWindowShift(int pixelsUp){
+    windowShift = pixelsUp;
+}
+
+int SokolSystem::getWindowShift(){
+    return windowShift;
 }
 
 void SokolSystem::endPass(){
@@ -743,6 +789,10 @@ void SokolSystem::commit(){
         descriptorBudget.frameNeeded = (uint64_t)descriptorUsed + descriptorFrameSkippedBytes;
     }
     descriptorFrameSkippedBytes = 0;
+#ifdef JE_VIEW_DRAW_MODES
+    // the editor's count of the pixels each shader shades, in the frame it asked for
+    DrawCoverage::beforeCommit();
+#endif
 
     sg_commit();
     commitCount++;
@@ -763,6 +813,17 @@ void SokolSystem::commit(){
 bool SokolSystem::reserveUniformBytes(unsigned int size){
     // sokol rounds every block up to the worst-case alignment (256 bytes) of these backends
     return uniformBudget.reserve(roundUp(size, 256), 256);
+}
+
+bool SokolSystem::reserveReplayUniforms(uint32_t size){
+    const uint64_t used = uniformBudget.frameUsed;
+    const uint64_t needed = uniformBudget.frameNeeded;
+    const bool refused = uniformBudget.frameRefused;
+    const bool fits = reserveUniformBytes(size);
+    uniformBudget.frameReplay += uniformBudget.frameUsed - used;
+    uniformBudget.frameNeeded = needed;
+    uniformBudget.frameRefused = refused;
+    return fits;
 }
 
 void SokolSystem::countSkippedDraw(){
@@ -874,32 +935,47 @@ bool SokolSystem::updateImageRegions(sg_image image, const sgj_image_region* reg
     return reserveStreamBytes(&size, 1) && sgj_update_image_regions(image, regions, count, data.ptr, data.size);
 }
 
-bool SokolSystem::reserveDescriptorBytes(bool& bindings, bool hasBindings){
-    if (!descriptorBudget.enforced)
-        return true;
-    uint32_t need = 0, used = 0, size = 0;
-    const uint32_t limit = (uint32_t)std::min<uint64_t>(descriptorBudget.limit, UINT32_MAX);
-    if (jasperengine_sg_vk_next_draw_descriptors(limit, bindings, &need, &used, &size))
-        return true;
-    // on in the next page, where the bindings applied before are no longer bound
-    const uint32_t pages = descriptorBudget.limit ? (uint32_t)(descriptorBudget.ceiling / descriptorBudget.limit) : 0;
-    if (pages > 1 && descriptorBudget.growthBlocked == 0){
+namespace {
+
+    // The descriptor sets of the draw about to be drawn have room, in the next page where the current
+    // one is full; `need`: their bytes
+    bool placeDescriptors(bool& bindings, bool hasBindings, uint32_t& need){
+        uint32_t used = 0, size = 0;
+        const uint32_t limit = (uint32_t)std::min<uint64_t>(descriptorBudget.limit, UINT32_MAX);
+        if (jasperengine_sg_vk_next_draw_descriptors(limit, bindings, &need, &used, &size))
+            return true;
+        // on in the next page, where the bindings applied before are no longer bound
+        const uint32_t pages = descriptorBudget.limit ? (uint32_t)(descriptorBudget.ceiling / descriptorBudget.limit) : 0;
+        if (pages <= 1 || descriptorBudget.growthBlocked != 0)
+            return false;
         if (jasperengine_sg_vk_next_descriptor_page(pages)){
             bindings = hasBindings;
-            if (jasperengine_sg_vk_next_draw_descriptors(limit, bindings, &need, &used, &size))
-                return true;
-        }else{
-            uint32_t frame = 0, page = 0;
-            bool overflown = false;
-            jasperengine_sg_vk_frame_buffer_usage(2, &frame, &page, &overflown);
-            if (page && frame / page + 1 < pages)
-                descriptorBudget.blockGrowth();
+            return jasperengine_sg_vk_next_draw_descriptors(limit, bindings, &need, &used, &size);
         }
+        uint32_t frame = 0, page = 0;
+        bool overflown = false;
+        jasperengine_sg_vk_frame_buffer_usage(2, &frame, &page, &overflown);
+        if (page && frame / page + 1 < pages)
+            descriptorBudget.blockGrowth();
+        return false;
     }
+
+}
+
+bool SokolSystem::reserveDescriptorBytes(bool& bindings, bool hasBindings){
+    uint32_t need = 0;
+    if (!descriptorBudget.enforced || placeDescriptors(bindings, hasBindings, need))
+        return true;
     descriptorBudget.frameRefused = true;
     descriptorFrameSkippedBytes += need;
     descriptorBudget.skip();
     return false;
+}
+
+bool SokolSystem::reserveReplayDescriptors(bool hasBindings){
+    uint32_t need = 0;
+    bool bindings = hasBindings;
+    return !descriptorBudget.enforced || placeDescriptors(bindings, hasBindings, need);
 }
 
 namespace {
@@ -1111,6 +1187,11 @@ void SokolSystem::simulateUnfilteredHeights(bool simulate){
     featuresQueried = false;
 }
 
+void SokolSystem::simulateMaxTextureSize(int size){
+    maxTextureSizeSimulated = size;
+    featuresQueried = false;
+}
+
 const RenderFeatures& SokolSystem::getFeatures(){
     if (!featuresQueried && sg_isvalid()){
         const sg_features sgFeatures = sg_query_features();
@@ -1139,7 +1220,8 @@ const RenderFeatures& SokolSystem::getFeatures(){
         features.filterR16F = r16f.filter;
         features.msaaRGBA16F = rgba16f.msaa;
         features.msaaR16F = r16f.msaa;
-        features.maxTextureSize2D = sg_query_limits().max_image_size_2d;
+        features.maxTextureSize2D = maxTextureSizeSimulated > 0 ? maxTextureSizeSimulated : sg_query_limits().max_image_size_2d;
+        features.maxTextureSizeCube = sg_query_limits().max_image_size_cube;
         features.unfilteredHeights = unfilteredHeightsSimulated || (!r32f.filter && !sg_query_pixelformat(SG_PIXELFORMAT_R16).filter);
         for (size_t f = 0; f < kGpuTextureFormatCount; f++)
             features.textureFormats.set((GpuTextureFormat)f, SokolTexture::isFormatSupported((GpuTextureFormat)f));

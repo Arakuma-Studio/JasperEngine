@@ -3,6 +3,7 @@
 
 #include "GpuEnvironment.h"
 #include "render/SystemRender.h"
+#include "sokol/SokolPassRecorder.h"
 #include "Engine.h"
 #include "Scene.h"
 #include "subsystem/RenderSystem.h"
@@ -184,6 +185,15 @@ bool GpuEnvironment::runFrames(std::function<bool()> ready, int maxFrames){
 void GpuEnvironment::drawFrames(int count){
     for (int i = 0; i < count; i++){
         Engine::systemDraw();
+    }
+}
+
+void GpuEnvironment::drawRecorderTurn(const std::function<void(int)>& beforeFrame){
+    // the ring's and the one being recorded
+    for (int i = 0; i < (int)SokolPassRecorder::COMMIT_RING + 1; i++){
+        if (beforeFrame)
+            beforeFrame(i);
+        drawFrames(1);
     }
 }
 

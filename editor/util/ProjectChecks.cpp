@@ -56,6 +56,7 @@
 #include "yaml-cpp/yaml.h"
 #include "util/FileUtils.h"
 #include "asset/ExcludedFolders.h"
+#include "export/ExportFiles.h"
 #include "project/ProjectScripts.h"
 #include "project/ProjectShaders.h"
 
@@ -1421,6 +1422,8 @@ namespace {
                                     {"replay", m.replaySeconds}, {"reseed", m.reseedParams}};
             if (m.warmupSteps > 0)
                 state["warmup"] = {{"steps", m.warmupSteps}, {"dt", m.warmupDt}};
+            if (!m.fallback.empty())
+                state["fallback"] = m.fallback;
             entry["state"] = std::move(state);
         }
         // @preset: the options of the `preset` parameter and the values each one sets
@@ -1533,8 +1536,19 @@ std::vector<editor::ProjectChecks::ShaderUse> editor::ProjectChecks::shaderForks
     return uses;
 }
 
+namespace {
+
+    // The exports a project holds or links to. No export ships anything of them, nor do they hold shaders of
+    // the project's own: a source export brings the whole engine's
+    editor::exportfiles::ExportFolderFinder exportsInProject(const editor::Project* project) {
+        return {project->getProjectPath(), project->getName().empty() ? "jasperengine-project" : project->getLibName()};
+    }
+
+}
+
 std::vector<editor::ProjectChecks::ShaderUse> editor::ProjectChecks::shaderForksUsingFiles(Project* project, const std::vector<std::string>& files) {
     std::vector<ShaderUse> result;
+    exportfiles::ExportFolderFinder exports = exportsInProject(project);
     std::set<std::string> covered;
     const std::vector<ShaderUse> forks = shaderForksInUse(project);
     auto addUses = [&](const std::vector<ShaderUse>& uses) {
@@ -1552,7 +1566,8 @@ std::vector<editor::ProjectChecks::ShaderUse> editor::ProjectChecks::shaderForks
             continue;
         }
         // a UI effect: its own forms (not a fork's half)
-        if (ext == ".frag" && isUiEffectFile(project->getProjectPath() / editor::FileUtils::pathFromUtf8(file))) {
+        if (ext == ".frag" && !exports.contains(editor::FileUtils::pathFromUtf8(file)) &&
+            isUiEffectFile(project->getProjectPath() / editor::FileUtils::pathFromUtf8(file))) {
             addUses(uiEffectUses(project, file));
             continue;
         }
@@ -1565,7 +1580,7 @@ std::vector<editor::ProjectChecks::ShaderUse> editor::ProjectChecks::shaderForks
                 if (covered.insert(forkKey(use)).second) result.push_back(use);
             }
         }
-        if (!found && (ext == ".vert" || ext == ".frag")) {
+        if (!found && (ext == ".vert" || ext == ".frag") && !exports.contains(editor::FileUtils::pathFromUtf8(file))) {
             // not used by anything yet: check it if its pair exists
             const std::string base = (fs::path(file).parent_path() / fs::path(file).stem()).generic_string();
             std::error_code ec;
@@ -1587,7 +1602,9 @@ std::vector<editor::ProjectChecks::ShaderUse> editor::ProjectChecks::shaderForks
         usedFiles.insert(paths.frag);
     }
     const fs::path root = project->getProjectPath();
+    exportfiles::ExportFolderFinder exports = exportsInProject(project);
     for (const fs::path& vert : findProjectFiles(root, {".vert"})) {
+        if (exports.contains(vert)) continue;
         const std::string rel = projectRelative(root, vert);
         fs::path frag = vert;
         frag.replace_extension(".frag");
@@ -1634,8 +1651,9 @@ std::vector<editor::ProjectChecks::ShaderUse> editor::ProjectChecks::uiEffectUse
 std::vector<std::string> editor::ProjectChecks::uiEffectFiles(Project* project) {
     std::vector<std::string> files;
     const fs::path root = project->getProjectPath();
+    exportfiles::ExportFolderFinder exports = exportsInProject(project);
     for (const fs::path& frag : findProjectFiles(root, {".frag"})) {
-        if (isUiEffectFile(frag)) files.push_back(projectRelative(root, frag));
+        if (!exports.contains(frag) && isUiEffectFile(frag)) files.push_back(projectRelative(root, frag));
     }
     return files;
 }
@@ -1877,6 +1895,27 @@ bool checkUiEffectManifest(editor::Project* project, const editor::ProjectChecks
 
 } // namespace
 
+namespace {
+
+    // a fork of Lit that takes the 'Dlo' variant (RenderSystem::supportsDirectionalOnly): its lit,
+    // shadowed variant for a scene of directional lights alone, or for any lights. The key itself for
+    // any other shader
+    ShaderKey litForkCheckKey(const editor::ProjectChecks::ShaderUse& use, ShaderKey shaderKey, bool directionalOnly) {
+        if (use.shaderType != static_cast<int>(ShaderType::MESH) || !RenderSystem::supportsDirectionalOnly(use.base)) return shaderKey;
+        SubmeshShaderInputs inputs;
+        inputs.texCoord1 = true;
+        inputs.normal = true;
+        inputs.baseColorTexture = true;
+        MeshShaderEnvironment environment;
+        environment.lights = true;
+        environment.shadows = true;
+        environment.directionalLightsOnly = directionalOnly;
+        shaderKey.properties = RenderSystem::getSubmeshShaderVariant(environment, inputs).properties;
+        return shaderKey;
+    }
+
+}
+
 editor::ProjectChecks::ShaderCheck editor::ProjectChecks::runShaderCheck(Project* project, const ShaderUse& use, ShaderKey shaderKey, ShaderData* built,
                                                                            std::optional<ShaderBackend> backend) {
     ShaderCheck check;
@@ -1893,9 +1932,20 @@ editor::ProjectChecks::ShaderCheck editor::ProjectChecks::runShaderCheck(Project
         return check;
     }
     const uint64_t before = Out::lastLogId();
+    const ShaderBackend checkedBackend = backend.value_or(ShaderPool::getShaderBackend());
+    ShaderBuilder builder;
+    const ShaderKey directionalKey = litForkCheckKey(use, shaderKey, true);
+    bool onlyDirectionalFails = false;
     try {
-        ShaderBuilder builder;
-        ShaderData data = builder.buildShaderForExport(shaderKey, project, backend.value_or(ShaderPool::getShaderBackend()));
+        ShaderData data = builder.buildShaderForExport(shaderKey, project, checkedBackend);
+        // the lit variants it is drawn with: for any lights, which alone has the code under
+        // #ifndef DIRECTIONAL_LIGHTS_ONLY, then for a scene of directional lights alone
+        if (!(directionalKey == shaderKey)) {
+            (void)builder.buildShaderForExport(litForkCheckKey(use, shaderKey, false), project, checkedBackend);
+            onlyDirectionalFails = true;
+            (void)builder.buildShaderForExport(directionalKey, project, checkedBackend);
+            onlyDirectionalFails = false;
+        }
         check.ok = true;
         if (built) *built = data;
         // a fork written before the fragment-stage shadows (docs/rendering/shadows.md): it still
@@ -1993,6 +2043,16 @@ editor::ProjectChecks::ShaderCheck editor::ProjectChecks::runShaderCheck(Project
         if (effect) {
             // a UI effect's sources by their project paths (the compiler names the asset path)
             for (Json& error : check.errors) error["source"] = uiEffectSourcePath(project, use, error.value("source", std::string()));
+        }
+
+        if (onlyDirectionalFails) {
+            // its own point or spot light code
+            const std::string file = Util::resolveCustomShaderPaths(use.base).frag;
+            const std::string message = "It compiles for any lights, but not for a scene lit by directional lights alone "
+                                        "(DIRECTIONAL_LIGHTS_ONLY): remove its line '#define LIT_DIRECTIONAL_VARIANT', or put its point and "
+                                        "spot light code under #ifndef DIRECTIONAL_LIGHTS_ONLY";
+            check.errors.insert(check.errors.begin(), Json::object({{"severity", "error"}, {"source", file}, {"line", 0}, {"message", message}}));
+            check.log = message + "\n" + check.log;
         }
 
         std::set<std::string> seen;

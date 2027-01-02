@@ -367,9 +367,11 @@ struct editor::AssetStrippingPlan::Builder::State {
     }
 };
 
-editor::AssetStrippingPlan::Builder::Builder(Project& project) : state(std::make_unique<State>()) {
+editor::AssetStrippingPlan::Builder::Builder(Project& project) : Builder(project, project.settings().getAssetStripping()) {}
+
+editor::AssetStrippingPlan::Builder::Builder(Project& project, const AssetStrippingSettings& settings) : state(std::make_unique<State>()) {
     State& s = *state;
-    s.plan.settings = project.settings().getAssetStripping();
+    s.plan.settings = settings;
     s.roots = project.getAssetRoots();
     s.plan.assetsDir = s.roots.assetsDir;
     if (!s.plan.referencedOnly()) {
@@ -475,7 +477,11 @@ editor::AssetStrippingPlan editor::AssetStrippingPlan::Builder::take() {
 }
 
 editor::AssetStrippingPlan editor::AssetStrippingPlan::make(Project& project) {
-    Builder builder(project);
+    return make(project, project.settings().getAssetStripping());
+}
+
+editor::AssetStrippingPlan editor::AssetStrippingPlan::make(Project& project, const AssetStrippingSettings& settings) {
+    Builder builder(project, settings);
     builder.step(std::numeric_limits<double>::infinity());
     return builder.take();
 }

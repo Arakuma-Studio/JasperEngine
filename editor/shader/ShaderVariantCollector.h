@@ -111,11 +111,29 @@ namespace jasperengine::editor {
         // to a scene's saved shaderKeys): the FLATTEN Canvas Group composite (the HTML UI
         // passthrough, a few KB), since a script can add a group or switch one to FLATTEN in any scene
         static void addBuildRequiredKeys(std::set<ShaderKey>& keys);
-        // Each directional-only Lit variant ('Dlo') with its general twin, and the twin's Light
+        // Each directional-only Lit variant ('Dlo') with its general twin, each variant for a scene of one
+        // light ('Lim' without shadows) with the one for several, and the twin's Light
         // Mode Tiled form ('Til') unless the project's mode is Per Object: a script may add a
-        // point or spot light, and the scene then draws the general variant (a build missing the
+        // light, and the scene then draws the general variant (a build missing the
         // 'Dlo' one falls back to it, ShaderPool::getFallbackProperties; the reverse cannot)
         static void addDirectionalOnlyTwins(std::set<ShaderKey>& keys);
+        // Each general shadowed Lit variant with its Low tier's ('Lim'), which a phone's or a web build
+        // draws while the shadow tier is Low, and the other way round (Play recorded with a phone
+        // simulated). For a build's whole list, never a scene's saved keys: the export then leaves out,
+        // per backend, the one no platform of the build can draw with (Exporter::leavesOutShadowVariant)
+        static void addShadowTierTwins(std::set<ShaderKey>& keys);
+        // Takes excluded variants out of a build's list, each with its other shadow tier's
+        static void removeExcluded(std::set<ShaderKey>& keys, const std::set<ShaderKey>& exclusions);
+        // The shadow tiers (a bit per ShadowTier) a game can reach on a platform (Engine::Platform), from
+        // the qualities its scenes and scripts ask for (a bit per ShadowQuality): Auto and Hard Only take
+        // the platform's, and each Device Tier and thermal step of its group caps them
+        static uint32_t reachableShadowTiers(int platform, uint32_t qualities);
+        // Each mesh variant also without what a lower tier leaves out, for the variants known only as
+        // this computer drew them (Play's recorded ones, an open scene's loaded ones): a phone draws
+        // the same object without the High shadow filters ('Shq'), with its lights per object and no
+        // contact shadows ('Til' under Light Mode Automatic, 'Cts'), or without SSAO ('Sao'). A
+        // scene's content is collected under every tier
+        static void addLowerTierTwins(std::set<ShaderKey>& keys);
 
         static void collectScene(Scene* scene, const ShaderVariantContent& sceneContent,
                                  const std::vector<ShaderVariantContent>& prefabContents,
@@ -126,6 +144,10 @@ namespace jasperengine::editor {
                                  PbrTier mobilePbrTier = PbrTier::FULL, uint32_t terrainTiers = terraincore::TERRAIN_ALL_TIERS,
                                  bool scriptsSetLight2D = false, bool scriptsAddOutlines = false,
                                  const ScriptedSSAO& scriptedSSAO = {});
+
+        // The full-screen passes a scene's settings draw at the tier QualityResolver holds now (a QualityTargetScope's,
+        // Shader Cost), without the atmosphere's and those its GameObjects decide
+        static void collectScenePasses(Scene* scene, std::set<ShaderKey>& keys);
 
         // The current tier's AO passes, including Classic fallback and lower quality caps.
         static void addSSAOKeys(const Scene& scene, std::set<ShaderKey>& keys, const ScriptedSSAO& scriptedSSAO = {});

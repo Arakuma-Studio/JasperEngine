@@ -6,15 +6,22 @@ for the frame (the Scene view in edit mode, the game while playing) and one per 
 ("view N": the Game view while stopped, the Scene view while playing).
 
 The default layout has the Game view and the Scene view as tabs of one dock (one shown at a time),
-so the editor starts with a layout that docks the Game view in the bottom panel instead."""
+so the editor starts with a layout that docks the Game view in the bottom panel instead.
+
+The last test covers the Scene view with the Game view: the game never draws with the Scene view's display."""
 
 from __future__ import annotations
 
 import os
 import re
+import sys
+from pathlib import Path
 
 import harness
 from harness import Editor, Scratch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from htmlui_pixels import decode_png  # noqa: E402
 
 # read at editor start: this file runs in its own process
 os.environ["JASPERENGINE_READY_SIGNAL"] = "1"
@@ -165,6 +172,67 @@ async def test_two_views_keep_their_targets(ed: Editor):
         await ed.call("play", action="stop")
 
 
+async def test_a_hidden_second_view_keeps_no_shadow_maps(ed: Editor):
+    """A second view's own shadow maps go behind another tab and are back in the first frame it shows:
+    the Game view's while nothing plays, the Scene view's in Play, where Stop ends them too."""
+    scene = (await ed.call("create_scene", name="HiddenShadows", type="3d"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[4, 4, 6], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 50}})
+    await ed.call("create_entity", scene=scene, type="box", name="Ground", position=[0, -1, 0], scale=[8, 1, 8], select=False)
+    await ed.call("create_entity", scene=scene, type="box", name="Caster", position=[0, 1, 0], select=False)
+
+    async def own_maps() -> list[str]:
+        report = await ed.call("get_vram_report", filter="Camera CSM atlas", top=100)
+        return [a["owner"] for a in report["allocations"] if a["owner"] == "Camera CSM atlas"]
+
+    async def until(count: int, what: str) -> None:
+        for _ in range(60):
+            maps = await own_maps()
+            if len(maps) == count:
+                return
+            await ed.call("wait", frames=2)
+        ed.fail(f"{what}: {maps}")
+
+    # the panel the Game view shares its dock with hides it, the other one leaves it in sight
+    game = (await ed.call("focus_window", window="game"))["rect"]
+    rects = {w: (await ed.call("focus_window", window=w))["rect"] for w in ("console", "scene")}
+    hiding = [w for w, rect in rects.items() if rect == game]
+    ed.check(len(hiding) == 1, f"the Game view at {game} shares one dock: {rects}")
+    beside = next(w for w in rects if w != hiding[0])
+
+    # the Scene view is drawn once first: until it has a size, the Game view draws the Engine's frame and its maps
+    await ed.call("focus_window", window=hiding[0])
+    await ed.screenshot("scene")
+    await until(0, "the Game view is not in sight")
+    await ed.call("focus_window", window="game")
+    await until(1, "the Game view has shadow maps of its own")
+    before = await ed.screenshot("game")
+    await ed.call("focus_window", window=beside)
+    await ed.call("wait", frames=10)
+    await until(1, "in sight it keeps them")
+    await ed.call("focus_window", window=hiding[0])
+    await until(0, "behind another tab it has none")
+    await ed.call("focus_window", window="game")
+    await until(1, "shown again, it has them again")
+    after = await ed.screenshot("game")
+    ed.check(before == after, "the same picture, its shadows included")
+
+    await ed.call("play", action="start", scene=scene, wait=True)
+    try:
+        await ed.call("focus_window", window="scene")
+        await until(1, "in Play the Scene view has maps of its own")
+        await ed.call("configure_game_view", maximize_on_play=True)
+        await until(0, "under the maximized Game view it has none")
+        await ed.call("configure_game_view", maximize_on_play=False)
+        await ed.call("focus_window", window="scene")
+        await until(1, "shown again, it has them again")
+    finally:
+        await ed.call("configure_game_view", maximize_on_play=False)
+        await ed.call("play", action="stop")
+    await ed.call("focus_window", window=hiding[0])
+    await until(0, "after Stop the Scene view draws the Engine's frame")
+
+
 async def test_ssao_mixed_views_keep_classic_targets(ed: Editor):
     """A Scene view using CORTAO must leave the Game view's Classic fallback alive across redraws."""
     scene = (await ed.call("create_scene", name="MixedAO", type="3d"))["scene"]["id"]
@@ -227,3 +295,70 @@ void main() {
     recovered = await redraw(-0.6, "cortao", "gbuffer")
     await redraw(-0.8, "cortao", "gbuffer", recovered["frame"])
     ed.check_eq(await targets(), set(), "both views recovered but Classic targets survived")
+
+
+def look_of(png: bytes) -> dict:
+    """The part of the picture's middle the red box fills (its edges alone in Wireframe), and how many of the picture's
+    lines differ from the one above."""
+    width, height, channels, rows = decode_png(png)
+    half = height // 16
+    middle = [rows[y][x * channels:x * channels + 3] for y in range(height // 2 - half, height // 2 + half)
+              for x in range(width // 2 - half, width // 2 + half)]
+    return {"filled": sum(p[0] > 150 and p[1] < 90 and p[2] < 90 for p in middle) / len(middle),
+            "lines": sum(a != b for a, b in zip(rows, rows[1:]))}
+
+
+async def test_game_never_takes_the_scene_view_display(ed: Editor):
+    """Draw Mode, hidden clouds and drawing without the scene's Fixed Resolution are the Scene view's alone, stopped and in
+    Play: with the Scene view shown beside the Game view, covered by it, and back after Play."""
+    scene = (await ed.call("create_scene", name="OwnDisplay", type="3d"))["scene"]["id"]
+    # on the far side of the box, so its icon is not in the Scene view's way
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[-2, 1.5, -2.5], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
+    await ed.call("create_entity", scene=scene, type="box", name="Box", select=False, values={"mesh": {
+        "submeshes[0].material.baseColorFactor": [0, 0, 0, 1], "submeshes[0].material.emissiveFactor": [1, 0, 0]}})
+    await ed.call("create_entity", scene=scene, type="volumetric_clouds", name="Clouds", select=False)
+    await ed.call("set_scene_settings", scene=scene, settings={"fixed_resolution_enabled": True, "fixed_resolution_width": 32,
+                                                              "fixed_resolution_height": 18, "fixed_resolution_filter": "nearest"})
+    await ed.call("set_scene_camera", scene=scene, position=[2, 1.5, 2.5], target=[0, 0, 0],
+                  display={"draw_mode": "wireframe", "disable_clouds": True})
+
+    async def seen(view: str, wanted: dict) -> dict:
+        """What the view shows, drawn again until it is `wanted` (the clouds make their noise first)."""
+        for _ in range(30):
+            look = look_of(await ed.screenshot(view, scene=scene))
+            atmosphere = await ed.call("get_atmosphere_info", scene=scene, view=view)
+            got = {"box filled": look["filled"] > 0.9, "clouds": atmosphere["clouds"]["active"], "18 lines": look["lines"] < 18}
+            if got == wanted:
+                break
+            await ed.call("wait", frames=5)
+        print(f"{view}: {look}, clouds {atmosphere['clouds']['active']}")
+        return got
+
+    own = {"box filled": False, "clouds": False, "18 lines": False}
+    game = {"box filled": True, "clouds": True, "18 lines": True}
+
+    await ed.call("configure_game_view", resolution="320x180", scale=1)
+    ed.check((await ed.call("focus_window", window="scene"))["shown"], "the Scene view is shown beside the Game view")
+    ed.check_eq(await seen("scene", own), own, "stopped, beside: the Scene view")
+    ed.check_eq(await seen("game", game), game, "stopped, beside: the Game view")
+    await ed.call("play", action="start", scene=scene)
+    try:
+        ed.check_eq(await seen("game", game), game, "playing, beside: the Game view")
+        ed.check_eq(await seen("scene", own), own, "playing, beside: the Scene view keeps its display")
+    finally:
+        await ed.call("play", action="stop")
+
+    # the default layout: the two views are tabs of one dock, and Play covers the Scene view from its first frame
+    await ed.call("edit_layout_presets", action="apply", name="Default")
+    await ed.call("configure_game_view", maximize_on_play=True)
+    ed.check_eq(await seen("scene", own), own, "stopped, a tab: the Scene view")
+    covered = {"stopped": await seen("game", game)}
+    ed.check_eq(await seen("scene", own), own, "stopped, its tab in front again: the Scene view")
+    await ed.call("play", action="start", scene=scene)
+    try:
+        covered["playing"] = await seen("game", game)
+    finally:
+        await ed.call("play", action="stop")
+    ed.check_eq(await seen("scene", own), own, "after Play: the Scene view has its display back")
+    ed.check_eq(covered, {"stopped": game, "playing": game}, "the Game view over the Scene view")

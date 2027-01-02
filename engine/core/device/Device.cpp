@@ -21,6 +21,8 @@ namespace {
 
     struct DeviceRunState {
         DeviceDetection detection;
+        // the project's rules and thresholds it was detected with
+        DeviceDetectionSettings detectionSettings;
         bool configured = false;
         std::optional<DeviceTier> setTier;
         DeviceSimulation simulation;
@@ -60,8 +62,8 @@ namespace {
         return "desktop";
     }
 
-    // R2: a GPU the database does not know
-    DeviceTier deviceHeuristicTier(const DeviceSpecs& profile, std::string& why){
+    // R2: a GPU neither the project nor the database knows
+    DeviceTier deviceHeuristicTier(const DeviceSpecs& profile, const DeviceTierThresholds& at, std::string& why){
         const Platform platform = (Platform)profile.platform;
         const int mb = profile.memoryMB;
         why = std::string(devicePlatformLabel(platform)) + " with " + (mb > 0 ? std::to_string(mb) + " MB" : std::string("unknown memory")) +
@@ -69,15 +71,15 @@ namespace {
         switch (platform){
             case Platform::Android:
             case Platform::iOS:
-                if (mb <= 0) return DeviceTier::Medium;
-                if (mb < 3 * 1024) return DeviceTier::Low;
-                if (mb < 6 * 1024) return DeviceTier::Medium;
+                if (mb <= 0) return at.mobileUnknown;
+                if (mb < at.mobileLowMB) return DeviceTier::Low;
+                if (mb < at.mobileMediumMB) return DeviceTier::Medium;
                 return DeviceTier::High;
             case Platform::Web:
                 // navigator.deviceMemory (rounded, at most 8 GB; absent in Firefox and Safari)
-                return (mb > 0 && mb < 4 * 1024) ? DeviceTier::Low : DeviceTier::Medium;
+                return (mb > 0 && mb < at.webLowMB) ? DeviceTier::Low : DeviceTier::Medium;
             default:
-                return (profile.cores > 0 && profile.cores <= 2) ? DeviceTier::Medium : DeviceTier::High;
+                return (profile.cores > 0 && profile.cores <= at.desktopMediumCores) ? DeviceTier::Medium : DeviceTier::High;
         }
     }
 
@@ -108,7 +110,25 @@ namespace {
 
 // ---------------------------------------------------------------- detection
 
-DeviceDetection Device::detectTier(const DeviceSpecs& profile, const GpuTierDatabase& database){
+DeviceSpecs Device::specsOf(const std::string& gpuName, DeviceRulePlatform platform, int memoryMB, int cores){
+    DeviceSpecs specs;
+    specs.gpuName = gpuName;
+    switch (platform){
+        case DeviceRulePlatform::Android: specs.platform = (int)Platform::Android; break;
+        case DeviceRulePlatform::Apple: specs.platform = (int)Platform::iOS; break;
+        case DeviceRulePlatform::Web: specs.platform = (int)Platform::Web; break;
+        default: specs.platform = (int)Platform::Windows; break;
+    }
+    specs.memoryMB = memoryMB;
+    specs.cores = cores;
+    return specs;
+}
+
+const char* Device::databasePlatform(int platform){
+    return deviceDatabasePlatform((Platform)platform);
+}
+
+DeviceDetection Device::detectTier(const DeviceSpecs& profile, const GpuTierDatabase& database, const DeviceDetectionSettings& settings){
     DeviceDetection detection;
     detection.detected = true;
     detection.profile = profile;
@@ -119,14 +139,21 @@ DeviceDetection Device::detectTier(const DeviceSpecs& profile, const GpuTierData
     const GpuMatch match = database.match(query);
     detection.vendor = match.vendor;
     const std::string gpu = profile.gpuName.empty() ? std::string("No GPU name") : profile.gpuName;
-    if (match.matched){
+    const int own = settings.find(profile, query.platform, match.vendor);
+    if (own >= 0){
+        const DeviceTierRule& rule = settings.rules[(size_t)own];
+        detection.tier = rule.tier;
+        detection.kind = "project";
+        detection.rule = rule.describe();
+        detection.reason = gpu + ", project rule " + std::to_string(own + 1) + " (" + detection.rule + "), tier " + DeviceNames::tierLabel(rule.tier);
+    }else if (match.matched){
         detection.tier = match.tier;
         detection.kind = match.kind;
         detection.rule = match.rule;
         detection.reason = gpu + ", rule " + match.kind + " (" + match.rule + "), tier " + DeviceNames::tierLabel(match.tier);
     }else{
         std::string why;
-        detection.tier = deviceHeuristicTier(profile, why);
+        detection.tier = deviceHeuristicTier(profile, settings.thresholds, why);
         detection.kind = "heuristic";
         detection.rule = why;
         detection.reason = gpu + ", unknown GPU" + (match.vendor.empty() ? std::string() : " (" + match.vendor + ")") +
@@ -148,7 +175,7 @@ void Device::detect(){
     }
     if (profile.gpuName.empty())
         profile.gpuName = SystemRender::getDeviceName();
-    setDetection(detectTier(profile, GpuTierDatabase::builtIn()));
+    setDetection(detectTier(profile, GpuTierDatabase::builtIn(), deviceRunState().detectionSettings));
     const DeviceRunState& s = deviceRunState();
     const std::string forced = isTierForced() ? std::string("; not applied, the project forces ") + DeviceNames::tierLabel(getTier()) : std::string();
     Log::print("Device tier: %s (%s)%s", s.detection.reason.c_str(), profile.backend.c_str(),
@@ -164,8 +191,26 @@ const DeviceDetection& Device::getDetection(){
     return deviceRunState().detection;
 }
 
+void Device::applyDetectionSettings(const DeviceDetectionSettings& settings){
+    DeviceRunState& s = deviceRunState();
+    if (settings == s.detectionSettings)
+        return;
+    s.detectionSettings = settings;
+    std::string error;
+    for (size_t i = 0; i < settings.rules.size(); i++)
+        if (!settings.rules[i].validate(error))
+            Log::error("Device Detection: rule %d is skipped: %s", (int)i + 1, error.c_str());
+    if (!s.detection.detected)
+        return;
+    const std::string before = s.detection.reason;
+    setDetection(detectTier(s.detection.profile, GpuTierDatabase::builtIn(), settings));
+    if (s.detection.reason != before)
+        Log::print("Device tier: %s (Project Settings > Quality > Device Detection)", s.detection.reason.c_str());
+}
+
 void Device::configure(const DeviceSettings& settings){
     deviceRunState().configured = true;
+    applyDetectionSettings(settings.detection);
     QualityResolver::setSettings(settings);
     applyTier();
     if (isTierForced())
@@ -187,6 +232,7 @@ bool Device::isConfigured(){
 }
 
 void Device::setProjectSettings(const DeviceSettings& settings){
+    applyDetectionSettings(settings.detection);
     QualityResolver::setSettings(settings);
 }
 
@@ -247,6 +293,17 @@ void Device::resetTier(){
         const diag::journal::Field fields[] = {{"source", std::string_view("reset")}, {"tier", std::string_view(DeviceNames::tier(getTier()))}};
         diag::journal::logEngine("engine.tier", fields);
     }
+}
+
+void Device::setFixedResolution(int width, int height){
+    FixedResolution resolution = QualityResolver::getSettings().fixedResolution;
+    resolution.width = std::max(width, 0);
+    resolution.height = std::max(height, 0);
+    QualityResolver::setScriptResolution(resolution);
+}
+
+void Device::resetFixedResolution(){
+    QualityResolver::setScriptResolution(std::nullopt);
 }
 
 bool Device::isTierSet(){
@@ -324,6 +381,10 @@ const DeviceSimulation& Device::getSimulation(){
 }
 
 Platform Device::getQualityPlatform(){
+#if defined(JASPERENGINE_EDITOR) || defined(JASPERENGINE_QUALITY_TARGET)
+    if (const std::optional<Platform> target = QualityTargetScope::currentPlatform())
+        return *target;
+#endif
     const std::optional<Platform>& simulated = deviceRunState().simulation.platform;
     return simulated ? *simulated : Engine::getPlatform();
 }
@@ -349,6 +410,7 @@ void Device::resetSession(){
     s.response = ThermalState::Nominal;
     s.lowMemoryCount = 0;
     devicePendingLowMemory.store(0, std::memory_order_relaxed);
+    QualityResolver::setScriptResolution(std::nullopt);
     QualityResolver::resetResponse();
     QualityResolver::setThermalState(s.thermal);
     applyTier();

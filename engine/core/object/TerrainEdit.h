@@ -128,6 +128,7 @@ namespace jasperengine {
         void mark(terraincore::TexelRect rect, int width, int height);
         void clear();
         bool empty() const { return count == 0; }
+        size_t squares() const { return count; }
         // Rectangles of dirty squares, joined where they touch, unmarked: of at most `bytes` at
         // texelBytes a texel, and never fewer than one square
         std::vector<terraincore::TexelRect> take(size_t texelBytes, size_t bytes);
@@ -239,16 +240,18 @@ namespace jasperengine {
         terraincore::TexelRect preferredBlock(terraincore::MapId map) const override;
         bool sparse() const override;
         std::vector<terraincore::TexelRect> blocksOf(terraincore::MapId map, terraincore::TexelRect rect, bool makes) const override;
+        std::vector<terraincore::TexelRect> leftOutOf(terraincore::MapId map, terraincore::TexelRect rect) const override;
         std::unique_ptr<terraincore::TerrainLargeEdit> beginLarge(terraincore::MapId map, terraincore::TexelRect rect) override;
         std::unique_ptr<terraincore::TerrainStoreUndoHook> takeUndoHook() override;
         terraincore::TiledMapStore* tiled() override;
 
     private:
-        // Points the byte store at the component's current pixels; false when the map has none
-        bool sync(terraincore::MapId map) const;
         void afterWrite();
 
     protected:
+        // Points the byte store at the component's current pixels; false when the map has none
+        virtual bool sync(terraincore::MapId map) const;
+
         Scene* scene;
         Entity entity;
         TerrainComponent* terrainPtr;

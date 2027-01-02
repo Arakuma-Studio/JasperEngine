@@ -43,10 +43,11 @@ void MainThreadQueue::drain(){
         state.mainThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
     }
 
+    // most frames have none, and an empty deque can allocate
+    if (pending() == 0) return;
     std::deque<std::function<void()>> tasks;
     {
         std::lock_guard<std::mutex> lock(state.mutex);
-        if (state.tasks.empty()) return;
         tasks.swap(state.tasks);
     }
     const uint64_t epoch = state.epoch.load(std::memory_order_acquire);

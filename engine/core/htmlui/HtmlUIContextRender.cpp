@@ -14,6 +14,8 @@
 
 #include "Engine.h"
 #include "device/Device.h"
+#include "device/EqualDefaults.h"
+#include "device/PlatformDefaults.h"
 #include "Log.h"
 #include "render/FramebufferRender.h"
 #include "render/SystemRender.h"
@@ -64,6 +66,8 @@ int HtmlUIContext::getPreferredSampleCount(){
 }
 
 int HtmlUIContext::autoSampleCount(Platform platform){
+    if (PlatformDefaults::isEqual())
+        return equaldefaults::HTML_UI_SAMPLES;
     // phones and the web: one sample (SDF primitives and analytic clips antialias at any count,
     // and a 2.6 MP target is a quarter of the memory and bandwidth); desktop: 4
     switch (platform){
@@ -120,6 +124,7 @@ bool HtmlUIContext::render(const Rect& viewRect){
     if (lastRenderFrame == frame)
         return hasContent;
     lastRenderFrame = frame;
+    startDocumentsWaitSince = UIFirstDraw::NONE;
 
     if (!context){
         hasContent = false;
@@ -139,6 +144,9 @@ bool HtmlUIContext::render(const Rect& viewRect){
         hasContent = false;
         return false;
     }
+
+    if (sceneStarts)
+        noteStartDocuments();
 
     // view pixels per document pixel; glyphs rasterize at it, so text stays crisp on a scaled
     // canvas (a change regenerates the text): exactly with transform-aware text (S16 R14), else
@@ -185,7 +193,11 @@ bool HtmlUIContext::render(const Rect& viewRect){
     }
     Rml::RenderManager& renderManager = context->GetRenderManager();
     fontEngine.beginContextFrame(renderManager);
-    context->Render();
+    {
+        const SystemRender::FirstUIUploads firstUI(isFirstUI());
+        context->Render();
+    }
+    holdFirstDraws();
     const RmlFontEngine::FrameCounters text = fontEngine.takeContextFrame(renderManager);
     renderer->addTextStats(text.glyphsRasterized, text.textRegenerations, text.textEffectFallbacks, text.atlasEvictions);
     if (renderer->endFrame()){
@@ -218,8 +230,88 @@ void HtmlUIContext::composite(PipelineType colorPipeline, const Rml::Matrix4f& c
     renderer->drawComposite(layer->getColorTexture(), compositePipeline, clipFromQuad, msaaSamples);
 }
 
+void HtmlUIContext::setFirstDraws(uint64_t serial, bool starts, uint64_t waitSince, bool firstUI){
+    drawSerial = serial;
+    sceneStarts = starts;
+    componentsWaitSince = waitSince;
+    firstUIUploads = firstUI;
+}
+
+uint64_t HtmlUIContext::getStartDocumentsWaitSince() const{
+    return lastRenderFrame == SystemRender::getFrameCount() ? startDocumentsWaitSince : UIFirstDraw::NONE;
+}
+
+HtmlUIContext::FirstDraw& HtmlUIContext::firstDrawOf(Rml::Element* document){
+    for (FirstDraw& entry : firstDraws){
+        if (entry.document.get() == document)
+            return entry;
+    }
+    firstDraws.emplace_back();
+    firstDraws.back().document = document->GetObserverPtr();
+    return firstDraws.back();
+}
+
+void HtmlUIContext::noteStartDocuments(){
+    for (int i = 0; i < context->GetNumDocuments(); i++){
+        Rml::ElementDocument* document = context->GetDocument(i);
+        if (document && document->IsVisible())
+            firstDrawOf(document).state.start = true;
+    }
+}
+
+bool HtmlUIContext::isFirstUI() const{
+    return firstUIUploads && std::any_of(firstDraws.begin(), firstDraws.end(), [](const FirstDraw& entry){
+        return entry.document && entry.state.start && (!entry.state.drawn || !entry.images.empty()) && entry.document->IsVisible();
+    });
+}
+
+void HtmlUIContext::holdFirstDraws(){
+    firstDraws.erase(std::remove_if(firstDraws.begin(), firstDraws.end(), [](const FirstDraw& entry){ return !entry.document; }), firstDraws.end());
+
+    const std::vector<RmlRenderer::DocumentDrawing>& drawings = renderer->getDocumentDrawings();
+    // since which draw something the scene started with waits: its documents, then with its components
+    for (size_t i = 0; i < drawings.size(); i++){
+        FirstDraw& entry = firstDrawOf(drawings[i].document);
+        const std::vector<RmlRenderer::PendingDocumentImage>& pendingImages = renderer->getPendingDocumentImages();
+        if (entry.state.drawn){
+            // drawn while some were still decoding: what is left are those it still shows and lacks
+            entry.images.erase(std::remove_if(entry.images.begin(), entry.images.end(), [&](const auto& image){
+                return std::none_of(pendingImages.begin(), pendingImages.end(), [&](const RmlRenderer::PendingDocumentImage& pending){
+                    return pending.drawing == i && pending.image == image;
+                });
+            }), entry.images.end());
+            continue;
+        }
+        if (entry.state.serial == UIFirstDraw::NONE){
+            entry.state.serial = drawSerial;
+            for (const RmlRenderer::PendingDocumentImage& pending : pendingImages){
+                if (pending.drawing == i && std::find(entry.images.begin(), entry.images.end(), pending.image) == entry.images.end())
+                    entry.images.push_back(pending.image);
+            }
+        }
+        // (one that failed, or that the document does not show any more, waits for nothing)
+        entry.waits = std::any_of(entry.images.begin(), entry.images.end(), [](const auto& image){ return image->waitsForUpload(); });
+        if (entry.waits && entry.state.start)
+            startDocumentsWaitSince = std::min(startDocumentsWaitSince, entry.state.serial);
+    }
+    const uint64_t startWaitSince = std::min(startDocumentsWaitSince, componentsWaitSince);
+
+    for (size_t i = drawings.size(); i-- > 0;){
+        FirstDraw& entry = firstDrawOf(drawings[i].document);
+        if (entry.state.drawn)
+            continue;
+        if (entry.waits || (entry.state.start && startWaitSince <= entry.state.serial)){
+            renderer->dropDrawing(drawings[i].first, drawings[i].end);
+        }else{
+            entry.state.drawn = true;
+        }
+    }
+}
+
 void HtmlUIContext::releaseGpuResources(){
     hasContent = false;
+    // the documents' images go too: they show up again as the first time
+    firstDraws.clear();
     renderedOnce = false;
     lastRenderFrame = UINT64_MAX;
 

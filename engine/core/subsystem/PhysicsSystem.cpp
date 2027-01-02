@@ -30,6 +30,7 @@
 #include "subsystem/WaterSystem.h"
 #include "object/environment/Water.h"
 #include "util/Angle.h"
+#include "math/PortableMath.h"
 #include "component/CameraComponent.h"
 #include "component/SpriteComponent.h"
 #include "sprite/SpriteFrameGeometry.h"
@@ -88,6 +89,22 @@ namespace {
         const Vector3 scale = entityWorldScale(scene, entity);
         return Vector2(scale.x, scale.y);
     }
+
+    // A 2D body's angle from its Transform and back, as Quaternion::getRoll and fromAngle give them, but
+    // computed here: the C library's functions and arm64's fused multiply-adds end on other last digits,
+    // and a turned body would start elsewhere on each platform
+    float rollRadians(const Quaternion& q){
+        const float ty = 2.0f * q.y, tz = 2.0f * q.z;
+        const float roll = static_cast<float>(portablemath::atan2(ty * q.x + tz * q.w, 1.0f - (ty * q.y + tz * q.z)));
+        return Angle::defaultToRad(Angle::radToDefault(roll));
+    }
+
+    Quaternion rotationOfRoll(float radians){
+        const float half = 0.5f * Angle::defaultToRad(Angle::radToDefault(radians));
+        float sine, cosine;
+        portablemath::sincosToFloat(half, sine, cosine);
+        return Quaternion(cosine, 0.0f, 0.0f, sine);
+    }
 #endif
 
     // world pose of a transform the render pass has not updated yet, parents first
@@ -122,6 +139,17 @@ namespace {
             scene->getSystem<RenderSystem>()->updateTransform(transform, entity);
         }
         return moved;
+    }
+
+    // false while the matrices of a Transform are the last transform pass's: nothing moved it or an
+    // ancestor since, and composing them again gives the same. A mesh composed again counts as
+    // moved for the shadow cache and the baked light: a body at rest redrew its shadows every step.
+    bool isWorldPoseStale(Scene* scene, const Transform& transform){
+        const Transform* current = &transform;
+        while (current && !current->needUpdate){
+            current = current->parent != NULL_ENTITY ? scene->findComponent<Transform>(current->parent) : nullptr;
+        }
+        return current != nullptr;
     }
 
     // still the pose physics and the Transform last agreed on: not moved by a script, an
@@ -425,7 +453,6 @@ PhysicsSystem::PhysicsSystem(Scene* scene): SubSystem(scene){
     pairFilter3D->AddRef();
 
     // Shared across all scenes (created once); physics updates are sequential on the main thread.
-    temp_allocator = &JoltShapeBuilder::sharedPhysicsTempAllocator();
     job_system = &JoltShapeBuilder::sharedPhysicsJobSystem();
 
     contactRecorder3D = new ContactRecorder3D();
@@ -448,6 +475,8 @@ void PhysicsSystem::ensureWorld3D(){
         return;
     }
     world3DReady = true;
+    // shared as job_system is; 10 MB, so a process without 3D physics never makes it
+    temp_allocator = &JoltShapeBuilder::sharedPhysicsTempAllocator();
     const unsigned int cNumBodyMutexes = 0;
     world3D.Init(maxBodies3D, cNumBodyMutexes, maxBodyPairs3D, maxContactConstraints3D, *broad_phase_layer_interface, *object_vs_broadphase_layer_filter, *object_vs_object_layer_filter);
     world3D.SetGravity(JPH::Vec3(this->gravity3D.x, this->gravity3D.y, this->gravity3D.z));
@@ -548,7 +577,7 @@ PhysicsSystem::~PhysicsSystem(){
     delete contactRecorder3D;
     delete rawContacts3D;
 
-    // temp_allocator and job_system are process-shared singletons (see constructor); not owned here.
+    // temp_allocator and job_system are process-shared singletons (see constructor and ensureWorld3D); not owned here.
     delete broad_phase_layer_interface;
     delete object_vs_broadphase_layer_filter;
     delete object_vs_object_layer_filter;
@@ -985,7 +1014,7 @@ void PhysicsSystem::updateTransformFromRigidbody2D(Entity entity, Rigidbody2DCom
 
     // Box2D does not own Z, it is kept from the current world position
     Vector3 position(bTransform.p.x * pointsToMeterScale2D, bTransform.p.y * pointsToMeterScale2D, transform->worldPosition.z);
-    Quaternion rotation(Angle::radToDefault(b2Rot_GetAngle(bTransform.q)), Vector3(0, 0, 1));
+    Quaternion rotation = rotationOfRoll(b2Rot_GetAngle(bTransform.q));
 
     // the parts a following body is on its way to stay as the Transform has them
     setTransformWorldPose(scene, *transform, position, rotation, body.followingPosition, body.followingRotation);
@@ -1190,7 +1219,6 @@ void PhysicsSystem::updateRigidbody2DPosition(Signature signature, Entity entity
             float bAngle = b2Rot_GetAngle(bTransform.q);
 
             const b2Vec2 bWorldPosition = {transform.worldPosition.x / pointsToMeterScale2D, transform.worldPosition.y / pointsToMeterScale2D};
-            const float bWorldAngle = Angle::defaultToRad(transform.worldRotation.getRoll());
 
             // Each part (position, angle) the Transform moved since physics and it last agreed
             // moves the body by as much, from where the body really is: a drawn interpolated
@@ -1209,9 +1237,9 @@ void PhysicsSystem::updateRigidbody2DPosition(Signature signature, Entity entity
                 bNewPosition = bTransform.p + (bWorldPosition - bSyncedPosition);
             }
             if (absolute || (body.followingRotation && (!body.followReached || rotationMovedOn))){
-                bNewAngle = bWorldAngle;
+                bNewAngle = rollRadians(transform.worldRotation);
             }else if (rotationMovedOn){
-                bNewAngle = bAngle + b2UnwindAngle(bWorldAngle - Angle::defaultToRad(body.syncedRotation.getRoll()));
+                bNewAngle = bAngle + b2UnwindAngle(rollRadians(transform.worldRotation) - rollRadians(body.syncedRotation));
             }
 
             const bool positionMoved = bNewPosition != bTransform.p;
@@ -1302,7 +1330,7 @@ void PhysicsSystem::finishFollowing2D(Entity entity, Rigidbody2DComponent& body)
         bTransform.p = {transform->worldPosition.x / pointsToMeterScale2D, transform->worldPosition.y / pointsToMeterScale2D};
     }
     if (body.followingRotation){
-        bTransform.q = b2MakeRot(Angle::defaultToRad(transform->worldRotation.getRoll()));
+        bTransform.q = b2MakeRot(rollRadians(transform->worldRotation));
     }
     b2Body_SetTransform(body.body, bTransform.p, bTransform.q);
     body.followReached = true;
@@ -3523,7 +3551,7 @@ bool PhysicsSystem::loadRigidbody2D(Entity entity){
         // init()) finds it there
         if (Transform* transform = scene->findComponent<Transform>(entity)){
             bodyDef.position = {transform->worldPosition.x / pointsToMeterScale2D, transform->worldPosition.y / pointsToMeterScale2D};
-            bodyDef.rotation = b2MakeRot(Angle::defaultToRad(transform->worldRotation.getRoll()));
+            bodyDef.rotation = b2MakeRot(rollRadians(transform->worldRotation));
         }
 
         body.body = b2CreateBody(world2D, &bodyDef);
@@ -4730,10 +4758,8 @@ void PhysicsSystem::loadForScripts(){
         ModelComponent* model = scene->findComponent<ModelComponent>(entity);
         MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
         if (model && mesh && model->needUpdateModel){
-            const bool wasAsync = Engine::isAsyncLoading();
-            Engine::setAsyncLoading(false);
+            const Engine::LoadInCallScope inCall;
             scene->getSystem<MeshSystem>()->createOrUpdateModel(entity, *model, *mesh);
-            Engine::setAsyncLoading(wasAsync);
         }
     }
 #endif
@@ -5326,7 +5352,7 @@ bool PhysicsSystem::hasWrittenAncestor(Entity entity) const{
     }
     const Transform* transform = scene->findComponent<Transform>(entity);
     while (transform && transform->parent != NULL_ENTITY){
-        if (writtenThisPass.count(transform->parent)){
+        if (writtenThisPass.contains(transform->parent)){
             return true;
         }
         transform = scene->findComponent<Transform>(transform->parent);
@@ -5349,7 +5375,7 @@ void PhysicsSystem::refreshAncestors(Entity entity){
             break;
         }
         ancestorScratch.push_back(current);
-        if (writtenThisPass.count(current) > 0){
+        if (writtenThisPass.contains(current)){
             staleFrom = ancestorScratch.size() - 1;
         }
         current = ancestor->parent;
@@ -5361,7 +5387,10 @@ void PhysicsSystem::refreshAncestors(Entity entity){
     std::shared_ptr<RenderSystem> render = scene->getSystem<RenderSystem>();
     for (size_t i = staleFrom; i-- > 0;){
         const Entity ancestorEntity = ancestorScratch[i];
-        render->updateTransform(scene->getComponent<Transform>(ancestorEntity), ancestorEntity);
+        Transform& ancestor = scene->getComponent<Transform>(ancestorEntity);
+        if (isWorldPoseStale(scene, ancestor)){
+            render->updateTransform(ancestor, ancestorEntity);
+        }
         writtenThisPass.insert(ancestorEntity);
     }
 }
@@ -5372,7 +5401,9 @@ void PhysicsSystem::markWritten(Entity entity){
         return;
     }
     // its world matrix now, so the bodies below it are placed from it
-    scene->getSystem<RenderSystem>()->updateTransform(*transform, entity);
+    if (isWorldPoseStale(scene, *transform)){
+        scene->getSystem<RenderSystem>()->updateTransform(*transform, entity);
+    }
     writtenThisPass.insert(entity);
 }
 

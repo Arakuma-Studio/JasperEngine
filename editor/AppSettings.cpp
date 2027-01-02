@@ -171,6 +171,7 @@ std::string AppSettings::cjkFontLanguage = "auto";
 bool AppSettings::soundBrowserAutoplay = false;
 bool AppSettings::soundBrowserMatchLoudness = true;
 std::filesystem::path AppSettings::hubLastLocation;
+std::string AppSettings::shaderCostGpu;
 float AppSettings::uiScale = 1.0f;
 PanelVisibilitySettings AppSettings::panelVisibility;
 GameViewSettings AppSettings::gameViewSettings;
@@ -486,6 +487,7 @@ bool AppSettings::applySettings(const YAML::Node& node) {
             }
             if (editorNode["sound_browser_autoplay"]) soundBrowserAutoplay = editorNode["sound_browser_autoplay"].as<bool>();
             if (editorNode["sound_browser_match_loudness"]) soundBrowserMatchLoudness = editorNode["sound_browser_match_loudness"].as<bool>();
+            if (editorNode["shader_cost_gpu"] && editorNode["shader_cost_gpu"].IsScalar()) shaderCostGpu = editorNode["shader_cost_gpu"].as<std::string>();
             if (editorNode["hub_last_location"] && editorNode["hub_last_location"].IsScalar()) {
                 hubLastLocation = FileUtils::pathFromUtf8(editorNode["hub_last_location"].as<std::string>());
             }
@@ -557,6 +559,7 @@ bool AppSettings::applySettings(const YAML::Node& node) {
                 }
                 if (gameNode["device_overlay"]) gameViewSettings.deviceOverlay = gameNode["device_overlay"].as<bool>();
                 if (gameNode["safe_area_outline"]) gameViewSettings.safeAreaOutline = gameNode["safe_area_outline"].as<bool>();
+                if (gameNode["on_screen_keyboard"]) gameViewSettings.onScreenKeyboard = gameNode["on_screen_keyboard"].as<bool>();
                 if (const YAML::Node customNode = gameNode["custom_device"]; customNode && customNode.IsMap()) {
                     CustomDeviceSettings& custom = gameViewSettings.custom;
                     if (customNode["width"]) custom.width = customNode["width"].as<int>();
@@ -863,6 +866,7 @@ bool AppSettings::saveSettings() {
         editorNode["cjk_font_language"] = cjkFontLanguage;
         if (soundBrowserAutoplay) editorNode["sound_browser_autoplay"] = true;
         if (!soundBrowserMatchLoudness) editorNode["sound_browser_match_loudness"] = false;
+        if (!shaderCostGpu.empty()) editorNode["shader_cost_gpu"] = shaderCostGpu;
         if (!hubLastLocation.empty()) editorNode["hub_last_location"] = FileUtils::pathToGenericUtf8(hubLastLocation);
         YAML::Node autosaveNode;
         autosaveNode["enabled"] = autosaveEnabled;
@@ -919,6 +923,7 @@ bool AppSettings::saveSettings() {
         }
         if (!gameViewSettings.deviceOverlay) gameNode["device_overlay"] = false;
         if (gameViewSettings.safeAreaOutline) gameNode["safe_area_outline"] = true;
+        if (gameViewSettings.onScreenKeyboard) gameNode["on_screen_keyboard"] = true;
         if (gameViewSettings.custom != CustomDeviceSettings{}) {
             const CustomDeviceSettings& custom = gameViewSettings.custom;
             YAML::Node customNode;
@@ -1605,6 +1610,14 @@ bool AppSettings::getSoundBrowserMatchLoudness() {
 
 void AppSettings::setSoundBrowserMatchLoudness(bool matched) {
     soundBrowserMatchLoudness = matched;
+}
+
+const std::string& AppSettings::getShaderCostGpu() {
+    return shaderCostGpu;
+}
+
+void AppSettings::setShaderCostGpu(const std::string& core) {
+    shaderCostGpu = core;
 }
 
 bool AppSettings::getProjectHubAlways() {

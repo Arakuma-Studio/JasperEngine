@@ -9,6 +9,7 @@
 #include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
 #include "jobs/Primitives.h"
+#include "save/SaveFormat.h"
 #include "save/SaveGameStore.h"
 
 #include "LogCapture.h"
@@ -26,6 +27,9 @@
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
+#include <fstream>
+#include <iterator>
+#include <sstream>
 #include <vector>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -40,6 +44,8 @@ using jasperengine::test::LogCapture;
 using jasperengine::test::TestTempDir;
 namespace fs = std::filesystem;
 
+// The app is paused while a worker is stuck with slot1: the pause waits its 2 s, then still writes the other
+// slots, as no frame comes and the system may end the app
 TEST(SaveGameStoreSlow, FlushPastTheLimitLogsAbandoned){
     TestTempDir dir("savegame-slow");
     savegame::SaveGameStore& store = savegame::SaveGameStore::instance();
@@ -58,7 +64,7 @@ TEST(SaveGameStoreSlow, FlushPastTheLimitLogsAbandoned){
         }
     } cleanup{store, *release};
     io::setAtomicFileFaultInjector([entered, release](std::string_view step, const fs::path& path) -> std::error_code {
-        if (step == "write" && path.string().find(".jsave") != std::string::npos){
+        if (step == "write" && path.string().find("slot1.") != std::string::npos){
             entered->set();
             release->wait();
         }
@@ -69,6 +75,8 @@ TEST(SaveGameStoreSlow, FlushPastTheLimitLogsAbandoned){
     ASSERT_TRUE(savegame::fromJson(nlohmann::json::parse(R"({"a":1})"), payload, error));
     ASSERT_TRUE(store.write("slot1", "main", payload, savegame::WriteOptions(), nullptr).ok());
     ASSERT_TRUE(entered->waitFor(10000.0)) << "the worker started the write";
+    for (const char* slot : {"slot2", "slot3"})
+        ASSERT_TRUE(store.write(slot, "main", payload, savegame::WriteOptions(), nullptr).ok());
 
     LogCapture log;
     const auto started = std::chrono::steady_clock::now();
@@ -80,6 +88,8 @@ TEST(SaveGameStoreSlow, FlushPastTheLimitLogsAbandoned){
     Engine::systemFocus(true);
     EXPECT_EQ(log.count(D_LOG_WARN, "SaveGame: \"slot1\" was not written before the app paused (2 s)"), 1u);
     EXPECT_GE(waited, 1.9);
+    EXPECT_TRUE(fs::exists(dir.path() / "saves" / "slot2.g1.jsave"));
+    EXPECT_TRUE(fs::exists(dir.path() / "saves" / "slot3.g1.jsave"));
 
     release->set();
     EXPECT_TRUE(store.flush("slot1").ok());
@@ -108,6 +118,26 @@ namespace {
         return result;
     }
 
+    // Why the writer is not stopped at its cut, and the files it left
+    std::string endedEarly(int status, const fs::path& saves){
+        std::ostringstream text;
+        if (WIFEXITED(status)) text << "it exited with " << WEXITSTATUS(status) << " (its reason is on stderr)";
+        else if (WIFSIGNALED(status)) text << "signal " << WTERMSIG(status) << " ended it";
+        else text << "wait status " << status;
+        text << "; " << saves.string() << " holds:";
+        std::error_code ec;
+        for (const fs::directory_entry& entry : fs::directory_iterator(saves, ec)){
+            std::ifstream stream(entry.path(), std::ios::binary);
+            const std::string bytes{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+            savegame::SaveFile file;
+            savegame::SaveError error;
+            text << "\n  " << entry.path().filename().string() << ", " << bytes.size() << " bytes, "
+                 << (savegame::parseSaveFile(bytes, file, error) ? "whole" : error.message);
+        }
+        if (ec) text << " nothing readable (" << ec.message() << ")";
+        return text.str();
+    }
+
 }
 
 TEST(SaveGameKillSlow, KillDuringWritesLeavesAReadableSlot){
@@ -125,7 +155,7 @@ TEST(SaveGameKillSlow, KillDuringWritesLeavesAReadableSlot){
         ASSERT_GT(pid, 0);
         int status = 0;
         ASSERT_EQ(waitForSaveLoop(pid, status, WUNTRACED), pid);
-        ASSERT_TRUE(WIFSTOPPED(status)) << "the writer exited before reaching " << cut;
+        ASSERT_TRUE(WIFSTOPPED(status)) << "the writer ended before reaching " << cut << ": " << endedEarly(status, saves);
         EXPECT_EQ(WSTOPSIG(status), SIGSTOP);
         ASSERT_EQ(::kill(pid, SIGKILL), 0);
         ASSERT_EQ(waitForSaveLoop(pid, status, 0), pid);

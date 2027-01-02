@@ -223,9 +223,9 @@ TEST(CompatAnchor, ResolveHrefs){
 
 TEST_F(CompatElementTest, AnchorsNavigateAndScroll){
     ASSERT_NE(show("<a id='doc' href='other.html#part'>doc</a><a id='ext' href='https://example.com/'>ext</a>"
-                   "<a id='jump' href='#far'>jump</a><a id='none'>no href</a>"
-                   "<div style='height: 2000px;'/><div id='far' style='height: 20px;'>far</div>",
-                   std::string(kControls) + "body { overflow-y: auto; } scrollbarvertical { width: 10px; } sliderbar { height: 20px; }"), nullptr);
+                   "<a id='jump' href='#far'>jump</a><a id='none'>no href</a><a id='up' href='#top' style='position: fixed;'>up</a>"
+                   "<div style='height: 2000px; width: 3000px;'/><div id='far' style='height: 20px;'>far</div>",
+                   std::string(kControls) + "body { overflow: auto; } scrollbarvertical { width: 10px; } sliderbar { height: 20px; }"), nullptr);
     Recorder& navigations = recorder();
     listen(document, "htmlnavigate", navigations);
 
@@ -251,6 +251,15 @@ TEST_F(CompatElementTest, AnchorsNavigateAndScroll){
     frame();
     EXPECT_GT(document->GetScrollTop(), 1000.0f);
     EXPECT_EQ(navigations.events.size(), 2u);
+
+    // back to the top: one scroll event for both axes
+    document->SetScrollLeft(50.0f);
+    Recorder& scrolls = recorder();
+    listen(document, "scroll", scrolls);
+    click(byId("up"));
+    EXPECT_FLOAT_EQ(document->GetScrollTop(), 0.0f);
+    EXPECT_FLOAT_EQ(document->GetScrollLeft(), 0.0f);
+    EXPECT_EQ(scrolls.events.size(), 1u);
 
     // Enter on a focused link; a prevented click does not navigate
     ASSERT_TRUE(byId("doc")->Focus(true));

@@ -70,6 +70,11 @@ namespace jasperengine::editor{
                                                   const std::set<ShaderKey>& exclusions,
                                                   std::set<std::string>* deadForks = nullptr, std::set<ShaderKey>* onlyPlayed = nullptr) const;
 
+        // Runs `work` with the settings of a build that decide its variants (Shadow, Terrain and Device Tiers,
+        // Light Mode, mobile material effects) in the project's place: a Build Profile's snapshot has its own. Main thread,
+        // whose next frame sees the project's again
+        void withSettingsOf(const Project& build, const std::function<void()>& work);
+
         // The standalone build reads shaders from the editor cache (JASPERENGINE_SHADER_PATH)
         // and cannot compile, so a variant the editor never draws with is missing there. The
         // keys are read from the scenes (main thread), the build runs anywhere. The same list as
@@ -95,6 +100,8 @@ namespace jasperengine::editor{
         // platform's tier (Quality Auto): its build carries the High filters for every backend.
         // During an export, once the scenes have been loaded (Exporter::resolveShaderKeys)
         bool buildAsksForHighShadows() const;
+        // every shadow quality the build's scenes and scripts can set (a bit per ShadowQuality)
+        uint32_t buildShadowQualities() const;
         // a project script sets the scene's post-processing (both states of its colour variant bit ship)
         bool scriptsSetPostProcessing() const;
         // the PostProcessingSettings switches project scripts name (ShaderVariantCollector::

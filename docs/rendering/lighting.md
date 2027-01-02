@@ -25,8 +25,8 @@ are opt-in or follow the device tier. Each costs nothing while off.
   camera win). Directional lights and lights of unlimited range are in every tile. Each pixel
   lights itself with its tile's lights, so a light never pops as objects pick other lights.
 - **Automatic** (default) is Tiled on the Medium tier and above and Per Object on Low. The tier is
-  the platform's until the device tiers (S56) resolve the device's: desktop High, web Medium,
-  Android and iOS Low.
+  the platform's until the device tiers (S56) resolve the device's: Medium everywhere in a new
+  project; desktop High, web Medium, Android and iOS Low with Platform Defaults per platform.
 - A scene whose lights are all directional keeps Per Object (no texture, no job): the tiles would
   hold the same lights.
 - A scene with no more lights reaching an object than its cap lights it identically in both modes:
@@ -168,8 +168,9 @@ JCGT 2013), so layered glass, foliage cards and hair look the same whatever thei
   materials, materials with an extra pass, terrains and forks. The built-in Lit and the library
   shaders get the variant (`USE_OIT`: the compiler wraps their `main` and accumulates their
   `g_finalColor`, `includes/oit.glsl`).
-- A device without renderable and blendable half-float targets (`sg_query_pixelformat`; with MSAA,
-  multisampled ones too) draws the camera Sorted and warns once.
+- A device without renderable and blendable half-float targets (`sg_query_pixelformat`) draws the
+  camera Sorted and warns once. One that has them but not multisampled draws the scene without MSAA,
+  so that the order stays right, and the log says so.
 
 ## Hair shading model
 

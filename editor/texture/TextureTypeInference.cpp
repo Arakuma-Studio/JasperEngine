@@ -202,6 +202,7 @@ const char* TextureTypeInference::slotName(TextureSlot slot){
         case TextureSlot::Lookup: return "lookup";
         case TextureSlot::CubeFace: return "cube face";
         case TextureSlot::FileValues: return "file values";
+        case TextureSlot::Bordered: return "bordered";
         case TextureSlot::Color: default: return "colour";
     }
 }
@@ -271,10 +272,12 @@ std::vector<TextureSlot> TextureTypeInference::classify(const DepEdge& edge, con
     }else if (parts.component == "TerrainComponent" && (parts.field == "heightMap" || parts.field == "holeMap" || endsWith(parts.field, "densityMap"))){
         slots.push_back(TextureSlot::LinearData);
         slots.push_back(TextureSlot::CpuReadable);
+        slots.push_back(TextureSlot::Bordered);
     }else if (parts.component == "TerrainComponent" && parts.field.rfind("blendMap", 0) == 0){
         // splat weights: data, filtered per channel; a terrain a game paints reads them on the CPU
         // (T1 R77, R85)
         slots.push_back(TextureSlot::LinearData);
+        slots.push_back(TextureSlot::Bordered);
         if (parts.hasEntity && context.componentsOf && context.componentsOf(edge, parts.entity).count(TextureTypeInference::TERRAIN_RUNTIME_EDITS_MARK))
             slots.push_back(TextureSlot::CpuReadable);
     }else if (parts.component == "LightComponent" && parts.field == "spotMask"){
@@ -358,6 +361,7 @@ TextureInference TextureTypeInference::fromUses(const std::vector<TextureReferen
                     out.cpuCopyReason = "face of the six-file cube " + use.where;
                 }
                 break;
+            case TextureSlot::Bordered: out.clampEdges = true; break;
             case TextureSlot::Color: default: break;
         }
     }

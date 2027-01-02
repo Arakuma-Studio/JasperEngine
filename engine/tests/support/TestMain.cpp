@@ -7,10 +7,12 @@
 // and run under Xvfb (tools/build.sh unit-tests, htmlui-tests).
 
 #include "CrashStack.h"
+#include "Engine.h"
 #include "GpuEnvironment.h"
 #include "HeapTrimWait.h"
 #include "LogCapture.h"
 #include "LuaStackCheck.h"
+#include "MainQueueCheck.h"
 #include "PhysicsJobsWait.h"
 #include "PoolLeftovers.h"
 #include "TestPaths.h"
@@ -42,6 +44,19 @@ namespace {
         void OnTestStart(const ::testing::TestInfo&) override{
             jasperengine::test::LogCapture::markTestStart();
             jasperengine::test::TestSystem::get().clearLogs();
+        }
+    };
+
+    // Each test starts in a game that has the focus, as the platforms give it back: a pause or a focus loss
+    // takes the window's focus and the game's, and no resume returns them
+    class FocusReset : public ::testing::EmptyTestEventListener {
+    public:
+        void OnTestStart(const ::testing::TestInfo&) override{
+            using jasperengine::Engine;
+            if (!Engine::isWindowFocused())
+                Engine::systemFocusChanged(true);
+            if (!Engine::isFocused())
+                Engine::systemFocus(true);
         }
     };
 
@@ -107,8 +122,10 @@ int main(int argc, char** argv){
     ::testing::AddGlobalTestEnvironment(new jasperengine::test::GpuTestEnvironment());
     ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::CrashStackTestName());
     ::testing::UnitTest::GetInstance()->listeners().Append(new LogMarker());
+    ::testing::UnitTest::GetInstance()->listeners().Append(new FocusReset());
     ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::PoolLeftoversCheck());
     ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::LuaStackCheck());
+    ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::MainQueueCheck());
     ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::PhysicsJobsWait());
     ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::HeapTrimWait());
     ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::GpuViewReset());

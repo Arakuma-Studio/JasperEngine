@@ -696,7 +696,7 @@ void NativeEngine::updateDeviceSignals(){
     }
     if (mJniData.platformAudioFocus) {
         const int focus = env->GetStaticIntField(mJniData.platformClsRef, mJniData.platformAudioFocus);
-        jasperengine::AudioSystem::setFocus((jasperengine::AudioFocus)std::clamp(focus, 0, (int)jasperengine::AudioFocus::Lost));
+        jasperengine::AudioSystem::setFocus((jasperengine::AudioFocus)std::clamp(focus, 0, (int)jasperengine::AudioFocus::Refused));
     }
 }
 
@@ -788,6 +788,12 @@ void NativeEngine::updateSafeArea(){
     const jasperengine::EdgeInsets insets(edge(cutout.left, bars.left, offsets[0]), edge(cutout.top, bars.top, offsets[1]),
                                           edge(cutout.right, bars.right, offsets[2]), edge(cutout.bottom, bars.bottom, offsets[3]));
     jasperengine::Screen::setPlatformSafeArea(insets, cutouts);
+
+    // the on-screen keyboard covers the window's bottom; the game's view may end above it
+    const int keyboard = (env && mJniData.platformClsRef && mJniData.platformKeyboardHeight)
+        ? env->GetStaticIntField(mJniData.platformClsRef, mJniData.platformKeyboardHeight) - offsets[3] : 0;
+    const int covered = std::min(std::max(keyboard, 0), mSurfHeight);
+    jasperengine::Screen::setPlatformKeyboardArea(jasperengine::Rect(0.0f, (float)(mSurfHeight - covered), (float)mSurfWidth, (float)covered));
 }
 
 void NativeEngine::showSoftInput(const std::wstring& text, const jasperengine::TextEntryTraits& traits){
@@ -1056,6 +1062,11 @@ void NativeEngine::setupPlatformJNI(JNIEnv* env){
         env->ExceptionClear();
         mJniData.platformSafeAreaInfo = NULL;
     }
+    mJniData.platformKeyboardHeight = env->GetStaticFieldID(mJniData.platformClsRef, "keyboardHeight", "I");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        mJniData.platformKeyboardHeight = NULL;
+    }
     mJniData.platformRequestAudioFocus = withActivity("requestAudioFocus", "I)V");
     mJniData.platformAudioFocus = env->GetStaticFieldID(mJniData.platformClsRef, "audioFocus", "I");
     if (env->ExceptionCheck()) {
@@ -1174,6 +1185,9 @@ bool NativeEngine::initSurface() {
     EGLint stencilSize = 0;
     eglGetConfigAttrib(mEglDisplay, mEglConfig, EGL_STENCIL_SIZE, &stencilSize);
     jasperengine::SystemRender::setSwapchainStencil(stencilSize > 0);
+    EGLint depthSize = 0;
+    if (eglGetConfigAttrib(mEglDisplay, mEglConfig, EGL_DEPTH_SIZE, &depthSize))
+        jasperengine::SystemRender::setSwapchainDepthBits(depthSize);
 
     // create EGL surface
     mEglSurface = eglCreateWindowSurface(mEglDisplay, mEglConfig, mApp->window, NULL);

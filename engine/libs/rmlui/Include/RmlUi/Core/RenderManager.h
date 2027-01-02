@@ -9,6 +9,7 @@
 namespace Rml {
 
 class Element;
+class ElementDocument;
 class Geometry;
 class CompiledFilter;
 class CompiledShader;
@@ -106,6 +107,10 @@ public:
 	CompiledFilter CompileFilter(const String& name, const Dictionary& parameters);
 	CompiledShader CompileShader(const String& name, const Dictionary& parameters);
 
+	/// Fork (UB-1): RenderInterface::BeginDocument and EndDocument.
+	void BeginDocument(ElementDocument* document);
+	void EndDocument(ElementDocument* document);
+
 	/// A layer covering the region of the top layer (Fork, P7-F2: GetLayerRegion).
 	LayerHandle PushLayer();
 	/// Fork (P7-F2): a layer covering 'region' (window coordinates), which may extend beyond the viewport
@@ -200,6 +205,8 @@ public:
 	/// render interface, which may go then, and stays as a shell that draws nothing until its last resource is released:
 	/// they are released into it, not into freed memory or into the next render manager at its address.
 	static int GetNumOutlived();
+	/// Those of the whole run, also the ones that are gone since.
+	static int GetTotalOutlived();
 
 private:
 	void ApplyClipMask(const ClipMaskGeometryList& clip_elements);

@@ -33,7 +33,7 @@ shows upright; a custom shader that takes `v_uv1.y` as "up" uses `1.0 - v_uv1.y`
 | `inspect_models` | each model's triangles, vertices, memory, download, LODs, cook status and issues, from its glTF header and cook record (no model is loaded); with `paths` and `settings`, a dry run |
 | `set_model_import_settings` | a partial update of models' import settings: one undo step, then a cook job |
 | `reimport_models` | cooks models again and returns `inspect_models`' records |
-| `check_render_budgets` | does a scene fit a platform's `quality.render_budgets`; which models do not |
+| `check_render_budgets` | does a scene fit a platform's `quality.render_budgets` and, for phones, the shader cycle limits; which models and shaders do not |
 
 ### The loop
 
@@ -142,7 +142,16 @@ its models for that platform. `draw_calls` counts the draws GPU Instancing merge
 and material, as the editor has loaded them) once; `draw_calls_without_instancing` counts every
 submesh. A mobile or web project with no budget of its own is held to a default one, 300,000
 triangles and 150 draw calls (`budget_source: "default"`); no desktop budget is an error, never a
-pass. `get_render_stats` with `samples` reads draws over several frames (min, average, max): one
+pass.
+
+For `mobile` and `web` it also checks the cycle limits of the target GPUs: `max_shader_cycles` (any one
+fragment shader, per pixel) and `max_frame_cycles` (the Game camera's frame, per screen pixel), set per
+GPU in `quality.shader_cost.gpus`. `shader_cost.status` is `within`, `over`, `cannot_be_checked` or
+`skipped` (no limit set). `cannot_be_checked` is an error, never a pass: Arm's Mali Offline Compiler is
+missing, or no frame could be counted. `incomplete` names what the number leaves out: report it. An
+offender names its `shader`, `drawn_by` and the `analyze_shader` call that says what to change.
+
+`get_render_stats` with `samples` reads draws over several frames (min, average, max): one
 frame swings after a camera move.
 
 ### Read/Write

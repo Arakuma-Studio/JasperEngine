@@ -21,6 +21,7 @@
 #include "cook/JPakWriter.h"
 #include "bundle/ContentProtection.h"
 #include "io/JPak.h"
+#include "pool/ShaderPool.h"
 #include "render/shadow/ShadowTiers.h"
 #include "io/AtomicFile.h"
 #include "platform/AndroidPackager.h"
@@ -36,7 +37,9 @@
 #include "publish/Notices.h"
 #include "publish/PayloadValidator.h"
 #include "serialization/CookedScene.h"
+#include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
+#include "subsystem/RenderSystem.h"
 #include "util/FileUtils.h"
 #include "util/ApplePrivacy.h"
 #include "util/NativePlugins.h"
@@ -167,7 +170,7 @@ namespace {
 
 }
 
-editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, const ExportConfig& cfg, const PlayerInfo* playerInfo) {
+editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, const ExportConfig& cfg, const PlayerInfo* playerInfo, const Project* settings) {
     BuildMethodChoice choice;
     const std::string appName = proj->getName().empty() ? "jasperengine-project" : toIdentifier(proj->getName());
     // (a) C++ scripts: what a script directory compiles (Generator::writeSourceFiles)
@@ -213,7 +216,7 @@ editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, con
         choice.reasons.push_back("player " + playerInfo->id + " holds fixed array capacities (built before " +
                                  "they were removed): use a player of this editor's version");
     // (d) native plugins and settings the player cannot carry (NativeNeeds: the rest is carried)
-    const NativeNeeds native = nativeNeedsFor(*proj, cfg.platform, playerInfo);
+    const NativeNeeds native = nativeNeedsFor(settings ? *settings : *proj, cfg.platform, playerInfo);
     choice.reasons.insert(choice.reasons.end(), native.compileReasons.begin(), native.compileReasons.end());
     choice.carried = native.carried;
     choice.nativeWarnings = native.mockWarnings;
@@ -318,7 +321,6 @@ void editor::Exporter::runPlayerBuild() {
     for (const BuildWarning& warning : profileWarnings) warn(warning.code, warning.message);
     // content-bundles R50: decided again for each build (prepareProtection)
     protection.reset();
-    if (project) config.developmentBuild = config.developmentBuild || settings->settings().isDevelopmentBuild();
     const std::string backend = normalizeBackend(config.graphicBackend);
     const std::vector<std::string> backends = platformBackends(config.platform);
     if (!config.graphicBackend.empty() && (backend.empty() || std::find(backends.begin(), backends.end(), backend) == backends.end())) {
@@ -336,7 +338,7 @@ void editor::Exporter::runPlayerBuild() {
     }
 
     resolvePlayer();
-    BuildMethodChoice choice = chooseBuildMethod(project, config, player.get());
+    BuildMethodChoice choice = chooseBuildMethod(project, config, player.get(), settings);
     // Auto without the player runtime: a build this computer can compile is made from source
     // (an engine checkout, or a release editor before its runtimes are downloaded), else the
     // missing runtime is the error below
@@ -390,10 +392,12 @@ void editor::Exporter::runPlayerBuild() {
             const std::string toolchain = Generator::checkBuildTools();
             if (!toolchain.empty()) {
                 setError("needs a C++ toolchain (" + choice.reasons.front() + "): " + toolchain);
+                toolsFailed();
                 return;
             }
         } else if (!detectEmsdk(config.emsdkPath).found) {
             setError("needs a C++ toolchain (" + choice.reasons.front() + "): the web build of native code needs emsdk (EMSDK or emcc on PATH)");
+            toolsFailed();
             return;
         }
         config.mode = config.platform == BuildPlatform::Web ? ExportMode::Web : ExportMode::Desktop;
@@ -429,12 +433,14 @@ void editor::Exporter::runPlayerBuild() {
         stagingDir = config.destinationDir;
         // the executable shipped stripped; its symbols (the build tree's symbols/) kept per build
         const fs::path executable = config.destinationDir / (getAppName() + (config.platform == BuildPlatform::Windows ? ".exe" : ""));
-        if (config.mode == ExportMode::Desktop && !keepBuildSymbols(executable)) return;
+        if (config.mode == ExportMode::Desktop && !keepBuildSymbols(executable)) { toolsFailed(); return; }
         if (config.mode == ExportMode::Desktop &&
             !checkReleaseSymbols(releaseBinariesUnder(config.destinationDir), true,
                                  "the link did not split its symbols off into .jasperengine/symbols (JASPERENGINE_SPLIT_SYMBOLS needs objcopy and "
-                                 "strip: install binutils, or use the pinned Linux toolchain), or make a Development Build"))
+                                 "strip: install binutils, or use the pinned Linux toolchain), or make a Development Build")) {
+            toolsFailed();
             return;
+        }
         // (a web build's protected content was packed before its link, into the preloaded data)
         if (protection && config.mode == ExportMode::Web) {
             std::lock_guard<std::mutex> lock(progressMutex);
@@ -466,6 +472,7 @@ void editor::Exporter::runPlayerBuild() {
         else if (config.platform == hostBuildPlatform() && config.method == BuildMethod::Auto)
             error += "; or install a C++ toolchain to compile it (" + Generator::checkBuildTools() + ")";
         setError(error);
+        toolsFailed();
         return;
     }
     if (!runPrebuilt()) {
@@ -762,8 +769,8 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     if (!loadAndCookAllScenes()) return false;
     if (!checkMissingAssets()) return false;
     // (the list first: what it cannot be sure of needs a player with the shader compiler)
-    resolveShaderKeys();
-    if (selectPlayer && !selectPlayerVariant()) return false;
+    if (!resolveShaders()) return false;
+    if (selectPlayer && !selectPlayerVariant()) return toolsFailed();
     reportUnshippedShaders();
     if (cancelled()) return false;
     if (!planAssetStripping()) return false;
@@ -781,6 +788,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     if (!cookModels()) return false;
     if (cancelled()) return false;
     if (!copyAssets()) return false;
+    warnTexturesOverDeviceLimit();
     if (!writeVisualEffects()) return false;
     if (!writeTitleArtRuntime()) return false;
     if (!writeAudioImports()) return false;
@@ -790,7 +798,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     if (!writeDataAssetIndex()) return false;
     if (!copyCustomShaderSources()) return false;
     if (cancelled()) return false;
-    if (!buildAndSaveShaders()) return false;
+    if (!buildAndSaveShaders()) return toolsFailed();
     if (!writeEffectLicense()) return false;
     if (cancelled()) return false;
 
@@ -835,14 +843,17 @@ bool editor::Exporter::cookScenes() {
     if (project && !bundleOnly) {
         std::string warning;
         // under assets/: a player reads asset://tests/ on every platform (from the content pack too)
-        const bool includeTests = project->settings().isIncludeTests() || gametests::includeTestsForced();
-        if (!gametests::exportTests(project->getProjectPath(), config.developmentBuild, includeTests, contentDir / "assets", warning, error)) {
+        if (!gametests::exportTests(project->getProjectPath(), config.developmentBuild, includesTests(), contentDir / "assets", warning, error)) {
             setError(error);
             return false;
         }
         if (!warning.empty()) warn("W-TESTS", warning);
     }
     return true;
+}
+
+bool editor::Exporter::includesTests() const {
+    return settings->settings().isIncludeTests() || gametests::includeTestsForced();
 }
 
 uint32_t editor::Exporter::profileStartScene() const {
@@ -876,10 +887,12 @@ bool editor::Exporter::writeGameConfig() {
     player::PlayerConfig game;
     fillGameConfig(game);
     // the project icon, at the content root: the window and taskbar icon of every platform
+    const fs::path icon = settings->settings().getWindowIcon();
     if (!game.icon.empty()) {
-        fs::path icon = settings->settings().getWindowIcon();
-        if (icon.is_relative()) icon = project->getProjectPath() / icon;
-        if (!copyOrFail(icon, contentDir / "icon.png")) return false;
+        if (!writeOrFail(contentDir / game.icon, windowIconPng())) return false;
+    } else if (!icon.empty()) {
+        warn("W-ICON", "The Default Icon " + FileUtils::pathToGenericUtf8(icon) + " is not an image the build can read: the game shows the "
+                       "engine's icon. Choose a PNG in Project Settings > Player.");
     }
     std::string error;
     if (!writeText(contentDir / "game.json", game.toJson().dump(2) + "\n", error)) {
@@ -911,6 +924,12 @@ void editor::Exporter::fillGameConfig(player::PlayerConfig& game) {
     // to the assets directory, as the editor finds it too (ProjectShaders::findShaderFile), is read below it
     const std::string assetsDir = project->getAssetRoots().assetsDir;
     if (ShaderVariantCompiler::isSafeRelativePath(assetsDir)) game.shaderForkAssetsDir = assetsDir;
+    // the forks whose vertices are the engine's: the game has none of the includes that tell
+    for (ShaderKey key : config.selectedShaderKeys) {
+        const std::string fork = ShaderReference::getBase(ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key)));
+        if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || fork.empty() || ShaderReference::isLibrary(fork) || ShaderReference::isBuiltin(fork)) continue;
+        if (const ForkVertexStage stage = RenderSystem::getVertexStage(fork); stage.engine) game.engineVertexForks[fork] = stage;
+    }
     // R17: the profile and its Scripting Define Symbols (absent without one)
     if (buildProfile) {
         game.buildProfile = buildProfile->name;
@@ -918,10 +937,7 @@ void editor::Exporter::fillGameConfig(player::PlayerConfig& game) {
     }
 
     // the project icon, which writeGameConfig copies to the content root
-    fs::path icon = settings->settings().getWindowIcon();
-    if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
-    std::error_code ec;
-    if (!icon.empty() && fs::is_regular_file(icon, ec) && icon.extension() == ".png") game.icon = "icon.png";
+    if (!windowIconPng().empty()) game.icon = "icon.png";
 }
 
 bool editor::Exporter::stagePlayer() {
@@ -1540,8 +1556,8 @@ bool editor::Exporter::finalizeWeb() {
         }
     }
     // a development page reports its log to the editor that serves it (R11); a release page carries no reporter
-    const std::string headInclude = config.developmentBuild || config.buildType == "Debug" ? web.headInclude + "\n" + platform::webDevelopmentReporter()
-                                                                                         : web.headInclude;
+    const std::string headInclude = webSettingsScript(web) + web.headInclude +
+                                    (config.developmentBuild || config.buildType == "Debug" ? "\n" + platform::webDevelopmentReporter() : std::string());
     page = composeWebPage(page, settings->settings().getApplicationName(web.applicationName), headInclude, web.resizeCanvasToWindow,
                           web.hideEmscriptenUI, true,
                           settings->settings().getCanvasWidth(), settings->settings().getCanvasHeight(), threads, webNativeScripts(web.scriptUrls, nativeFiles),
@@ -1624,7 +1640,7 @@ bool editor::Exporter::finalizeAndroid() {
     // folder (cookContent copied it there)
     const fs::path exportRoot = getExportProjectRoot();
     std::string undeclaredInternet;
-    package.permissions = androidManifestPermissions(*project, android, package.debug, exportRoot,
+    package.permissions = androidManifestPermissions(*project, *settings, package.debug, exportRoot,
                                                      {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"}, true, &undeclaredInternet);
     if (!undeclaredInternet.empty()) warn("W-ANDROID-INTERNET", undeclaredInternet);
     package.keystore = android.keystorePath.empty() || android.keystorePath.is_absolute() ? android.keystorePath

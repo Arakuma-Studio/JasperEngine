@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "PlayChangeReview.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 
 #include "Project.h"
 #include "command/CommandGroup.h"
@@ -120,16 +120,8 @@ void editor::KeepContext::addComponentValues(Entity entity, ComponentType type, 
     if (!scene->isEntityCreated(entity) || !scene->getSignature(entity).test(Catalog::getComponentId(scene, type))){
         return;
     }
-    auto clip = std::make_shared<ComponentClip>();
-    clip->project = EntityClipboard::projectKey(project);
-    clip->sceneId = sceneId;
-    clip->type = type;
-    clip->entity = entity;
-    clip->value = EntityClipboard::encodeComponent(scene, entity, type);
     // its references to the scene's GameObjects stay (they are there after Stop too)
-    for (Entity other : sceneProject->entities){
-        if (scene->isEntityCreated(other)) clip->externalNames[other] = scene->getEntityName(other);
-    }
+    auto clip = EntityClipboard::valuesClip(project, sceneId, entity, type, EntityClipboard::encodeComponent(scene, entity, type));
 
     KeepRow row;
     row.kind = added ? KeepRow::Kind::AddComponent : KeepRow::Kind::Component;
@@ -186,9 +178,7 @@ void editor::KeepContext::addCreated(Entity root){
     row.kind = KeepRow::Kind::Created;
     row.entity = root;
     row.playValue = "Created";
-    if (Transform* transform = scene->findComponent<Transform>(root)){
-        row.parent = transform->parent;
-    }
+    row.parent = levels::parentOf(scene, root);
     if (!clip){
         row.keepable = false;
         row.reason = "It can't be copied (a part of a model or a control)";

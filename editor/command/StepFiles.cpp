@@ -5,6 +5,8 @@
 
 #include "DocumentFile.h"
 #include "asset/AssetFileWrite.h"
+#include "io/watch/SharedFileReader.h"
+#include "util/FileUtils.h"
 
 #include <algorithm>
 #include <cctype>
@@ -39,6 +41,19 @@ namespace {
 
 }
 
+bool editor::readStepText(const fs::path& file, std::optional<std::string>& text, std::string& error) {
+    text.reset();
+    std::error_code ec;
+    if (fs::status(file, ec).type() == fs::file_type::not_found) return true;
+    std::string bytes;
+    if (!SharedFileReader::readAll(file, bytes)) {
+        error = FileUtils::pathToGenericUtf8(file) + " cannot be read whole, so it is left as it is";
+        return false;
+    }
+    text = std::move(bytes);
+    return true;
+}
+
 std::vector<fs::path> editor::changedStepFiles(const std::vector<StepFile>& files) {
     std::vector<fs::path> changed;
     // the entries of each file, in the steps' order (a copied folder can list thousands)
@@ -51,7 +66,9 @@ std::vector<fs::path> editor::changedStepFiles(const std::vector<StepFile>& file
         same.push_back(&file);
         if (!first) continue;
         std::error_code ec;
-        if (file.changed == false || !fs::is_regular_file(file.path, ec)) continue;
+        if (file.changed == false) continue;
+        // (a link to nothing or to a folder is no file to compare, but one a command calls changed would be lost)
+        if (!fs::is_regular_file(file.path, ec) && !(file.changed && fs::is_symlink(file.path, ec))) continue;
         bool another = file.changed.has_value();
         if (!another) {
             std::ifstream in(file.path, std::ios::binary);

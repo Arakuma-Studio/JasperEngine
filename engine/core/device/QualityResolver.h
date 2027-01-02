@@ -12,11 +12,14 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace jasperengine {
+
+    enum class Platform;
 
     // One override in effect, for get_device_info and the Stats overlay
     struct AppliedDeviceOverride {
@@ -88,6 +91,12 @@ namespace jasperengine {
         // ---- the resolved values
 
         static float renderScale(float sceneScale);
+        // The size a scene without a Fixed Resolution of its own draws at in a view of this size; false:
+        // the view's own. A tier or heat never changes it (they lower the render scale, which a fixed
+        // resolution does not use)
+        static bool fixedResolution(float viewWidth, float viewHeight, unsigned int& width, unsigned int& height, bool& nearest);
+        // a graphics menu's choice for the rest of the run; none: the project's
+        static void setScriptResolution(std::optional<FixedResolution> resolution);
         static int msaaSamples(int sceneSamples);
         static ShadowTier shadowTier(ShadowTier tier);
         static float shadowDistance(float metres);
@@ -121,10 +130,30 @@ namespace jasperengine {
 
     private:
         friend class DeviceQualityScope;
+        friend class QualityTargetScope;
         static std::atomic<uint32_t> revision;
         static void changed();
         static void rebuild();
         static void thermalChanged();
+    };
+
+    // The editor asks what a device of `platform` at `tier` would get: until the scope ends, this thread's reads of
+    // QualityResolver and Device::getQualityPlatform answer for it, so every rule built on them (LightingTiers, the
+    // shadow and lobe tiers...) does. The other threads, the revision and everything that draws keep the real state:
+    // no frame may run, and nothing be changed, inside one. The editor and the unit tests alone define it.
+    class JASPERENGINE_API QualityTargetScope {
+    public:
+        // Without `keepResponse` the thermal and memory response is at rest
+        QualityTargetScope(Platform platform, DeviceTier tier, bool keepResponse = false);
+        ~QualityTargetScope();
+        QualityTargetScope(const QualityTargetScope&) = delete;
+        QualityTargetScope& operator=(const QualityTargetScope&) = delete;
+
+        // this thread's scope's platform; none outside one
+        static std::optional<Platform> currentPlatform();
+
+    private:
+        std::shared_ptr<void> target;   // QualityResolver.cpp's
     };
 
 }

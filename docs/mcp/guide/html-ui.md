@@ -446,7 +446,7 @@ Native or exactly rewritten, as in Chrome:
   `rect()`, `calc()` lengths; they clip the hit area too);
   `object-fit`; `image-rendering: pixelated`; `accent-color` and `appearance: none` on form
   controls; `cursor` keywords. Everything is anti-aliased: boxes, borders, shadows and clips at
-  any MSAA count, other edges by MSAA (Auto: 4x on desktop, 1 sample on phones and the web). Filters apply
+  any MSAA count, other edges by MSAA (Auto: 1 sample; 4x on desktop with `quality.platform_defaults` per_platform). Filters apply
   left to right to the element and everything it contains (overflowing children too);
   `drop-shadow` without a colour uses the text colour; `backdrop-filter` filters what is behind
   the border box; mask layers take images and gradients with size, position and repeat (not
@@ -1748,7 +1748,7 @@ prefers a TTF/OTF source when one is supplied and imports WOFF/WOFF2 sources oth
 - Built in: Roboto and Noto Sans Arabic; every generic family maps to them.
 - Project fonts: `@font-face` with TTF/OTF/WOFF/WOFF2 files, relative to the stylesheet; `font-weight` and
   `font-style` pick the face. A weight or style without a face is synthesized (bold strokes
-  `max(1, size / 24)` px wider, italic slanted 12 degrees); load the real face when the design
+  1/24 to 1/32 of the size wider, italic slanted 12 degrees); load the real face when the design
   depends on it.
 
 ```css
@@ -2012,10 +2012,11 @@ Engine.onBack = function(source) openPauseMenu() end
 `:active`, capture, drag and click. Two fingers press two buttons; lifting one releases and
 clicks only its own. Hover-only affordances do not exist on touch: show them by default or on
 `:focus`/`:active`, or use `@media (hover: hover)`, which follows the last pointer used (false
-after a finger, true after the mouse, also on a touch device with a mouse attached). A finger that starts on a scrollable box pans it once it moves past a few pixels,
-where `touch-action` allows (then it gets `pointercancel` and loses `:active`); on-screen
-controls and game surfaces use `touch-action: none`. Linux desktops have no multi-touch: the
-Game view's Simulate Touch with an Alt-pinned finger and `send_input` cover testing.
+after a finger, true after the mouse, also on a touch device with a mouse attached). A finger
+that starts on a scrollable box pans it once it moves past Project Settings > Input > Drag
+Threshold (`input.drag_threshold`; 0: 3 dp), where `touch-action` allows (then it gets `pointercancel` and loses `:active`); on-screen
+controls and game surfaces use `touch-action: none`. In the
+editor, the Game view's Simulate Touch with an Alt-pinned finger and `send_input` cover testing.
 
 **Drag scrolling (uGUI ScrollRect).** Engine properties on the scroll container (browsers
 ignore them); the defaults keep the touch pan and inertia above:
@@ -2117,7 +2118,8 @@ Enter on a field with `enterkeyhint` does the same (as Chrome on Android with a 
 keyboard); without one, it submits as before. Moving between fields keeps the keyboard open and
 changes it; the field's value stays the truth: text it rejects (`maxlength`, a number filter, a
 script setting `value`) is sent back to the Android and iOS keyboards. `inspect_ui` reports the
-focused field's keyboard as `focus`; the Game view shows it in a chip during Play. Composition shows inside the field on Windows, macOS, iOS, Android and
+focused field's keyboard as `focus`; the Game view shows it in a chip during Play. Where the keyboard would cover the field, Project
+Settings > UI > Keyboard Avoidance moves the image (jasper://docs/safe-area). Composition shows inside the field on Windows, macOS, iOS, Android and
 Web; on Linux the input method draws it, and in the editor's Game view composed text arrives
 committed. Ctrl/Cmd + C/X/V/A copy, cut, paste and select all. `System.setClipboardText` /
 `System.getClipboardText` reach the system clipboard (asynchronous on Web).
@@ -2517,7 +2519,7 @@ its listeners in a method called from `init` and registered on `doc.onLoad`.
   only when its frame changes (a 30 fps animation 30 times a second; paused, never). Texture
   documents redraw only when they change.
 - Anti-aliasing: Project Settings > Graphics > HTML UI MSAA (`graphics.html_ui_msaa_samples`:
-  0 = Auto, new projects: 1 sample on Android, iOS and the web, 4 on desktop; else 1, 2, 4 or 8;
+  0 = Auto, new projects: 1 sample, 4 on desktop with `quality.platform_defaults` per_platform; else 1, 2, 4 or 8;
   a project saved without it keeps 4). A scene's Anti-aliasing (MSAA) (`html_ui_msaa_samples`,
   Lua `scene.htmlUiMsaaSamples`: 0 = the project's) replaces it for its screen documents, a
   texture-mode document's `msaaSamples` for its texture. Devices that cannot multisample use 1.

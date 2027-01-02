@@ -73,6 +73,7 @@ sg_swapchain TestSystem::getSokolSwapchain(){
     sg_swapchain swapchain = VulkanContext::swapchain();
 #else
     sg_swapchain swapchain = System::getSokolSwapchain();
+    swapchain.gl.framebuffer = windowFramebuffer;
 #endif
     if (swapchainInvalid)
         swapchain.invalid = true;
@@ -105,9 +106,27 @@ sg_environment TestSystem::getSokolEnvironment(){
 
 namespace jasperengine::test {
 
+std::optional<std::string> TestSystem::providedPath(std::function<std::string()> PathProvider::* path){
+    std::function<std::string()> provided;
+    {
+        std::lock_guard<std::mutex> lock(pathProviderMutex);
+        provided = pathProvider.*path;
+        if (!provided) return std::nullopt;
+        pathProviderCalls++;
+    }
+    struct CallEnd {
+        TestSystem& system;
+        ~CallEnd(){
+            std::lock_guard<std::mutex> lock(system.pathProviderMutex);
+            if (--system.pathProviderCalls == 0) system.pathProviderIdle.notify_all();
+        }
+    } callEnd{*this};
+    return provided();
+}
+
 std::string TestSystem::getAssetPath(){
-    if (pathProvider.assets)
-        return pathProvider.assets();
+    if (const auto path = providedPath(&PathProvider::assets))
+        return *path;
     if (!assetPathOverride.empty())
         return assetPathOverride;
     return testPaths().assetDir;
@@ -122,8 +141,8 @@ std::string TestSystem::getCrashReportPath(){
 }
 
 std::string TestSystem::getUserDataPath(){
-    if (pathProvider.userData)
-        return pathProvider.userData();
+    if (const auto path = providedPath(&PathProvider::userData))
+        return *path;
     if (!userDataPathOverride.empty())
         return userDataPathOverride;
     return testPaths().binaryDir + "/userdata";
@@ -134,11 +153,13 @@ void TestSystem::setUserDataPath(const std::string& path){
 }
 
 void TestSystem::setPathProvider(PathProvider provider){
+    std::unique_lock<std::mutex> lock(pathProviderMutex);
     pathProvider = std::move(provider);
+    pathProviderIdle.wait(lock, [this](){ return pathProviderCalls == 0; });
 }
 
 void TestSystem::clearPathProvider(){
-    pathProvider = PathProvider();
+    setPathProvider(PathProvider());
 }
 
 bool TestSystem::syncFileSystem(){
@@ -156,8 +177,8 @@ std::string TestSystem::getCachePath(){
 }
 
 std::string TestSystem::getLuaPath(){
-    if (pathProvider.lua)
-        return pathProvider.lua();
+    if (const auto path = providedPath(&PathProvider::lua))
+        return *path;
     return getAssetPath();
 }
 

@@ -37,6 +37,13 @@ namespace jasperengine::editor {
         return text ? std::optional<std::string_view>(*text) : std::nullopt;
     }
 
+    // What a step that writes over `file` or removes it keeps for its undo: the whole text, or none when there
+    // is no file. False, with the file in `error`, when there is one that can't be read whole: the step leaves
+    // it then, its undo could not bring it back.
+    bool readStepText(const std::filesystem::path& file, std::optional<std::string>& text, std::string& error);
+    // What a refused delete adds to that `error`: the editor can't keep the file for undo, the user can still do without
+    inline constexpr const char* DELETE_UNREADABLE_HINT = ": delete it in the file manager";
+
     // The files among them that hold neither what the step left there nor what it is about to write, each
     // once. In the order the step works: a file it writes twice is compared with its first entry. A file
     // that is gone holds nothing to lose, nor does one that only the editor's own writes tell from those

@@ -75,6 +75,10 @@ namespace {
                 {"no normals or uv", [](SubmeshShaderInputs& i, MeshShaderEnvironment&){ i.normal = false; i.tangent = false; i.texCoord1 = false; }},
                 {"fog", [](SubmeshShaderInputs&, MeshShaderEnvironment& e){ e.fog = true; }},
                 {"shadows", [](SubmeshShaderInputs&, MeshShaderEnvironment& e){ e.lights = true; e.shadows = true; }},
+                // a phone's and the web's Low tier (#1893 'Lim'), alone and in the directional-only form
+                {"shadows, low tier", [](SubmeshShaderInputs&, MeshShaderEnvironment& e){ e.lights = true; e.shadows = true; e.shadowsLow = true; }},
+                {"shadows, low tier, directional lights", [](SubmeshShaderInputs&, MeshShaderEnvironment& e){
+                    e.lights = true; e.shadows = true; e.shadowsLow = true; e.directionalLightsOnly = true; }},
                 // the High and Ultra tiers' filters (S10 'Shq': the Vogel disk, PCSS, the raw-depth view)
                 {"shadows, high filters", [](SubmeshShaderInputs&, MeshShaderEnvironment& e){ e.lights = true; e.shadows = true; e.shadowsHQ = true; }},
                 {"2d lights + shadows, sprite rect", [](SubmeshShaderInputs& i, MeshShaderEnvironment& e){ i.textureRect = true; e.lights2D = true; e.shadows2D = true; }},
@@ -272,6 +276,12 @@ std::vector<editor::ShaderLibraryMatrix::Variant> editor::ShaderLibraryMatrix::b
                     lightingEnvironment.lightCapacity = capacity;
                     lightingEnvironment.shadows = shadows != 0;
                     lightingEnvironment.shadowsHQ = shadows == 2;
+                    // a scene of one light ('Lim'), beside the ones for several
+                    if (lit && capacity == 8 && !shadows){
+                        MeshShaderEnvironment oneLight = lightingEnvironment;
+                        oneLight.singleLight = true;
+                        addMesh(modeLabel + ", one light", referenceOf({}), inputs, oneLight);
+                    }
                     const std::string label = modeLabel + (lit ? ", " + std::to_string(capacity) + " lights" +
                                                            (shadows == 2 ? ", shadows (high filters)" : (shadows ? ", shadows" : "")) : "");
                     if (mode == modes.front() && capacity == 8 && !shadows){
@@ -901,6 +911,29 @@ std::vector<editor::ShaderLibraryMatrix::Variant> editor::ShaderLibraryMatrix::b
         SubmeshShaderVariant variant = RenderSystem::getSubmeshShaderVariant(worst, lobes);
         variant.properties |= ShaderPool::getMaterialChannelViewProperties(materialChannelOf(ViewDrawMode::AMBIENT_OCCLUSION));
         add("material channel view 5, all lobes, masks", variant);
+    }
+    // the shadow debug views' and the baked Draw Modes' variant (SHADING_VIEWS), over what they read
+    {
+        SubmeshShaderInputs inputs = mesh;
+        inputs.lighting = MaterialLighting::PIXEL;
+        auto addShadingView = [&](const std::string& label, const SubmeshShaderInputs& shaded, bool everyBackend){
+            SubmeshShaderVariant variant = RenderSystem::getSubmeshShaderVariant(worst, shaded);
+            variant.properties |= ShaderPool::getShadingViewProperties();
+            add("shading view, " + label, variant, everyBackend);
+        };
+        addShadingView("pixel", inputs, true);
+        inputs.bakedLighting = (uint8_t)ShaderPool::BakedLighting::MASKS;
+        inputs.texCoord2 = true;
+        addShadingView("baked masks", inputs, true);
+        inputs.bakedLighting = (uint8_t)ShaderPool::BakedLighting::MASKS_AND_BOUNCE;
+        addShadingView("baked masks and bounce", inputs, true);
+        SubmeshShaderInputs terrain = baseMeshInputs(nullptr);
+        terrain.terrain = true;
+        terrain.terrainBlendMaps = true;
+        terrain.terrainSurface = true;
+        terrain.baseColorTexture = true;
+        terrain.terrainHoles = true;
+        addShadingView("painted terrain with holes", terrain, true);
     }
     // and of a material with every lobe and its masks
     {

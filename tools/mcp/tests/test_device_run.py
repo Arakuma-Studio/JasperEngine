@@ -149,7 +149,7 @@ if args[:1] == ["logcat"]:
         print("11-20 10:00:00.050  4242  4250 I JasperEngine: Remote console: listening on 127.0.0.1:" + port, flush=True)
     gpu = open(os.path.join(state, "gpu")).read().strip() if flag("gpu") else "Mali-G57 MC2"
     print("11-20 10:00:00.060  4242  4250 I JasperEngine: Graphics: gles3; OpenGL ES 3.2 v1.r32p1; " + gpu, flush=True)
-    print("11-20 10:00:00.070  4242  4250 I JasperEngine: Device tier: " + gpu + ", rule family (x), tier Low (gles3)", flush=True)
+    print("11-20 10:00:00.070  4242  4250 I JasperEngine: Device tier: " + gpu + ", rule family (x), tier " + (open(os.path.join(state, "tier")).read().strip() if flag("tier") else "Low") + " (gles3)", flush=True)
     print("11-20 10:00:00.100  4242  4250 I JasperEngine: Engine ready: every scene loaded and no shader build pending (frame 3)", flush=True)
     print("11-20 10:00:00.200  4242  4250 W JasperEngine: a warning of the game", flush=True)
     if "je-compare.png" in " ".join(words):
@@ -352,9 +352,14 @@ async def setup_android(ed: Editor) -> None:
 
 
 async def build_and_run(ed: Editor, **extra) -> dict:
+    """Until the run's log is at "Engine ready:": the Console has that line once the editor saved the phone's GPU in
+    devices.yaml, so no write of this run is left over what a test edits there"""
+    since = (await ed.call("read_console", limit=1))["next_cursor"]
     r = await ed.call("build_project", mode="player", platform="android", development=True, run_device=DEVICE,
                       output_dir=str(ed.scratch.root / "game-android"), timeout_seconds=600, **extra)
     ed.check_eq(r["status"], "succeeded", f"{r}")
+    ready = await ed.call("wait_for_log", since=since, categories=["device"], contains="Engine ready:", timeout_ms=30000)
+    ed.check(not ready["timed_out"], f"the phone's log: {ready}")
     return r
 
 
@@ -472,6 +477,32 @@ async def test_prebuilt_android_declares_what_the_gradle_project_does(ed: Editor
         script.unlink(missing_ok=True)
         await ed.call("set_project_settings", values={"android.internet_access": "auto", "player.allow_insecure_http": False,
                                                       "android.abis": ["armeabi-v7a", "arm64-v8a", "x86_64"]})
+
+
+async def test_android_build_tells_once_of_a_field_under_the_keyboard(ed: Editor):
+    """A whole prebuilt Android export of a project from before Keyboard Avoidance, with the scene open: one
+    W-KEYBOARD-COVERS-FIELDS (red with a second look from the export's own thread), and the scene as it was"""
+    await setup_android(ed)
+    original, copy = ed.project.resolve(), ed.scratch.root / "old-keyboard" / "Game"
+    shutil.copytree(original, copy, ignore=shutil.ignore_patterns(".jasperengine", "build"))
+    lines = (copy / "project.yaml").read_text().splitlines()
+    (copy / "project.yaml").write_text("\n".join(line for line in lines if "uiKeyboardAvoidance" not in line) + "\n")
+    try:
+        await ed.call("open_project", path=str(copy), unsaved="discard")
+        await ed.call("set_project_settings", values={"android.abis": ["x86_64"]})   # the fake runtime's
+        login = (await ed.call("create_scene", name="Login", type="UI", path="scenes/Login", in_build=True))["scene"]["id"]
+        await ed.call("create_entity", scene=login, name="Pin", type="input_field", position=[100, 400, 0])
+        await ed.call("save_project")
+        r = await ed.call("build_project", mode="player", platform="android", development=True, android_format="apk",
+                          output_dir=str(ed.scratch.root / "keyboard-android"), timeout_seconds=600)
+        ed.check_eq(r["status"], "succeeded", f"{r}")
+        told = [w["message"] for w in r["result"].get("warnings", []) if w["code"] == "W-KEYBOARD-COVERS-FIELDS"]
+        ed.check_eq(len(told), 1, f"{told}")
+        ed.check_in('"Pin" in scene "Login"', told[0])
+        scenes = {scene["name"]: scene for scene in (await ed.call("list_scenes"))["scenes"]}
+        ed.check(scenes["Login"]["opened"] and not scenes["Login"]["modified"], f"{scenes['Login']}")
+    finally:
+        await ed.call("open_project", path=str(original), unsaved="discard")
 
 
 async def test_patch_and_run_pushes_only_changed_files(ed: Editor):
@@ -596,6 +627,10 @@ async def test_shader_versions_on_the_phone(ed: Editor):
     snapshot = (await ed.call("analyze_shader", shader="shaders/Wave"))["shaders"][0]["snapshot"]
     asked = {"shader": "shaders/Wave", "compare_to": snapshot, "device": DEVICE}
     await ed.check_error("analyze_shader", {"shader": "shaders/Wave", "device": DEVICE}, contains="compare_to")
+    # not the project's main GPU (Mali-G57, Low): the cycles are to be of this phone's variants too
+    phone, tier = ADB_DIR / "gpu", ADB_DIR / "tier"
+    phone.write_text("Mali-G925-Immortalis MC12")
+    tier.write_text("High")
     await build_and_run(ed)
     built = on_the_phone()
     ed.check(any("shaders_Wave" in name for name in built) or not built, f"the build has the fork: {sorted(built)}")
@@ -603,14 +638,21 @@ async def test_shader_versions_on_the_phone(ed: Editor):
     played = ADB_DIR / "played.json"
     played.unlink(missing_ok=True)
 
-    kept = await compare(ed, **asked)
+    try:
+        kept = await compare(ed, **asked)
+    finally:
+        phone.unlink()
+        tier.unlink()
     ed.check(played.exists(), f"it ran: {kept}")
+    ed.check_eq((kept["main_gpu"], kept["device_tier"], kept["device_tier_source"], kept["device"]["gpu"]["tier"]), ("Immortalis-G925", "high", "device", "high"),
+                "the cycles are of what the phone draws, not of the project's main GPU's")
+    ed.check("cycles_of_another_phone" not in why(kept), f"{kept['reasons']}")
     order = json.loads(played.read_text())
     ed.check_eq([order.index(shader) for shader in order], [0, 1, 1, 0, 4], "before, after, after, before, hidden")
     sources = [(ADB_DIR / f"played-{run}.frag").read_text() for run in range(1, 6)]
     ed.check_eq(sources, [stripes(source) for source in (LONG_WAVE, WAVE, WAVE, LONG_WAVE, LONG_WAVE)], "each with its own source, where the game reads its parameters")
     ed.check_eq((kept["verdict"], kept["precision"]), ("keep", "device"), f"{kept}")
-    ed.check_eq((kept["device"]["gpu"]["core"], kept["device"]["gpu_time"]["result"]), ("Mali-G57", "faster"), f"{kept['device']}")
+    ed.check_eq((kept["device"]["gpu"]["core"], kept["device"]["gpu_time"]["result"]), ("Immortalis-G925", "faster"), f"{kept['device']}")
     ed.check("faster_on_device" in why(kept), f"{kept['reasons']}")
     ed.check_eq(on_the_phone(), built, "the phone has the build's own files again")
     ed.check(not list((ADB_DIR / "app" / "files").glob("je-compare*")) and not (ADB_DIR / "device_args").exists(), "and nothing of the comparison")

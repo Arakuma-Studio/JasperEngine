@@ -8,12 +8,15 @@
 
 #include "Engine.h"
 #include "Scene.h"
+#include "component/RigidbodyComponent.h"
 #include "device/Device.h"
 #include "object/Camera.h"
 #include "object/CapsuleShadowCaster.h"
 #include "object/Light.h"
 #include "object/Primitive.h"
+#include "object/physics/Rigidbody.h"
 #include "pool/ShaderPool.h"
+#include "render/FramebufferRender.h"
 #include "render/LightingTiers.h"
 #include "render/OrderIndependentTransparency.h"
 #include "render/SystemRender.h"
@@ -66,9 +69,11 @@ namespace {
 
         void TearDown() override{
             Engine::removeScene(&scene);
+            Device::setSimulation({});
             LightingTiers::setLightMode(LightMode::AUTOMATIC);
             LightingTiers::resetTier();
             OrderIndependentTransparency::setSupportOverride(nullptr);
+            FramebufferRender::setMsaaLimitForTesting(0);
         }
 
         bool render(){
@@ -326,6 +331,61 @@ TEST_F(LightingGpu, CapsuleShadowsOfACapsulesOnlyCharacter){
     EXPECT_GT(shadow.badFraction, 0.001);
     EXPECT_GT(shadow.maxDiff, 60);
     EXPECT_LE(lightingDifferenceOf(faded, off).maxDiff, 2) << "Intensity 0 still darkened the ground";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// Physics writes every body back after each step: one that did not move is not a moved caster
+TEST_F(LightingGpu, BodiesAtRestKeepTheShadowCache){
+    JASPER_REQUIRE_GPU();
+    Light sun(&scene);
+    sun.setType(LightType::DIRECTIONAL);
+    sun.setDirection(0.3f, -1.0f, -0.4f);
+    sun.setShadows(true);
+    Primitive ground(&scene), box(&scene);
+    ground.createBox(12.0f, 1.0f, 12.0f);
+    box.createBox(1.0f, 1.0f, 1.0f);
+    box.setPosition(0.0f, 1.0f, 0.0f);
+    for (Primitive* body : {&ground, &box}){
+        RigidbodyComponent component;
+        component.type = body == &ground ? BodyType::STATIC : BodyType::KINEMATIC;
+        scene.addComponent<RigidbodyComponent>(body->getEntity(), component);
+    }
+    Rigidbody(&scene, ground.getEntity()).createBoxCollider(12.0f, 1.0f, 12.0f);
+    Rigidbody(&scene, box.getEntity()).createBoxCollider(1.0f, 1.0f, 1.0f);
+    Engine::setFixedDeltatime(1.0 / 60.0);   // a fixed step in every frame
+    ASSERT_TRUE(render());
+    GpuEnvironment::drawFrames(3);
+
+    uint32_t passes = 0;
+    for (int frame = 0; frame < 10; frame++){
+        GpuEnvironment::drawFrames(1);
+        passes += renderSystem().getShadowStats().passes;
+    }
+    EXPECT_EQ(passes, 0u) << "bodies at rest redrew the shadow maps";
+
+    box.setPosition(1.0f, 1.0f, 0.0f);
+    GpuEnvironment::drawFrames(1);
+    EXPECT_GT(renderSystem().getShadowStats().passes, 0u) << "a moved body kept its old shadow";
+    Engine::setFixedDeltatime(0.0);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The normal matrices are kept only while the scene has lights: a light a script adds later
+// finds those of the objects that stood still too
+TEST_F(LightingGpu, AFirstLightLightsWhatStoodStill){
+    JASPER_REQUIRE_GPU();
+    Primitive box(&scene);
+    box.createBox(1.0f, 1.0f, 1.0f);
+    box.setRotation(Quaternion(40.0f, Vector3(0, 1, 0)));
+    ASSERT_TRUE(render());
+    Light sun(&scene);
+    sun.setType(LightType::DIRECTIONAL);
+    ASSERT_TRUE(render());
+    const Transform& transform = scene.getComponent<Transform>(box.getEntity());
+    const Matrix4 expected = transform.modelMatrix.inverse().transpose();
+    for (int column = 0; column < 3; column++)
+        for (int row = 0; row < 3; row++)
+            EXPECT_NEAR(transform.normalMatrix[column][row], expected[column][row], 1e-5f) << column << ", " << row;
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -597,6 +657,77 @@ TEST_F(LightingGpu, OrderIndependentFallsBackToSorted){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// A device with the half-float targets of Order Independent transparency but not multisampled: the
+// camera keeps its transparency and drops its MSAA, whichever is switched on first; Sorted keeps the MSAA
+TEST_F(LightingGpu, OrderIndependentDropsMsaaBeforeTheOrder){
+    JASPER_REQUIRE_GPU();
+    if (FramebufferRender::getMaxMsaaSamples(4) < 4 || !OrderIndependentTransparency::isSupported(1))
+        GTEST_SKIP() << "this device has no MSAA 4x or no OIT to lose";
+    camera.setPosition(0.0f, 1.5f, 5.0f);
+    camera.setTarget(0.0f, 1.0f, 0.0f);
+    std::vector<std::unique_ptr<Primitive>> planes;
+    threePlanes(scene, planes, false);
+    const Entity cameraEntity = camera.getEntity();
+    scene.getComponent<CameraComponent>(cameraEntity).transparencyMode = TransparencyMode::ORDER_INDEPENDENT;
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> independent = readLightingTarget();
+    ASSERT_TRUE(hasPass(passLabels(), "oit accumulation"));
+
+    const bool supported = true;
+    const bool multisampled = false;
+    OrderIndependentTransparency::setSupportOverride(&supported, &multisampled);
+    PostProcessingSettings post = scene.getPostProcessing();
+    post.msaaSamples = 4;
+    scene.setPostProcessing(post);
+    ASSERT_TRUE(render());
+    EXPECT_EQ(renderSystem().getMsaaStats().requested, 4);
+    EXPECT_EQ(renderSystem().getMsaaStats().used, 1);
+    EXPECT_TRUE(renderSystem().getLightingStats().oit);
+    EXPECT_FALSE(renderSystem().getLightingStats().oitFallback);
+    EXPECT_TRUE(hasPass(passLabels(), "oit accumulation")) << "it drew Sorted";
+    EXPECT_LE(lightingDifferenceOf(independent, readLightingTarget()).maxDiff, 2);
+
+    scene.getComponent<CameraComponent>(cameraEntity).transparencyMode = TransparencyMode::SORTED;
+    ASSERT_TRUE(render());
+    EXPECT_EQ(renderSystem().getMsaaStats().used, 4) << "a Sorted camera lost its MSAA";
+    scene.getComponent<CameraComponent>(cameraEntity).transparencyMode = TransparencyMode::ORDER_INDEPENDENT;
+    ASSERT_TRUE(render());
+    EXPECT_EQ(renderSystem().getMsaaStats().used, 1);
+    EXPECT_TRUE(hasPass(passLabels(), "oit accumulation"));
+
+    // a device with everything: both
+    OrderIndependentTransparency::setSupportOverride(nullptr);
+    if (OrderIndependentTransparency::isSupported(4)){
+        ASSERT_TRUE(render());
+        EXPECT_EQ(renderSystem().getMsaaStats().used, 4);
+        EXPECT_TRUE(hasPass(passLabels(), "oit accumulation"));
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// MSAA the device has fewer samples for: the log names both counts once, and the stats keep them
+TEST_F(LightingGpu, FewerMsaaSamplesThanAskedForAreSaid){
+    JASPER_REQUIRE_GPU();
+    if (FramebufferRender::getMaxMsaaSamples(4) < 4)
+        GTEST_SKIP() << "this device has no MSAA 4x to lose";
+    std::vector<std::unique_ptr<Primitive>> planes;
+    threePlanes(scene, planes, false);
+    PostProcessingSettings post = scene.getPostProcessing();
+    post.msaaSamples = 4;
+    scene.setPostProcessing(post);
+    ASSERT_TRUE(render());
+    EXPECT_EQ(renderSystem().getMsaaStats().used, 4);
+    EXPECT_FALSE(LogCapture::sinceTestStart().contains("was asked for")) << "said of a device with every sample";
+
+    FramebufferRender::setMsaaLimitForTesting(1);
+    ASSERT_TRUE(render());
+    GpuEnvironment::drawFrames(5);
+    EXPECT_EQ(renderSystem().getMsaaStats().requested, 4);
+    EXPECT_EQ(renderSystem().getMsaaStats().used, 1);
+    EXPECT_EQ(LogCapture::sinceTestStart().count(D_LOG_WARN, "MSAA 4x was asked for, the scene draws with none"), 1u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // AC5: a hair card sphere: Kajiya-Kay's two highlights along the strands
 TEST_F(LightingGpu, HairShadingModelSphere){
     JASPER_REQUIRE_GPU();
@@ -679,7 +810,22 @@ TEST_F(LightingGpu, GradientAmbientSphere){
 }
 
 namespace {
-    const ShadowQuality SHADOW_TIERS[] = {ShadowQuality::LOW, ShadowQuality::MEDIUM, ShadowQuality::HIGH, ShadowQuality::ULTRA};
+    // every shadow tier, and Low again as a phone draws it: with that tier's own variant ('Lim')
+    struct ShadowTierCase{
+        ShadowQuality quality;
+        bool phone;
+        const char* name;
+
+        void apply(Scene& scene) const{
+            DeviceSimulation simulation;
+            if (phone)
+                simulation.platform = Platform::Android;
+            Device::setSimulation(simulation);
+            scene.setShadowQuality(quality);
+        }
+    };
+    const ShadowTierCase SHADOW_TIERS[] = {{ShadowQuality::LOW, false, "Low"}, {ShadowQuality::LOW, true, "a phone's Low"},
+        {ShadowQuality::MEDIUM, false, "Medium"}, {ShadowQuality::HIGH, false, "High"}, {ShadowQuality::ULTRA, false, "Ultra"}};
 
     // a closed room, 6 x 3 x 10 m inside with 0.3 m walls, no light of its own: nothing lights it but a leak
     struct SealedRoom{
@@ -743,11 +889,11 @@ TEST_P(LightLeakGpu, ASealedRoomIsDarkAndADoorwayLit){
     light.setRange(30.0f);
     // outside, up the same direction from the back wall's corner with the right wall
     light.setPosition(3.0f + 0.75f * 6.0f, 1.0f + 0.45f * 6.0f, -5.9f + 0.1f * 6.0f);
-    for (ShadowQuality tier : SHADOW_TIERS){
-        scene.setShadowQuality(tier);
+    for (const ShadowTierCase& tier : SHADOW_TIERS){
+        tier.apply(scene);
         ASSERT_TRUE(render());
         const auto [brightest, lit] = brightestOf(readLightingTarget());
-        EXPECT_LE(brightest, 2) << "sealed room, tier " << (int)tier << ": " << lit << " lit pixels";
+        EXPECT_LE(brightest, 2) << "sealed room, tier " << tier.name << ": " << lit << " lit pixels";
     }
 
     // a doorway 0.9 m wide in a wall 0.2 m thick, seen from inside: the light, 5 degrees from the
@@ -771,11 +917,11 @@ TEST_P(LightLeakGpu, ASealedRoomIsDarkAndADoorwayLit){
     // the depth shaders load once a light casts: the frames before them have no shadow, and all the light
     ASSERT_TRUE(render());
     GpuEnvironment::drawFrames(3);
-    for (ShadowQuality tier : SHADOW_TIERS){
-        scene.setShadowQuality(tier);
+    for (const ShadowTierCase& tier : SHADOW_TIERS){
+        tier.apply(scene);
         ASSERT_TRUE(render());
         const double kept = lightKept(unshadowed, readLightingTarget());
-        EXPECT_GT(kept, 0.97) << "doorway, tier " << (int)tier << ": the jamb lost light";
+        EXPECT_GT(kept, 0.97) << "doorway, tier " << tier.name << ": the jamb lost light";
     }
     EXPECT_NO_ENGINE_ERRORS();
 }
@@ -816,11 +962,11 @@ TEST_F(LightingGpu, ASlitAlmostAlongTheSunKeepsItsLight){
     // the depth shaders load once a light casts: the frames before them have no shadow, and all the light
     ASSERT_TRUE(render());
     GpuEnvironment::drawFrames(3);
-    for (ShadowQuality tier : SHADOW_TIERS){
-        scene.setShadowQuality(tier);
+    for (const ShadowTierCase& tier : SHADOW_TIERS){
+        tier.apply(scene);
         ASSERT_TRUE(render());
         const double kept = lightKept(unshadowed, readLightingTarget());
-        EXPECT_GT(kept, 0.95) << "tier " << (int)tier;
+        EXPECT_GT(kept, 0.95) << "tier " << tier.name;
     }
     EXPECT_NO_ENGINE_ERRORS();
 }
@@ -842,11 +988,11 @@ TEST_F(LightingGpu, GroundUnderALowSunDoesNotShadowItself){
         const std::vector<uint8_t> unshadowed = readLightingTarget();
         ASSERT_GT(brightestOf(unshadowed).first, 60) << degrees << " degrees: the sun lights the ground";
         sun.setShadows(true);
-        for (ShadowQuality tier : SHADOW_TIERS){
-            scene.setShadowQuality(tier);
+        for (const ShadowTierCase& tier : SHADOW_TIERS){
+            tier.apply(scene);
             ASSERT_TRUE(render());
             const LightingDifference acne = lightingDifferenceOf(unshadowed, readLightingTarget());
-            EXPECT_LE(acne.maxDiff, 2) << degrees << " degrees, tier " << (int)tier << ": mean " << acne.meanDiff;
+            EXPECT_LE(acne.maxDiff, 2) << degrees << " degrees, tier " << tier.name << ": mean " << acne.meanDiff;
         }
     }
     EXPECT_NO_ENGINE_ERRORS();

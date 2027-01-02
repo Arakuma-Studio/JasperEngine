@@ -10,6 +10,7 @@
 
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace jasperengine { namespace test {
@@ -39,6 +40,9 @@ namespace jasperengine { namespace test {
         T& add(){
             T* object = new T(scene.get());
             objects.emplace_back(object);
+            // (waitUntilLoaded waits for its document to be drawn, as for one of addDocument)
+            if constexpr (std::is_base_of_v<UIDocument, T>)
+                hasDocuments = true;
             return *object;
         }
 
