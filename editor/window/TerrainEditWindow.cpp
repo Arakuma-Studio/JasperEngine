@@ -230,7 +230,8 @@ static bool collectTerrainMapDiskReferences(const Project& project, const fs::pa
 }
 
 // The names in scripts and other text files, which no list of types covers. Most files are images and
-// models: their start tells. Read in parallel: a project has many
+// models, which a zero byte at their start tells; whether any other was read, readBytes says. Read in
+// parallel: a project has many
 static bool collectTerrainMapTextReferences(TerrainMapReferences& references){
     std::mutex mutex;
     const bool all = jobs::parallelFor(references.others.size(), [&](size_t i){
@@ -238,13 +239,13 @@ static bool collectTerrainMapTextReferences(TerrainMapReferences& references){
         std::array<char, 8192> start;
         std::ifstream file(path, std::ios::binary);
         file.read(start.data(), start.size());
-        const size_t read = static_cast<size_t>(file.gcount());
-        bool readable = file.is_open() && !file.bad();
+        const auto end = start.begin() + file.gcount();
         file.close();
-        TerrainMapReferences here;
-        if (readable && std::find(start.begin(), start.begin() + read, '\0') == start.begin() + read){
-            readable = readTerrainMapNames(path, here);
+        if (std::find(start.begin(), end, '\0') != end){
+            return;
         }
+        TerrainMapReferences here;
+        const bool readable = readTerrainMapNames(path, here);
         if (readable && here.named.empty()){
             return;
         }
