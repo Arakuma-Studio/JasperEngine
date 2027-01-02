@@ -8,10 +8,12 @@
 
 #include "players/ModuleUsage.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectSettingsTypes.h"
 #include "support/SystemTestAccess.h"
 #include "texture/TerrainDetailBuilder.h"
 #include "texture/TerrainSliceCook.h"
 #include "texture/TextureExport.h"
+#include "util/FileUtils.h"
 #include "util/PngWriter.h"
 
 #include <algorithm>
@@ -74,11 +76,12 @@ protected:
         inputs[path] = std::move(in);
     }
 
-    void gather(const std::vector<Entity>& entities, const std::set<std::string>& scriptSources = {}, bool ships = true) {
+    void gather(const std::vector<Entity>& entities, const std::set<std::string>& scriptSources = {}, bool ships = true,
+                const Project* settings = nullptr) {
         TerrainLayerArrays arrays;
         arrays.collect({"scene Main Scene", scene->scene, entities}, ships);
         std::string error;
-        ASSERT_TRUE(gatherTerrainSliceInputs(*project, arrays, scriptSources, inputs, cook, error)) << error;
+        ASSERT_TRUE(gatherTerrainSliceInputs(*project, arrays, scriptSources, inputs, cook, error, settings)) << error;
     }
 
     static std::string slice(const std::string& path) { return terraincore::cookedSliceIndexKey(path); }
@@ -196,6 +199,12 @@ TEST_F(TerrainSliceCookTest, ScriptsKeepTheMapsTheyName) {
     TerrainLayerArrays arrays;
     arrays.collect({"scene Main Scene", scene->scene, {terrainEntity}}, true);
     EXPECT_EQ(terrainSourcesOfScripts(*project, arrays), std::set<std::string>{b});
+    // and a Build Profile's own Always Include
+    const std::shared_ptr<Project> profile = Project::makeSettingsSnapshot(*project);
+    AssetStrippingSettings stripping = project->settings().getAssetStripping();
+    stripping.alwaysInclude = {FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(project->getAssetsPath() / c))};
+    profile->settings().setAssetStripping(stripping);
+    EXPECT_EQ(terrainSourcesOfScripts(*project, arrays, profile.get()), (std::set<std::string>{b, c}));
 }
 
 TEST_F(TerrainSliceCookTest, TheSettingOffCooksNothing) {
@@ -205,6 +214,11 @@ TEST_F(TerrainSliceCookTest, TheSettingOffCooksNothing) {
     gather({terrainEntity});
     EXPECT_TRUE(inputs.empty());
     EXPECT_TRUE(cook.replacements.empty());
+    // a Build Profile that turns it on cooks them (red before: the project's was asked, and the game's maps shipped raw)
+    const std::shared_ptr<Project> profile = Project::makeSettingsSnapshot(*project);
+    profile->settings().setCompressTerrainLayers(true);
+    gather({terrainEntity}, {}, true, profile.get());
+    EXPECT_EQ(inputs.count(slice(a)), 1u);
 }
 
 }  // namespace TerrainSliceCookTest_cpp

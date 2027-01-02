@@ -57,8 +57,9 @@ namespace jasperengine::editor {
         std::set<std::string> bakedTitles;      // project-relative: Baked only
     };
 
-    // the shipped titles of a project (its scenes and prefabs)
-    TitleArtExportPlan planTitleArtExport(Project* project);
+    // the shipped titles of a project (its scenes and prefabs). `settings`: a Build Profile's (its Canvas Size), none:
+    // the project's
+    TitleArtExportPlan planTitleArtExport(Project* project, const Project* settings = nullptr);
 
     // the project's settings a build needs (TITLE_ART_RUNTIME_SETTINGS_PATH's text): Frame Budget,
     // Release Delay, Cache Budget and Reference Height. The editor-only ones stay out (Edit mode's

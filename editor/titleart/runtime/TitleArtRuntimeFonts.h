@@ -38,7 +38,9 @@ namespace jasperengine::editor {
         size_t bytesAfter = 0;                  // what ships of them
     };
 
-    // `assetsDst`: the build's assets root (the documents already copied into it)
-    TitleArtFontShipResult shipTitleArtFonts(Project* project, const TitleArtExportPlan& plan, const std::filesystem::path& assetsDst);
+    // `assetsDst`: the build's assets root (the documents already copied into it). `settings`: a Build Profile's
+    // (its Always Include), none: the project's
+    TitleArtFontShipResult shipTitleArtFonts(Project* project, const TitleArtExportPlan& plan, const std::filesystem::path& assetsDst,
+                                             const Project* settings = nullptr);
 
 }

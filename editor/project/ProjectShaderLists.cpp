@@ -488,6 +488,7 @@ editor::ShaderListStatus editor::ProjectShaders::refreshClosedSceneShaderKeys(co
 void editor::ProjectShaders::withSettingsOf(const Project& build, const std::function<void()>& work) {
     struct Values {
         std::array<ShadowTier, ShadowTiers::PLATFORM_COUNT> shadows;
+        std::array<terraincore::TerrainQuality, terraincore::TerrainQualitySettings::PLATFORM_COUNT> terrains;
         DeviceSettings device;
         LightMode lights;
         PbrTier materials;
@@ -495,9 +496,11 @@ void editor::ProjectShaders::withSettingsOf(const Project& build, const std::fun
         explicit Values(const ProjectSettings& from)
             : device(from.getDeviceSettings()), lights(from.getLightMode()), materials(from.getMobilePbrTier()) {
             for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) shadows[platform] = from.getShadowTier(platform);
+            for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) terrains[platform] = from.getTerrainQualityTier(platform);
         }
         void apply(ProjectSettings& to) const {
             for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) to.setShadowTier(platform, shadows[platform]);
+            for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) to.setTerrainQualityTier(platform, terrains[platform]);
             to.setDeviceSettings(device);
             to.setLightMode(lights);
             to.setMobilePbrTier(materials);

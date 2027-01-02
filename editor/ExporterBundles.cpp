@@ -317,7 +317,7 @@ bool editor::Exporter::exportBundle(CookedBundle& cooked, uint64_t stamp, const 
     // the Download Budget of the platform's family holds each bundle (R13)
     ModelFamily family{};
     if (BuildReport::budgetFamilyOf(buildPlatformName(config.platform), family)) {
-        const uint64_t budget = BuildReport::budgetBytesOf(project->settings().getDownloadBudgetMB(family));
+        const uint64_t budget = BuildReport::budgetBytesOf(settings->settings().getDownloadBudgetMB(family));
         if (budget > 0 && exported.downloadBytes > budget) {
             const std::string message = "bundle '" + name + "' downloads " + BuildReport::formatBytes(exported.downloadBytes) + ", over the " +
                                         modelFamilyName(family) + " Download Budget of " + BuildReport::formatBytes(budget) +

@@ -20,6 +20,7 @@
 #include "render/SystemRender.h"
 #include "shader/ShaderBuilder.h"
 #include "shader/ShaderManifest.h"
+#include "sprite/SpriteAtlasBuilder.h"
 #include "texture/CookedTextures.h"
 #include "texture/IBLEnvironment.h"
 #include "texture/Material.h"
@@ -47,6 +48,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -165,6 +168,13 @@ TEST(ProjectTextureSources, CooksTheExrFilesThatAreUsed) {
         inputs.emplace(path, in);
     }
     EXPECT_EQ(gathered, (std::set<std::string>{"exr/shown.exr", "exr/KEPT.EXR", "exr/script.exr", "exr/data.exr", "exr/page.exr", "exr/sky/day.exr"}));
+    // a Build Profile's Always Include, not the project's
+    const std::shared_ptr<Project> profile = Project::makeSettingsSnapshot(*h.project);
+    keep.alwaysInclude = {"assets/exr/unused.exr"};
+    profile->settings().setAssetStripping(keep);
+    EXPECT_TRUE(TextureExport::gather(*h.project, all, error, profile.get())) << error;
+    EXPECT_TRUE(all.count("exr/unused.exr"));
+    EXPECT_FALSE(all.count("exr/KEPT.EXR"));
     const fs::path out = h.root / "export-exr" / "assets";
     const TextureExportResult result = TextureExport::cookForExport(*h.project, inputs, {TextureFamily::Mobile}, out, 1, nullptr, nullptr);
     EXPECT_TRUE(result.ok) << result.error;
@@ -174,6 +184,46 @@ TEST(ProjectTextureSources, CooksTheExrFilesThatAreUsed) {
     fs::remove_all(assets / "exr");
     h.project->refreshAssetDatabase(true);
     h.project->getAssetIndex().waitUntilReady();
+}
+
+// The size a texture ships at is of the build's Texture Strategy, a Build Profile's own one too, and so is that of an
+// atlas's pages (red before: the project's was asked, while the game was told the profile's)
+TEST(ProjectTextureSources, ABuildProfilesTextureStrategyDecidesTheCookedSize) {
+    AssetFilesProject& h = assetFilesProject();
+    ASSERT_TRUE(h.ready);
+    const fs::path assets = h.project->getAssetsPath();
+    fs::create_directories(assets / "strategy");
+    const std::vector<uint8_t> rgba(100 * 100 * 4, 128);
+    ASSERT_TRUE(writePng(assets / "strategy" / "odd.png", 100, 100, 4, rgba.data(), 100 * 4));
+    h.project->refreshAssetDatabase(true);
+    h.project->getAssetIndex().waitUntilReady();
+    std::map<std::string, TextureCookInputs> inputs;
+    ASSERT_TRUE(gatherTextureInputs(*h.project, "strategy/odd.png", inputs["strategy/odd.png"]));
+    ASSERT_EQ(h.project->settings().getTextureStrategy(), TextureStrategy::NONE);
+    const std::shared_ptr<Project> profile = Project::makeSettingsSnapshot(*h.project);
+    profile->settings().setTextureStrategy(TextureStrategy::RESIZE);
+    for (const Project* settings : {static_cast<const Project*>(nullptr), static_cast<const Project*>(profile.get())}) {
+        const fs::path out = h.root / (settings ? "export-strategy-profile" : "export-strategy") / "assets";
+        const TextureExportResult result = TextureExport::cookForExport(*h.project, inputs, {TextureFamily::Mobile}, out, 1, nullptr, nullptr, settings);
+        ASSERT_TRUE(result.ok) << result.error;
+        const fs::path family = out / CookedTextures::kCookedDir / textureFamilyName(TextureFamily::Mobile);
+        const nlohmann::json index = nlohmann::json::parse(projectAssetFilesReadBytes(family / "index.json"), nullptr, false);
+        ASSERT_TRUE(index.is_object() && index["textures"].contains("strategy/odd.png"));
+        // (the index keeps the source's size, which scripts read; the file has the cooked one, in its header)
+        const nlohmann::json& entry = index["textures"]["strategy/odd.png"];
+        EXPECT_EQ(entry.value("width", 0), 100);
+        const std::string ktx = projectAssetFilesReadBytes(family / entry.value("file", ""));
+        uint32_t width = 0;
+        ASSERT_GE(ktx.size(), 24u);
+        std::memcpy(&width, ktx.data() + 20, sizeof(width));
+        EXPECT_EQ(width, settings ? 128u : 100u);
+
+        sprite::AtlasBuildInput atlas;
+        sprite::SpriteAtlasBuilder::gather(*h.project, "strategy/ui.spriteatlas", sprite::SpriteAtlasDocument(), "mobile", atlas, settings);
+        EXPECT_EQ(atlas.doc.settings.powerOfTwo, settings != nullptr);
+    }
+    fs::remove_all(assets / "strategy");
+    h.project->refreshAssetDatabase(true);
 }
 
 // `check` (#1487): an edit before #1465 stored an HDR image's settings with no type, which reads as `default`,

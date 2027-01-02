@@ -1356,7 +1356,7 @@ bool editor::Exporter::isCompiledBuild() const {
     if (config.mode != ExportMode::Player) return true;
     BuildMethod method = config.method;
     if (method == BuildMethod::Auto) parseBuildMethod(settings->settings().getBuildMethod(), method);
-    return method == BuildMethod::Compile || (method == BuildMethod::Auto && chooseBuildMethod(project, config, nullptr).method == BuildMethod::Compile);
+    return method == BuildMethod::Compile || (method == BuildMethod::Auto && chooseBuildMethod(project, config, nullptr, settings).method == BuildMethod::Compile);
 }
 
 void editor::Exporter::keepCompiledBuild() {
@@ -1684,6 +1684,26 @@ bool editor::Exporter::generateShaders(const ExportConfig& cfg, Project* sourceP
     return progress.finished && !progress.failed;
 }
 
+void editor::Exporter::takeBuildSettings() {
+    const ProjectSettings& values = settings->settings();
+    // S102: what a compiled build links: the caller's choice, else JASPER_ENGINE_LIBRARY (AC8: the MCP
+    // tests of the compile path force local), else the project's
+    if (config.engineLibrary == EngineLibraryMode::Auto) {
+        const char* forced = std::getenv("JASPER_ENGINE_LIBRARY");
+        if (!(forced && parseEngineLibraryMode(forced, config.engineLibrary))) parseEngineLibraryMode(values.getEngineLibrary(), config.engineLibrary);
+    }
+    if (config.mode == ExportMode::Player && !androidCompile) {
+        if (config.method == BuildMethod::Auto) {
+            BuildMethod saved = BuildMethod::Auto;
+            if (parseBuildMethod(values.getBuildMethod(), saved)) config.method = saved;
+        }
+        config.packNativeResources = config.packNativeResources || values.isPackContent();
+    }
+    if (config.mode == ExportMode::Web) config.webMultithreaded = config.webMultithreaded || values.getThreadingSettings().webMultithreaded;
+    // Build Settings > Development Build, whichever front end exports
+    config.developmentBuild = config.developmentBuild || values.isDevelopmentBuild();
+}
+
 void editor::Exporter::runExport() {
     // The editor's regeneration of its cooked cache (a change picked up meanwhile, a setting)
     // waits for the whole export, which loads and unloads the closed scenes. The export's
@@ -1724,31 +1744,15 @@ void editor::Exporter::runExport() {
         }
     }
 
-    // S102: what a compiled build links: the caller's choice, else JASPER_ENGINE_LIBRARY (AC8: the MCP
-    // tests of the compile path force local), else the project's
-    if (project && config.engineLibrary == EngineLibraryMode::Auto) {
-        const char* forced = std::getenv("JASPER_ENGINE_LIBRARY");
-        if (!(forced && parseEngineLibraryMode(forced, config.engineLibrary)))
-            parseEngineLibraryMode(settings->settings().getEngineLibrary(), config.engineLibrary);
-    }
+    if (project) takeBuildSettings();
 
     // a player for a target: prebuilt, or this export's Desktop/Web build (S30 D1); an Android
     // Compile build comes back here for its generation steps (runAndroidCompile)
     if (project && config.mode == ExportMode::Player && !androidCompile) {
-        if (config.method == BuildMethod::Auto) {
-            BuildMethod saved = BuildMethod::Auto;
-            if (parseBuildMethod(settings->settings().getBuildMethod(), saved)) config.method = saved;
-        }
-        config.packNativeResources = config.packNativeResources || settings->settings().isPackContent();
         runPlayerBuild();
         return;
     }
     const bool shaderGenerationOnly = (project == nullptr);
-    if (project && config.mode == ExportMode::Web)
-        config.webMultithreaded = config.webMultithreaded || settings->settings().getThreadingSettings().webMultithreaded;
-    // Build Settings > Development Build, whichever front end exports
-    if (project)
-        config.developmentBuild = config.developmentBuild || settings->settings().isDevelopmentBuild();
     // content-bundles R50: protection is a player build's (Build Settings > Build, build_project mode
     // player); this export would ship the content readable, so it is refused rather than made
     if (project && !holdFinish && (config.mode == ExportMode::Desktop || config.mode == ExportMode::Web) &&
@@ -4339,7 +4343,7 @@ bool editor::Exporter::prepareTitleArt() {
                 return;
             }
             // S81 R52: the documents a shipped Realtime or Glyph Atlas title reads ship
-            const TitleArtExportPlan plan = planTitleArtExport(project);
+            const TitleArtExportPlan plan = planTitleArtExport(project, settings);
             TitleArtExport::setRuntimeTitles(project, std::vector<std::string>(plan.runtimeTitles.begin(), plan.runtimeTitles.end()));
             // S87 R25: the languages localization.languages leaves out (after any rebake above)
             titleLanguages = planTitleLanguageShipping(project);
@@ -4398,7 +4402,7 @@ bool editor::Exporter::writeTitleArtRuntime() {
         auto doneFuture = done.get_future();
         editor::getEditorHost().enqueueMainThreadTask([this, &plan, &prebaked, &fonts, &cooked3D, &cook3D, &settingsError, &settingsFailed, &done, first, assetsDst, &platforms, &families]() {
             if (first) {
-                plan = planTitleArtExport(project);
+                plan = planTitleArtExport(project, settings);
                 // content-bundles R8: the titles of the bundles' scenes and prefabs only
                 if (bundleCook) {
                     auto outside = [this](const std::string& title) { return strippingPlan.outsideRestriction(title); };
@@ -4409,7 +4413,7 @@ bool editor::Exporter::writeTitleArtRuntime() {
                         for (auto it = titles->begin(); it != titles->end();) it = outside(*it) ? titles->erase(it) : std::next(it);
                 }
                 // the fonts first: the prebakes are keyed by the documents the player reads (relinked to the subsets)
-                fonts = shipTitleArtFonts(project, plan, assetsDst);
+                fonts = shipTitleArtFonts(project, plan, assetsDst, settings);
             }
             if (fonts.ok) writeTitleArtPrebakes(project, plan, assetsDst, platforms, prebaked);
             // a failed export keeps no prebake in progress (it holds the renderer's targets)
@@ -4682,7 +4686,7 @@ bool editor::Exporter::gatherSpriteAtlases(const std::vector<std::string>& platf
                     return asked.set_value();
                 }
                 sprite::AtlasBuildInput input;
-                sprite::SpriteAtlasBuilder::gather(*project, atlasPath, *doc, family, input);
+                sprite::SpriteAtlasBuilder::gather(*project, atlasPath, *doc, family, input, settings);
                 for (const sprite::AtlasMemberInput& m : input.members) {
                     if (m.kind != "texture" || gathered.referrers.count(m.path)) continue;
                     const fs::path absolute = project->getAssetsPath() / m.path;
@@ -4793,9 +4797,9 @@ bool editor::Exporter::cookTextures() {
             std::erase_if(terrainLayers->arrays, [this](const TerrainLayerArray& array) {
                 return !bundleCook && array.content.rfind("prefab ", 0) == 0 && !strippingPlan.leftOutReason(array.content.substr(7)).empty();
             });
-            scriptTerrainSources = terrainSourcesOfScripts(*project, *terrainLayers);
+            scriptTerrainSources = terrainSourcesOfScripts(*project, *terrainLayers, settings);
         }
-        gathered.set_value(TextureExport::gather(*project, inputs, gatherError));
+        gathered.set_value(TextureExport::gather(*project, inputs, gatherError, settings));
     });
     if (!gatheredFuture.get()) {
         setError("Texture import settings: " + gatherError);
@@ -4817,7 +4821,7 @@ bool editor::Exporter::cookTextures() {
     // project's files and not these
     TerrainSliceCook terrainSlices;
     if (terrainLayers) {
-        if (!gatherTerrainSliceInputs(*project, *terrainLayers, scriptTerrainSources, inputs, terrainSlices, gatherError)) {
+        if (!gatherTerrainSliceInputs(*project, *terrainLayers, scriptTerrainSources, inputs, terrainSlices, gatherError, settings)) {
             setError("Terrain layers: " + gatherError);
             return false;
         }
@@ -4869,7 +4873,7 @@ bool editor::Exporter::cookTextures() {
     const TextureExportResult result = TextureExport::cookForExport(*project, inputs, families, getExportProjectRoot() / "assets",
         (int)config.buildJobs, [this](int done, int total, const std::string& path) {
             setDetail("Cooking textures " + std::to_string(done) + "/" + std::to_string(total) + ": " + path);
-        }, [this]() { return isCancelled(); });
+        }, [this]() { return isCancelled(); }, settings);
     if (!result.ok) {
         if (result.error != "cancelled") setError("Texture cook failed: " + result.error);
         else setError("Build cancelled");
@@ -5482,6 +5486,7 @@ bool editor::Exporter::checkShaderBudgets() {
     // a bundle built alone is no whole game: the player that mounts it is checked
     if (action == shadercost::BudgetAction::Off || (platform != "android" && platform != "web") || (bundleCook && bundleCook->bundleOnly)) return true;
     shadercost::BudgetRequest request;
+    request.settings = settings;
     request.gpus = shadercost::effectiveTargetGpus(settings->settings().getShaderCostGpus());
     if (!shadercost::hasLimits(request.gpus)) {
         Out::info("Shader budget skipped: no cycle limit is set (Project Settings > Quality > Shader Cost)");
@@ -7777,10 +7782,11 @@ std::string editor::Exporter::videoUrlScene(const Project& project) {
     return "";
 }
 
-std::vector<std::string> editor::Exporter::androidManifestPermissions(const Project& project, const AndroidProjectSettings& android,
+std::vector<std::string> editor::Exporter::androidManifestPermissions(const Project& project, const Project& settings,
                                                                       bool development, const fs::path& codeRoot,
                                                                       const std::vector<fs::path>& codeDirs, bool report,
                                                                       std::string* undeclaredInternet) {
+    const AndroidProjectSettings& android = settings.settings().getAndroidProjectSettings();
     // INTERNET: Internet Access "require", the permission ticked, or a network client in the shipped code
     // (Lua, HTML UI Lua, C++ scripts)
     bool internet = android.permissions.count("internet") > 0 || android.internetAccess == AndroidInternetAccess::Require;
@@ -7823,7 +7829,7 @@ std::vector<std::string> editor::Exporter::androidManifestPermissions(const Proj
     // what the scripts' platform services need, on top of the chosen permissions; RECORD_AUDIO only for a
     // game that declares microphone use (Player > Microphone Usage Description)
     std::set<std::string> permissions = androidPermissionsWithMicrophone(android.permissions,
-                                                                         !project.settings().getApplicationSettings().microphoneUsageDescription.empty());
+                                                                         !settings.settings().getApplicationSettings().microphoneUsageDescription.empty());
     const ScriptServiceUse serviceUse = scanScriptServiceUse(webSourceRoots(&project));
     if (serviceUse.vibrate && permissions.insert("vibrate").second && report) {
         Out::info("Android: added the VIBRATE permission (System.vibrate in %s)", serviceUse.vibrateFile.filename().string().c_str());
@@ -7995,7 +8001,7 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     warnAndroidMouse(exportRoot, {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"});
     std::string undeclaredInternet;
     const std::vector<std::string> permissions =
-        androidManifestPermissions(*project, android, config.developmentBuild || config.buildType == "Debug", exportRoot,
+        androidManifestPermissions(*project, *settings, config.developmentBuild || config.buildType == "Debug", exportRoot,
                                    {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"}, true, &undeclaredInternet);
     if (!undeclaredInternet.empty()) warn("W-ANDROID-INTERNET", undeclaredInternet);
     for (const std::string& permission : permissions) {

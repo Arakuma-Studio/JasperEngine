@@ -1229,6 +1229,19 @@ TEST(BuildMethod, AndroidReasonsTakeTheirRoute) {
     // the other platforms have no route
     EXPECT_EQ(Exporter::chooseBuildMethod(project.get(), linuxConfig(), nullptr).androidRoute, AndroidRoute::None);
 
+    // a Build Profile's own dependency needs Gradle too (red before: the project's settings chose, and the build
+    // was a prebuilt one without the dependency)
+    fs::remove(dir / "plugins/native/cpp/Steam.cpp");
+    project->settings().setScriptDirs({});
+    const std::shared_ptr<Project> profile = Project::makeSettingsSnapshot(*project);
+    profile->settings().getAndroidProjectSettings().gradleDependencies = {"com.example:ads:1.0"};
+    EXPECT_EQ(androidChoice(*project).method, BuildMethod::Prebuilt);
+    choice = Exporter::chooseBuildMethod(project.get(), configFor(BuildPlatform::Android), nullptr, profile.get());
+    EXPECT_EQ(choice.method, BuildMethod::Compile);
+    EXPECT_EQ(choice.androidRoute, AndroidRoute::Template);
+    TestTempDir::write(dir / "plugins/native/cpp/Steam.cpp", "int steam;\n");
+    project->settings().setScriptDirs({dir / "scripts"});
+
     // the template route: whatever needs Gradle, with or without C++ beside it
     const std::pair<const char*, const char*> files[] = {
         {"plugins/native/android/java/com/me/Ads.java", "Java/Kotlin plugins"},

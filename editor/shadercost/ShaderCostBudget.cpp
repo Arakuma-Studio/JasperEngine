@@ -182,7 +182,8 @@ namespace {
 
     class Run {
     public:
-        Run(Project* project, const BudgetRequest& request, ShaderCostService& service): project(project), request(request), service(service) {}
+        Run(Project* project, const BudgetRequest& request, ShaderCostService& service):
+            project(project), settings(request.settings ? request.settings : project), request(request), service(service) {}
 
         BudgetReport report;
 
@@ -190,7 +191,7 @@ namespace {
             std::vector<TargetGpu> gpus = request.gpus;
             ToolSearch search;
             onMainThread([&]() {
-                const std::vector<TargetGpu>& targets = targetGpus(project);
+                const std::vector<TargetGpu>& targets = targetGpus(settings);
                 report.mainGpu = mainGpu(targets);
                 if (gpus.empty()) gpus = targets;
                 search = ShaderCostService::searchFor(project);
@@ -231,6 +232,7 @@ namespace {
 
     private:
         Project* project;
+        Project* settings;   // the build's
         const BudgetRequest& request;
         ShaderCostService& service;
         std::vector<TargetGpu> measured;
@@ -244,7 +246,7 @@ namespace {
         void groupByTier() {
             onMainThread([&]() {
                 for (const TargetGpu& gpu : measured) {
-                    const DeviceTier tier = gpuTier(gpu.core, project);
+                    const DeviceTier tier = gpuTier(gpu.core, settings);
                     auto group = std::find_if(tiers.begin(), tiers.end(), [tier](const TierGpus& other) { return other.tier == tier; });
                     if (group == tiers.end()) group = tiers.insert(tiers.end(), {tier, {}});
                     group->gpus.push_back(gpu);
@@ -325,7 +327,7 @@ namespace {
             } else {
                 onMainThread([&]() {
                     SceneProject* open = project->getScene(id);
-                    if (open && open->scene) budget.targets = sceneShaders(project, open, phone);
+                    if (open && open->scene) budget.targets = sceneShaders(project, open, phone, settings);
                 });
             }
             // a game that plays with a simulated tier draws that one, whatever was asked for
@@ -369,7 +371,7 @@ namespace {
         bool countFrame(SceneBudget& budget, const std::string& phone) {
             std::shared_ptr<ShaderCoverageRun> count;
             const std::string step = "Counting the pixels of " + budget.name;
-            onMainThread([&]() { count = std::make_shared<ShaderCoverageRun>(project, budget.sceneId, phone); });
+            onMainThread([&]() { count = std::make_shared<ShaderCoverageRun>(project, budget.sceneId, phone, settings); });
             try {
                 for (bool done = false; !done;) {
                     const bool running = go(step);
