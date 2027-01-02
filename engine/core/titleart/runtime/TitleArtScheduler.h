@@ -45,6 +45,8 @@ namespace jasperengine::titleart {
         double editorFrameBudgetMs = 8.0;
         double releaseDelaySeconds[DEVICE_PLATFORM_GROUP_COUNT] = {10.0, 3.0, 3.0};
         double cacheBudgetMiB[DEVICE_PLATFORM_GROUP_COUNT] = {64.0, 16.0, 16.0};
+        // Effects Quality: the layer effects and generators as drawn on a computer, or their mobile versions
+        bool fullEffects[DEVICE_PLATFORM_GROUP_COUNT] = {true, false, false};
         // the display height UI titles render for (R11; 0: the canvas height, one output pixel per
         // canvas pixel): a Realtime UI title's resolution and its prebake x height / canvas height
         int referenceHeight = 0;
@@ -60,8 +62,8 @@ namespace jasperengine::titleart {
 
     // A build's copy of the project's settings (written by the export, read at its first Realtime or
     // Glyph Atlas title): {"version": 1, "frame_budget_ms": {desktop, mobile, web},
-    // "release_delay_s": {...}, "cache_budget_mib": {...}, "reference_height": n}. Absent members keep
-    // `settings`'; false for text that is not a version 1 object
+    // "release_delay_s": {...}, "cache_budget_mib": {...}, "effects_quality": {desktop: "full"|"mobile", ...},
+    // "reference_height": n}. Absent members keep `settings`'; false for text that is not a version 1 object
     constexpr const char* TITLE_ART_RUNTIME_SETTINGS_PATH = "je-titleart/settings.json";
     JASPERENGINE_API bool parseTitleArtRuntimeSettings(const std::string& text, TitleArtRuntimeSettings& settings);
 

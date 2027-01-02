@@ -1429,8 +1429,8 @@ CASES = [
         "text_at_issue": "docs/mcp/guide/terrain-materials.md: Material budget and tiers; graphics.terrainQuality.<platform>",
         "source": "T3 AC51",
         "prompt": "Use the Low terrain quality on Android.",
-        "results": [
-            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.", {"changed": ["graphics.terrainQuality.android"]})},
+        "mocks": [
+            {"tool": "set_project_settings", "result": real("Set 1 project setting; saved project.yaml.", {"changed": ["graphics.terrainQuality.android"]})},
         ],
         "checks": {"calls": ["set_project_settings"], "edits_must_not": [r"project\.yaml$"]},
         "max_turns": 8,

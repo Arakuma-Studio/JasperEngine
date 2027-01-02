@@ -256,7 +256,7 @@ tick), `raycast`, `findClosestEdge`, `samplePathPosition`, `nextOffMeshLinkData`
 - Carving obstacles need `runtimeCarving` on the surface; without it they are avoided like any
   agent (logged once). A surface carves at most `maxCarvingObstacles` (default 128; read when the
   navmesh is created); more are avoided instead, with a warning. `set_navigation_settings
-  carve_tiles_per_tick` (0 Auto: 4 on desktop, 2 on Android, iOS and web; 1-64) is how many carved
+  carve_tiles_per_tick` (0 Auto: 2, or 4 on desktop with `quality.platform_defaults` per_platform; 1-64) is how many carved
   tiles each surface rebuilds per fixed tick.
 - `onDestinationReached` fires only at the destination: an agent at the end of a Partial path
   stops there with `pathStatus` Partial and gets `onPathFailed` instead.

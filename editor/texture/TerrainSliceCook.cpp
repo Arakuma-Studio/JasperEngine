@@ -86,16 +86,6 @@ namespace {
         return out;
     }
 
-    // why an array cannot be cooked, from its plan alone; empty when it can
-    std::string planProblem(const TerrainLayerArray& array) {
-        if (std::none_of(array.plan.sliceKeys.begin(), array.plan.sliceKeys.end(), [](const std::string& key) { return key.empty(); })) return {};
-        if (array.volume) return "a material slot has no color map";
-        for (const TerrainSurfaceLayer& layer : array.layers) {
-            if (layer.colorTexture.empty()) return "a layer has no color map";
-        }
-        return "it has " + std::to_string(array.layers.size()) + " layers, not a multiple of 3";
-    }
-
     struct ArraySize {
         int width = 0;
         int height = 0;
@@ -171,8 +161,6 @@ bool editor::gatherTerrainSliceInputs(Project& project, const TerrainLayerArrays
     for (size_t a = 0; a < arrays.arrays.size(); a++) {
         const TerrainLayerArray& array = arrays.arrays[a];
         ArraySize& size = sizes[a];
-        size.problem = planProblem(array);
-        if (!size.problem.empty()) continue;
         for (const TerrainSurfaceLayer& layer : array.layers) {
             for (size_t m = 0; const Texture* texture = mapsOf(layer, m); m++) {
                 // without PBR a layer draws its color alone
@@ -194,11 +182,13 @@ bool editor::gatherTerrainSliceInputs(Project& project, const TerrainLayerArrays
     }
     // then the largest of the arrays it shares a slice with, until none grows
     std::map<std::string, std::pair<int, int>> sliceSizes;
+    std::vector<std::vector<std::string>> sliceKeys;
+    for (const TerrainLayerArray& array : arrays.arrays) sliceKeys.push_back(terraincore::cookedSliceKeys(array.plan));
     for (bool grew = true; grew;) {
         grew = false;
         for (size_t a = 0; a < sizes.size(); a++) {
             if (!sizes[a].problem.empty()) continue;
-            for (const std::string& key : arrays.arrays[a].plan.sliceKeys) {
+            for (const std::string& key : sliceKeys[a]) {
                 std::pair<int, int>& shared = sliceSizes[key];
                 const std::pair<int, int> largest(std::max(shared.first, sizes[a].width), std::max(shared.second, sizes[a].height));
                 if (largest != shared || sizes[a].width != largest.first || sizes[a].height != largest.second) grew = true;
@@ -223,8 +213,8 @@ bool editor::gatherTerrainSliceInputs(Project& project, const TerrainLayerArrays
         if (!array.ships) continue;
         std::unique_ptr<terraincore::DetailSliceBuilder> builder;
         std::set<std::string> keys;
-        for (size_t s = 0; s < array.plan.sliceKeys.size(); s++) {
-            const std::string key = terraincore::cookedSliceIndexKey(array.plan.sliceKeys[s]);
+        for (size_t s = 0; s < sliceKeys[a].size(); s++) {
+            const std::string key = terraincore::cookedSliceIndexKey(sliceKeys[a][s]);
             keys.insert(key);
             if (inputs.count(key)) continue;
             if (!builder) {

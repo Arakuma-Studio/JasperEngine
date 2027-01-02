@@ -199,6 +199,14 @@ bool jasperengine::titleart::parseTitleArtRuntimeSettings(const std::string& tex
     group("frame_budget_ms", settings.frameBudgetMs, 0.25, 16.0);
     group("release_delay_s", settings.releaseDelaySeconds, 0.0, 600.0);
     group("cache_budget_mib", settings.cacheBudgetMiB, 1.0, 4096.0);
+    auto effects = root.find("effects_quality");
+    if (effects != root.end() && effects->is_object()){
+        static const char* const names[DEVICE_PLATFORM_GROUP_COUNT] = {"desktop", "mobile", "web"};
+        for (size_t g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++){
+            auto value = effects->find(names[g]);
+            if (value != effects->end() && value->is_string()) settings.fullEffects[g] = value->get<std::string>() == "full";
+        }
+    }
     auto height = root.find("reference_height");
     if (height != root.end() && height->is_number_integer()) settings.referenceHeight = std::max(0, height->get<int>());
     return true;

@@ -278,6 +278,8 @@ def main() -> int:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     CASES = module.CASES
+    if unknown := [problem for c in CASES for problem in grade.unknown_keys(c)]:
+        sys.exit("\n".join(unknown))
     if not args.appdir:
         sys.exit("--appdir (or ORQUESTER_APPDIR) is required: the eval runs only on Orquester-managed accounts")
     repo = HERE.parents[2]

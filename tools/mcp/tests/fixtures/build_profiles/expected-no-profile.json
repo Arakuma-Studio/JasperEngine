@@ -91,6 +91,7 @@
     "physics3D.maxBodies",
     "physics3D.maxBodyPairs",
     "physics3D.maxContactConstraints",
+    "platformDefaults",
     "player",
     "player.allowInsecureHttp",
     "player.allowedOrientations",

@@ -7,6 +7,7 @@
 #include "object/TerrainEdit.h"
 #include "physics/JoltShapeBuilder.h"
 #include "texture/TextureData.h"
+#include "util/TerrainMapUtils.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -51,7 +52,7 @@ std::vector<editor::TerrainIssue> editor::TerrainIssues::check(TerrainComponent&
         add(issues, "macro_without_layers", S::Warning, "Macro Variation applies once the terrain has a layer: set_terrain_maps layers adds one.");
     }
     if (isTerrainWorld) return issues;
-    if (terrain.heightMap.empty()){
+    if (!TerrainMapUtils::hasMap(terrain.heightMap)){
         add(issues, "no_height_map", S::Error, "The terrain has no height map.", TerrainIssueFix::CreateTerrain, "Create Terrain...");
         return issues;
     }

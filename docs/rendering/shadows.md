@@ -101,8 +101,9 @@ without the code the tier never runs (the receiver plane, blended cascades, the 
 registers a mobile GPU runs out of; a desktop draws Low with the general variants. An export builds
 the `Lim` and the general variants for a platform only where it can reach the Low tier and one above
 it: the platform's tier, the scenes' and scripts' Quality, and the Device Tiers' Shadow Quality cap
-decide. By default an Android or iOS build has the `Lim` ones alone, a web build both, a desktop
-build the general ones. Scenes of Quality Auto, and scenes whose scripts set
+decide. With **Platform Defaults** at **Per Platform** an Android or iOS build has the `Lim` ones
+alone, a web build both, a desktop build the general ones; with **Equal**, whose tier is Medium
+everywhere, every build has the general ones, and a phone pays for their registers. Scenes of Quality Auto, and scenes whose scripts set
 `shadowQuality`, ship both; an export then cooks the `Shq` variants only for the shader backends of
 platforms whose tier is High or above (GLES3 ships to Android and the web, Vulkan to Android,
 Linux and Windows, OpenGL to the desktops, Metal and Direct3D to theirs). A build where a scene's
