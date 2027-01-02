@@ -230,6 +230,25 @@ TEST(UnreadableFiles, RemoveUnusedDeletesNothingWhenAFolderCannotBeOpened) {
 }
 #endif
 
+// A page in a folder linked into the assets is a page of the project
+TEST(UnreadableFiles, RemoveUnusedKeepsWhatAPageInALinkedFolderUses) {
+    const TestTempDir dir("unreadable-files"), elsewhere("unreadable-files");
+    std::error_code noLinks;   // (Windows makes them only for some accounts)
+    fs::create_directory_symlink(elsewhere.path(), dir / "linked", noLinks);
+    if (noLinks) GTEST_SKIP() << "no links here: " << noLinks.message();
+    editor::htmlui::ImportTarget target;
+    target.projectRoot = target.assetsDir = dir.path();
+    ASSERT_TRUE(editor::htmlui::ImportManifestWriter(dir.path()).add({htmluiImport("used.png"), htmluiImport("unused.png")}));
+    TestTempDir::write(dir / "htmlui-imports/images/used.png", "u");
+    TestTempDir::write(dir / "htmlui-imports/images/unused.png", "n");
+    TestTempDir::write(elsewhere / "page.html", "<html><body><img src=\"https://images.example.com/used.png\"></body></html>");
+    fs::create_directory_symlink(dir.path(), elsewhere / "back", noLinks);   // no endless walk
+
+    const editor::htmlui::RemoveUnusedResult result = editor::htmlui::removeUnusedImports(target);
+    EXPECT_EQ(result.error, "");
+    EXPECT_EQ(result.deletedFiles, std::vector<std::string>{"htmlui-imports/images/unused.png"});
+}
+
 // The project's own lines below the editor's block of .gitignore are kept when the block is brought up to date
 TEST(UnreadableFiles, AGitignoreThatIsNotReadWholeIsLeftAlone) {
     const TestTempDir dir("unreadable-files");

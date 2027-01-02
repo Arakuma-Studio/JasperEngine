@@ -21,7 +21,7 @@ namespace jasperengine::editor::htmlui {
 
     std::vector<RemoteResourceState> remoteResourceStates(const ImportTarget& target, const std::string& documentPath);
 
-    // Every .html/.htm/.css/.rml/.rcss file of the assets (hidden and build directories skipped), asset-relative
+    // Every .html/.htm/.css/.rml/.rcss file of the assets (linked folders included, hidden and build directories skipped), asset-relative
     // (`error`: a folder that could not be opened, or listed to its end; without it, one without permission is skipped)
     std::vector<std::string> findProjectDocuments(const ImportTarget& target, std::string* error = nullptr);
 

@@ -4,6 +4,7 @@
 #include "HtmlUiImportMaintenance.h"
 #include "util/FileUtils.h"
 #include "io/watch/FileWatcher.h"
+#include "io/watch/LinkedFolders.h"
 #include "io/watch/SharedFileReader.h"
 #include "util/SafeWrite.h"
 
@@ -61,8 +62,9 @@ std::vector<std::string> jasperengine::editor::htmlui::findProjectDocuments(cons
     // a folder it may not read ends the listing for a caller that asks: a page in it would be missed
     const fs::directory_options options = error ? fs::directory_options::none : fs::directory_options::skip_permission_denied;
     fs::path at = target.assetsDir;
-    fs::recursive_directory_iterator it(target.assetsDir, options, ec);
-    for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)){
+    // (linked folders too: their pages are the project's)
+    watch::LinkedDirectoryIterator it(target.assetsDir, options, ec);
+    for (; !ec && it != watch::LinkedDirectoryIterator(); it.increment(ec)){
         at = it->path();
         if (it->is_directory(ec)){
             if (skippedDirectory(it->path().filename()) || ExcludedFolders::isExcluded(it->path()))
