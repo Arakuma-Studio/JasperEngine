@@ -201,6 +201,31 @@ TEST_F(TerrainMapCleanupTest, KeepsTheMapsNamedInAnyFolder) {
     project->getScenes().pop_back();
 }
 
+// A map renamed in the Project window while the scene that uses it is closed: the scene keeps the old name
+// and finds the file by its GUID (S04 R13). A script can name it that way too
+TEST_F(TerrainMapCleanupTest, KeepsAMapNamedByItsGuidAlone) {
+    const fs::path maps[] = {strayMap("terrain_edit_9_9_height_1.png"), strayMap("terrain_edit_9_9_height_2.png"), strayMap("terrain_edit_9_9_height_3.png")};
+    refreshAssets();
+    std::vector<std::string> guids;
+    for (const fs::path& map : maps) {
+        ASSERT_TRUE(fs::exists(SetAssetMetaCmd::metaPathOf(map)));
+        guids.push_back(project->getAssetDatabase().getGuid(project->normalizeToProjectRelative(map)));
+        ASSERT_EQ(guids.back().size(), 32u);
+    }
+    const fs::path root = project->getProjectPath();
+    jasperengine::test::TestTempDir::write(root / "Closed.scene", "heightMap:\n  path: terrain_maps/terrain_edit_9_9_height_7.png\n  guid: " + guids[0] + "\n");
+    jasperengine::test::TestTempDir::write(root / "scripts" / "Swap.lua", "local map = '" + guids[1] + "'\n");
+    // (a longer run of digits is a checksum)
+    jasperengine::test::TestTempDir::write(root / "scripts" / "Sums.txt", guids[2] + "0123abcd\n");
+
+    closeAgain();
+
+    EXPECT_TRUE(fs::exists(maps[0])) << "a closed scene names it";
+    EXPECT_TRUE(fs::exists(SetAssetMetaCmd::metaPathOf(maps[0])));
+    EXPECT_TRUE(fs::exists(maps[1])) << "a script names it";
+    EXPECT_FALSE(fs::exists(maps[2])) << "the collector did not run";
+}
+
 // What is not there now may name a map: a scene project.yaml lists, a folder linked from another drive
 TEST_F(TerrainMapCleanupTest, MovesNothingWhileAListedSceneOrALinkedFolderIsMissing) {
     giveHeight16(16);

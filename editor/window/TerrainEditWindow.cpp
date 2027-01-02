@@ -20,6 +20,7 @@
 #include "DocumentFile.h"
 #include "SceneBackup.h"
 #include "asset/ExcludedFolders.h"
+#include "asset/Guid.h"
 #include "io/watch/LinkedFolders.h"
 #include "jobs/JobSystem.h"
 #include "util/FileUtils.h"
@@ -94,6 +95,7 @@
 #include <set>
 #include <span>
 #include <system_error>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -155,19 +157,46 @@ static void collectTerrainMapTokens(const std::string& content, std::unordered_s
 
 // What the files on disk say of the terrain maps, at a project's close
 struct TerrainMapReferences {
+    std::unordered_multimap<Guid, std::string> guids;   // the maps asked about, by the GUIDs in their sidecars
     std::unordered_set<std::string> named;
     std::vector<fs::path> documents;    // scenes and prefabs that have to parse
     std::vector<fs::path> others;       // what may be text too (a script): read only when maps are left
     std::string failed;                 // what could not be read: it may hold the only reference to a map
 };
 
-static bool readTerrainMapNames(const fs::path& file, TerrainMapReferences& references){
+// Calls visit for each GUID of a text: a run of 32 hex digits, no more
+template<typename Visit>
+static void forEachGuid(const std::string& content, Visit&& visit){
+    constexpr size_t LENGTH = 32;
+    const auto isHex = [&](size_t i){ return std::isxdigit(static_cast<unsigned char>(content[i])) != 0; };
+    for (size_t start = 0; start + LENGTH <= content.size();){
+        size_t run = start + LENGTH;   // back over the digits that end where a GUID from here would
+        while (run > start && isHex(run - 1)) run--;
+        if (run > start){
+            start = run;
+            continue;
+        }
+        size_t end = start + LENGTH;
+        while (end < content.size() && isHex(end)) end++;
+        if (end == start + LENGTH) visit(Guid::parse(std::string_view(content).substr(start, LENGTH)));
+        start = end;
+    }
+}
+
+// A map counts as named by its file's name and by its GUID alone: a rename leaves the old name in closed scenes
+static bool readTerrainMapNames(const fs::path& file, const std::unordered_multimap<Guid, std::string>& guids, TerrainMapReferences& references){
     std::string content;
     if (!DocumentFiles::readBytes(file, content)){
         references.failed = FileUtils::pathToUtf8(file);
         return false;
     }
     collectTerrainMapTokens(content, references.named);
+    if (!guids.empty()){
+        forEachGuid(content, [&](const Guid& guid){
+            const auto [first, last] = guids.equal_range(guid);
+            for (auto it = first; it != last; ++it) references.named.insert(it->second);
+        });
+    }
     return true;
 }
 
@@ -214,7 +243,7 @@ static bool collectTerrainMapDiskReferences(const Project& project, const fs::pa
         const std::string name = path.string();
         const bool scene = Util::isSceneFile(name) || Util::isPrefabFile(name);
         if (scene || Util::isMaterialFile(name) || path.extension() == presets::EXTENSION){
-            if (!readTerrainMapNames(path, references)){
+            if (!readTerrainMapNames(path, references.guids, references)){
                 return false;
             }
             if (scene && !below(path, noAssets)) references.documents.push_back(path);
@@ -245,7 +274,7 @@ static bool collectTerrainMapTextReferences(TerrainMapReferences& references){
             return;
         }
         TerrainMapReferences here;
-        const bool readable = readTerrainMapNames(path, here);
+        const bool readable = readTerrainMapNames(path, references.guids, here);
         if (readable && here.named.empty()){
             return;
         }
@@ -323,6 +352,18 @@ void editor::TerrainEditWindow::collectUnusedTerrainMaps(Project* project){
     }
 
     TerrainMapReferences references;
+    for (const fs::path& candidate : candidates){
+        const std::string filename = candidate.filename().string();
+        const std::string owner = TerrainMapUtils::sidecarOwner(filename);
+        if (owner == filename) continue;
+        std::string sidecar;
+        if (!DocumentFiles::readBytes(candidate, sidecar)){
+            keepAll(FileUtils::pathToUtf8(candidate) + " could not be read.");
+            return;
+        }
+        // (the GUIDs it had before too)
+        forEachGuid(sidecar, [&](const Guid& guid){ references.guids.emplace(guid, owner); });
+    }
     const fs::path path = project->getProjectPath();
     bool complete = collectTerrainMapDiskReferences(*project, path, false, references);
     for (const fs::path& root : {project->getAssetsPath(), project->getLuaPath()}){
@@ -343,7 +384,7 @@ void editor::TerrainEditWindow::collectUnusedTerrainMaps(Project* project){
     for (const fs::path& document : references.documents) read.insert(document.lexically_normal());
     for (size_t i = 0; complete && i < listed.size(); i++){
         if (!read.insert(listed[i]).second) continue;
-        complete = readTerrainMapNames(listed[i], references);
+        complete = readTerrainMapNames(listed[i], references.guids, references);
         references.documents.push_back(listed[i]);
     }
     const auto dropNamed = [&](){

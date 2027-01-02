@@ -79,7 +79,7 @@ goes wrong, and the rules code that writes files or adds serialized data follows
 - **A terrain map nothing uses any more is moved away, not deleted.** When you close a project you saved
   something in, the map files the editor made (`terrain_maps/terrain_edit_*`) that no scene, prefab,
   material, preset, script or other text file names go to `.jasperengine/backup/terrain-maps/`, and are deleted
-  there after 30 days. The Console names them. A name counts in every folder but the hidden ones, in the trash, in
+  there after 30 days. The Console names them. A map's GUID counts as its name does. A name counts in every folder but the hidden ones, in the trash, in
   the scene backups and in the files a revert replaced. None is moved while one of those files cannot be read, a scene `project.yaml`
   lists is missing, a linked folder cannot be reached, or another editor has the project's lock. A map only
   another branch or a stash names is moved as well: when a Terrain says that its map could not be read, it names
