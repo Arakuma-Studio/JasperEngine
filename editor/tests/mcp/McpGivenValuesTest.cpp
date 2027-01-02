@@ -324,18 +324,16 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
     }
     // by intent a camera given a target looks at it, also when it is the target it had
     const Entity camera = make(ComponentType::CameraComponent);
-    ASSERT_EQ(set(camera, ComponentType::CameraComponent, "useTarget", false), "");
+    EXPECT_EQ(set(camera, ComponentType::CameraComponent, "useTarget", false), "");
     YAML::Node looking = encoded(camera, ComponentType::CameraComponent);
-    ASSERT_EQ(set(camera, ComponentType::CameraComponent, "target", McpValues::yamlToJson(looking["target"])), "");
+    EXPECT_EQ(set(camera, ComponentType::CameraComponent, "target", McpValues::yamlToJson(looking["target"])), "");
     looking["useTarget"] = true;
     EXPECT_EQ(text(camera, ComponentType::CameraComponent), YAML::Dump(looking));
     // the type only a UI camera reads is for that one alone
     EXPECT_EQ(set(camera, ComponentType::CameraComponent, "type", "perspective"), "");
     EXPECT_EQ(set(camera, ComponentType::CameraComponent, "type", "camera_perspective"), "") << "the scene file's name of the type it has";
     EXPECT_NE(set(camera, ComponentType::CameraComponent, "type", "camera_ui").find("is not one of"), std::string::npos);
-    std::string all;
-    for (const std::string& line : odd) all += "\n  " + line;
-    EXPECT_EQ(all, "");
+    for (const std::string& line : odd) ADD_FAILURE() << "does not come back as it was read: " << line;
     for (const NotAsRead& entry : NOT_AS_READ) EXPECT_TRUE(met.count(entry.property)) << entry.property << " comes back now: take it off the table";
     // these write nothing at their defaults
     EXPECT_EQ(nothingToRead, (std::set<std::string>{"audiosnapshot", "safearea", "terrainworld", "vertexcolors"}));
