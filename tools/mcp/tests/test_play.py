@@ -543,7 +543,7 @@ async def test_stop_writes_no_scene(ed: Editor):
     """S98 REQ-27 (AC27): Stop writes no scene file. The variant a script's object drew with, which
     no scene lists, goes to ShaderWarmup.json, written only when it gains a key; the build list
     (get_build_info, what an export ships) has it."""
-    played = (await ed.call("create_scene", name="StopPlayed", type="3D", path="scenes/StopPlayed"))["scene"]["id"]
+    played = (await ed.call("create_scene", name="StopPlayed", type="3D", path="scenes/StopPlayed", in_build=True))["scene"]["id"]
     await ed.call("create_entity", scene=played, type="empty", name="Maker")
     await ed.call("create_script", kind="lua", name="StopMaker", entity="Maker", scene=played, content=STOP_MAKER)
     other = (await ed.call("create_scene", name="StopOther", type="3D", path="scenes/StopOther"))["scene"]["id"]
