@@ -16,6 +16,7 @@
 #include "jobs/JobSystem.h"
 #include "save/SaveGameStore.h"
 #include "util/SafeWrite.h"
+#include "util/ZipArchive.h"
 #include "vat/VatAssetFiles.h"
 
 #include "support/TestTempDir.h"
@@ -106,6 +107,14 @@ namespace {
                  cook::JPakStats stats;
                  std::string error;
                  return cook::writeJPak(root / "content", root / "game.jpak", {}, stats, error);
+             }},
+            {"an Android package", "lib/libgame.so", std::string(LENGTH, 'l'),
+             [](const fs::path& root) {
+                 const TestTempDir out("unreadable-files");
+                 ZipWriter package;
+                 std::string error;
+                 return package.open(out / "game.apk", error) && package.addFile("lib/arm64-v8a/libgame.so", root / "lib/libgame.so", true, error) &&
+                        package.finish(error);
              }},
             // (cut at a line's end it still parses, as a shorter list)
             {"the public bundle keys", "EditorSettings/BundleSigning.yaml", "formatVersion: 1\n" + std::string(LENGTH, '\n') + "future: 1\n",
