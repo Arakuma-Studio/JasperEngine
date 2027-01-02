@@ -371,6 +371,11 @@ TEST_P(FileWatcherTests, AFileMovedWithOtherBytesDuringARescanIsMovedThenModifie
     const fs::path from = dir.path / "a.lua", to = dir.path / "b.lua";
     writeText(from, "one");
     startWatching();
+    // FSEvents can still report that write. Handled after the rename, it is the removal of a.lua, and the
+    // flush below would report it before the rescan: no overflow can, its notice comes in order, before
+    // the flush ends
+    ASSERT_TRUE(service.flush(hangGuard()));
+    EXPECT_TRUE(take().empty());
     service.setSuppressDeliveryForTesting(true);
     std::error_code ec;
     fs::rename(from, to, ec);
