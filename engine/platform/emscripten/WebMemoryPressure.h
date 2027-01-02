@@ -13,7 +13,7 @@
 namespace jasperengine::web {
 
     // what a page on a phone or tablet may use before its warning when the project sets no budget
-    // (Project Settings > Web > Memory Budget): an estimate, browsers publish no figure
+    // (Project Settings > Player > Web > Memory Budget): an estimate, browsers publish no figure
     constexpr uint64_t PHONE_MEMORY_BUDGET = 768ull << 20;
 
     // `setMiB` 0: automatic; `heapMax`: the most the page's WebAssembly memory may grow to

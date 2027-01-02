@@ -224,6 +224,10 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
   gives no WebGL 2 context: the page says why the game does not start. `GATE=web-pixel-ratio` runs it at a
   device scale factor of 3 with Max Pixel Ratio 2: two canvas pixels a side for a CSS pixel, the same CSS size
   and the same pointer positions.
+- `GATE=web-mouse-look` (after `WEB_PROJECT=input tools/build.sh web`): a captured mouse turns the look only
+  while the browser has it locked. `GATE=web-mouse-look-refused` and `GATE=web-mouse-look-no-api` run it in a
+  browser that refuses the lock or has none, where the free pointer turns the look, and
+  `GATE=web-mouse-look-ratio` at a device scale factor of 2, where the same movement turns it as far.
 - `GATE=pixel-perfect` (after
   `WEB_PROJECT=pixel-perfect tools/build.sh web`) runs at a device scale factor of 3 and checks that
   a Pixel Perfect Camera sizes the canvas backing store at its CSS size times `devicePixelRatio` and

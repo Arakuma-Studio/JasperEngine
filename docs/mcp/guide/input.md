@@ -20,7 +20,7 @@ agent drives and checks it with `send_input`, `get_input_state` (group `gameplay
 | `Input.getKeyLabel(key)` | what the user's keyboard prints on a key ("Z" for `"w"` on a French one): show it in prompts, never the key's name |
 | `Input.getPressedControl()` | the first control pressed this frame by name (`"space"`, `"mouse_left"`, `"gamepad_a"`, `"left_x+"`, `"right_trigger"`), nil when none: "press a key" screens |
 | `Input.getMouseDelta()` (`Input.mouseDelta`) | canvas pixels the pointer moved this frame (moves outside the canvas count); while the pointer is locked, by Mouse Delta (Pointer lock) |
-| `Input.getMouseScrollDelta()` (`Input.mouseScrollDelta`) | the wheel offsets of this frame (y positive up): 1 a notch, fractions from a trackpad. Web builds of older projects: 4, until Project Settings > Web > One Step Per Wheel Notch is on |
+| `Input.getMouseScrollDelta()` (`Input.mouseScrollDelta`) | the wheel offsets of this frame (y positive up): 1 a notch, fractions from a trackpad. Web builds of older projects: 4, until Project Settings > Player > Web > One Step Per Wheel Notch is on |
 | `Input.getTouchCount()` (`Input.touchCount`), `Input.getTouch(i)` (0-based, nil out of range), `Input.touches`, `Input.getTouchById(fingerId)`, `getTouchDown(pointer)`, `getTouchUp(pointer)` | this frame's touches with phases |
 | `Input.getPointerLockState()` | `Input.POINTER_UNLOCKED`, `POINTER_PENDING`, `POINTER_LOCKED` |
 | `Input.getPenPressure()` | the latest pointer input's pressure: 0..1 for a pen or stylus, -1 for a mouse or a finger |
@@ -124,14 +124,16 @@ end
 
 ## Pointer lock
 
-`Engine.mouseMode = MouseMode.CAPTURED` locks the pointer for mouse-look. Desktop players lock
-at once (`POINTER_LOCKED`). A browser locks only after a click or key press: the state is
-`POINTER_PENDING` until then (and again after Esc, until the next click). In the editor the
-pointer is locked while the Game view has the focus. Esc in the focused Game view during Play is
-the game's key (`Input.getKeyDown(Input.KEY_ESCAPE)`, a pause menu) and the view keeps the focus, as
-in Unity. Losing the window focus (or an app pause)
-releases every held key, button and gamepad button (their `getKeyUp` fires), cancels the fingers
-and makes a lock `POINTER_PENDING`.
+`Engine.mouseMode = MouseMode.CAPTURED` locks the pointer for mouse-look. Desktop players lock at
+once (`POINTER_LOCKED`). A browser locks only after a click or key press: the state is
+`POINTER_PENDING` until then (and again after Esc, until the next click), and `getMouseDelta()` is
+0 while it is pending. A browser that cannot lock (no Pointer Lock API, or an iframe without
+`allow-pointer-lock`) stays pending, and the free pointer's movement over the canvas counts there.
+In the editor the pointer is locked while the Game view has the focus. Esc in the focused Game
+view during Play is the game's key (`Input.getKeyDown(Input.KEY_ESCAPE)`, a pause menu) and the
+view keeps the focus, as in Unity. Losing the window focus (or an app pause) releases every held
+key, button and gamepad button (their `getKeyUp` fires), cancels the fingers and makes a lock
+`POINTER_PENDING`.
 
 `MouseMode.CONFINED` keeps the pointer visible and inside the window on Windows, Linux and macOS
 (edge scrolling). A browser cannot: there it moves freely and the Console warns once. For the web use

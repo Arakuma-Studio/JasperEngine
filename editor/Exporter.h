@@ -1280,7 +1280,7 @@ namespace jasperengine::editor {
         // file names in name order, and the <script> tags of web.script_urls then of those files
         // (served from plugins/ next to the page)
         static const char* webNativeStub();
-        // the <script> that hands the engine what it reads of Project Settings > Web when it starts
+        // the <script> that hands the engine what it reads of Project Settings > Player > Web when it starts
         // (window.jasperengineWeb, JasperEngineWeb.cpp), "" when all of it is the default
         static std::string webSettingsScript(const WebProjectSettings& web);
         // the ProjectNotices a web build raises: a project older than a setting that changes its web game
