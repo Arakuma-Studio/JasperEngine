@@ -164,12 +164,13 @@ TEST_F(TerrainMapCleanupTest, KeepsTheMapsOfAnAutoSaveStillBeingWritten) {
     scene->isModified = true;
 
     const fs::path copy = SceneBackups::backupPath(project->getProjectPath(), BackupKind::Scene, "Terrain.scene");
-    std::promise<void> writing;
+    std::promise<fs::path> writing;
     std::atomic<bool> closed{false};
     io::setAtomicFileFaultInjector([&, held = false](std::string_view step, const fs::path& file) mutable {
-        if (step == "rename" && file.filename() == copy.filename() && !held) {
+        // (before its temporary file is there: that one names the map, and the close reads it too)
+        if (step == "open" && io::temporarySiblingTarget(file).filename() == copy.filename() && !held) {
             held = true;
-            writing.set_value();
+            writing.set_value(file);
             // the write outlasts the close, or ends as the close takes the map (half a minute, if neither comes)
             for (int i = 0; i < 3000 && !closed && fs::exists(unsaved); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
@@ -180,11 +181,13 @@ TEST_F(TerrainMapCleanupTest, KeepsTheMapsOfAnAutoSaveStillBeingWritten) {
     const float interval = project->getAutosaveInterval(scene->id);
     for (int i = 0; i < 2; i++) project->tickAutosave(interval + 2.0f, false);   // the first one starts the interval
     AppSettings::setAutosaveEnabled(autosave);
-    const bool handedOver = writing.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+    std::future<fs::path> temporary = writing.get_future();
+    const bool handedOver = temporary.wait_for(std::chrono::seconds(30)) == std::future_status::ready;
     EXPECT_TRUE(handedOver) << "Auto Save writes no copy";
 
     project->endProjectSession(true);
     EXPECT_FALSE(fs::exists(copy)) << "the copy's write was over before the close was";
+    EXPECT_FALSE(handedOver && fs::exists(temporary.get())) << "the copy's write had begun before the close was over";
     closed = true;
     jobs::system().ioWriteChannel().submit([] {}).wait();
     io::setAtomicFileFaultInjector(nullptr);
