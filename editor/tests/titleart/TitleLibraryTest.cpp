@@ -557,6 +557,15 @@ TEST_F(TitleLibraryFixture, DeletingKeepsAnItemThatDoesNotReachTheTrash) {
     EXPECT_TRUE(done.ok) << done.error();
     EXPECT_TRUE(files(folder).empty());
     EXPECT_TRUE(files(trash) == item);
+
+    // one something else deleted since the list was read: no file is left to keep
+    std::ofstream(folder / "gone.titlelook", std::ios::binary) << GOLD_LOOK;
+    TitleLibrary::get().invalidate();
+    ASSERT_NE(TitleLibrary::get().info(LibraryKind::Look, "user/gone", nullptr), nullptr);
+    fs::remove(folder / "gone.titlelook");
+    const TitleOpsResult gone = runLibraryBatch(nullptr, TitleLibraryJson{{"op", "delete_library_item"}, {"ref", "user/gone"}});
+    EXPECT_TRUE(gone.ok) << gone.error();
+    EXPECT_EQ(TitleLibrary::get().info(LibraryKind::Look, "user/gone", nullptr), nullptr);
 }
 
 TEST_F(TitleLibraryFixture, SaveTemplateNeedsAPlaceholder) {
