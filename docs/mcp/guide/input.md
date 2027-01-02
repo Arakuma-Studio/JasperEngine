@@ -20,7 +20,7 @@ agent drives and checks it with `send_input`, `get_input_state` (group `gameplay
 | `Input.getKeyLabel(key)` | what the user's keyboard prints on a key ("Z" for `"w"` on a French one): show it in prompts, never the key's name |
 | `Input.getPressedControl()` | the first control pressed this frame by name (`"space"`, `"mouse_left"`, `"gamepad_a"`, `"left_x+"`, `"right_trigger"`), nil when none: "press a key" screens |
 | `Input.getMouseDelta()` (`Input.mouseDelta`) | canvas pixels the pointer moved this frame (moves outside the canvas count); while the pointer is locked, by Mouse Delta (Pointer lock) |
-| `Input.getMouseScrollDelta()` (`Input.mouseScrollDelta`) | the wheel offsets of this frame (y positive up): 1 a notch, fractions from a trackpad. Web builds of older projects: 4, until Project Settings > Web > One Step Per Wheel Notch is on |
+| `Input.getMouseScrollDelta()` (`Input.mouseScrollDelta`) | the wheel offsets of this frame (y positive up): 1 a notch, fractions from a trackpad. Web builds of older projects: 4, until Project Settings > Player > Web > One Step Per Wheel Notch is on |
 | `Input.getTouchCount()` (`Input.touchCount`), `Input.getTouch(i)` (0-based, nil out of range), `Input.touches`, `Input.getTouchById(fingerId)`, `getTouchDown(pointer)`, `getTouchUp(pointer)` | this frame's touches with phases |
 | `Input.getPointerLockState()` | `Input.POINTER_UNLOCKED`, `POINTER_PENDING`, `POINTER_LOCKED` |
 | `Input.getPenPressure()` | the latest pointer input's pressure: 0..1 for a pen or stylus, -1 for a mouse or a finger |

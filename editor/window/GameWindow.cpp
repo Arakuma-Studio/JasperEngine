@@ -1357,7 +1357,7 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
     }
     // (cut rather than gone in the narrowest view)
     addCombo("##GameAspect", "Aspect", "", sizeLabel, std::min(Theme::dpi(170.0f), std::max(room - textfit::buttonWidth("\xC2\xBB") - spacing, comboFrame)), 100,
-             device == nullptr, device ? (simulation.webPixelRatio > 0.0f ? "What the web game draws at on this device: its screen, up to Project Settings > Web > Max Pixel Ratio"
+             device == nullptr, device ? (simulation.webPixelRatio > 0.0f ? "What the web game draws at on this device: its screen, up to Project Settings > Player > Web > Max Pixel Ratio"
                                                                        : "The simulated device's screen sets the resolution")
                                        : "Aspect ratio, or a fixed resolution the game renders at (fitted to the view)", [this] { drawAspectItems(); });
 

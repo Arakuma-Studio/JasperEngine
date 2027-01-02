@@ -417,7 +417,7 @@ async def test_simulated_platform_quality(ed: Editor):
 
 
 async def test_simulated_web_pixel_ratio(ed: Editor):
-    """A phone whose platform is Web draws at Project Settings > Web > Max Pixel Ratio, as the web game's canvas does."""
+    """A phone whose platform is Web draws at Project Settings > Player > Web > Max Pixel Ratio, as the web game's canvas does."""
     before = await settings_of(ed, "web.max_pixel_ratio")
 
     async def drawn() -> list:

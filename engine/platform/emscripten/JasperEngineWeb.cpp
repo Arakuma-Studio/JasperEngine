@@ -73,7 +73,7 @@ namespace {
     // Engine.targetFrameRate: animation frames that are not due draw nothing
     jasperengine::FrameLimiter frameLimiter;
 
-    // The canvas backing store is its CSS size times this: devicePixelRatio up to Project Settings > Web >
+    // The canvas backing store is its CSS size times this: devicePixelRatio up to Project Settings > Player > Web >
     // Max Pixel Ratio. S41 R16: while a Pixel Perfect Camera or an integer Scaling draws it is all of
     // devicePixelRatio and the browser never resamples it (pixelated): the integer scale is over physical
     // pixels. Input arrives in CSS pixels and is scaled by it.
@@ -663,7 +663,7 @@ void JasperEngineWeb::hideVirtualKeyboard(){
     jasper_ime_focus(0);
 }
 
-// Project Settings > Web, which the exported page's head holds (Exporter::webSettingsScript)
+// Project Settings > Player > Web, which the exported page's head holds (Exporter::webSettingsScript)
 EM_JS(int, jasper_web_transparent_canvas, (), {
     var web = window.jasperengineWeb;
     return web && web.transparentCanvas ? 1 : 0;
@@ -1325,7 +1325,7 @@ void JasperEngineWeb::pollMemoryPressure(){
     const bool wasm = wasmPressure.update(wasmUse), script = scriptPressure.update(scriptUse);
     if (wasm || script){
         jasperengine::Log::warn("Memory: %.0f%% of the page's %s in use, a low-memory warning", (wasm ? wasmUse : scriptUse) * 100.0,
-                                wasm ? (std::to_string(budget >> 20) + " MB budget (Project Settings > Web > Memory Budget)").c_str() : "script heap");
+                                wasm ? (std::to_string(budget >> 20) + " MB budget (Project Settings > Player > Web > Memory Budget)").c_str() : "script heap");
         jasperengine::Device::reportLowMemory();
     }
 }

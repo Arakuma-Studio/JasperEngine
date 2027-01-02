@@ -361,7 +361,7 @@ A low-memory warning comes from Android's `onTrimMemory` (RUNNING_LOW and above,
 backgrounded app but UI_HIDDEN), iOS's `didReceiveMemoryWarning`, or on the web from a heap
 heuristic: the wasm heap above 90% of its budget (and again for each further 10%), or Chromium's
 `performance.memory` above 90% of its limit. A phone's browser reloads a page that uses too much and
-tells it nothing first, so the budget is Project Settings > Web > Memory Budget (`web.memory_budget_mb`;
+tells it nothing first, so the budget is Project Settings > Player > Web > Memory Budget (`web.memory_budget_mb`;
 Automatic: 768 MB on phones and tablets, an estimate, elsewhere all a page may have). At the next
 frame the engine:
 
