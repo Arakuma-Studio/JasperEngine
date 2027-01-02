@@ -293,7 +293,6 @@ namespace jasperengine::editor{
         SceneProject* getTargetSceneProject() const;
         bool updateTargetFromSelection();
         bool hasValidTarget(SceneProject* sceneProject = nullptr) const;
-        int mapResolutionFor(TerrainMapTarget target) const;
         TerrainMapRef getBrushMapRef() const;
         bool isHeightBrush() const;
         // the point under the brush's cursor, for the hole brush's info (T3 R41)
@@ -347,6 +346,8 @@ namespace jasperengine::editor{
         // A layer with no density map gets an empty one, in memory until something paints it (T5: edit_terrain).
         // False with error, the layer as it was, when it has a map that could not be read
         bool ensureDensityMap(Project* project, SceneProject* sceneProject, Entity entity, int layer, std::string& error);
+        // The side a blank map of the kind is made with
+        int mapResolutionFor(TerrainMapTarget target) const;
         // The selected terrain's map made blank, one undo step; false with error for one that could not be read
         bool createMapForTarget(const TerrainMapRef& ref, int width, int height, std::string& error);
         // The selected terrain's map taken away, one undo step; a map that could not be read too
@@ -363,10 +364,13 @@ namespace jasperengine::editor{
         static constexpr int MIN_TERRACE_STEPS = 2;
         static constexpr int MAX_TERRACE_STEPS = 64;
 
-        // Returns false when terrain map edits could not be persisted to disk —
-        // the caller should keep the scene marked unsaved so another save (which
-        // retries the writes) is prompted for.
-        static bool cleanUnusedTerrainMaps(Project* project);
+        // Writes the terrain maps' waiting edits. False when one could not be written: the caller
+        // keeps the scene marked unsaved, so another save, which retries the writes, is prompted for.
+        static bool flushTerrainMaps(Project* project);
+        // Moves the map files the editor made that no file on disk names to the map backups: no scene, prefab,
+        // material, preset or text file of the project, its scene backups, its trash or the files a revert
+        // replaced. Only as the project closes: until then an undo step can still give a map back.
+        static void collectUnusedTerrainMaps(Project* project);
 
         TerrainEditWindow(Project* project);
         ~TerrainEditWindow();

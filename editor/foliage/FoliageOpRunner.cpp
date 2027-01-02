@@ -457,6 +457,11 @@ void editor::FoliageOpRunner::planTerrain(Work& work) {
     if (store) work.base = std::make_shared<terraincore::TreeStore>(*store);
     work.host = std::make_unique<terraincore::FoliageOpHost>(work.base);
     fillHost(project, runner.request.sceneId, runner.request.terrain, *work.host);
+    for (int layer : runner.request.blankDensityLayers) {
+        const int side = runner.request.blankDensitySide;
+        work.snapshot->addMap(terraincore::MapId{terraincore::MapKind::Density, layer}, side, side, 1, 8);
+        work.host->layers[layer].hasMap = true;
+    }
 }
 
 // T4 R27: each op goes to the tiles it reaches, moved into each tile's frame; a tile's trees are its

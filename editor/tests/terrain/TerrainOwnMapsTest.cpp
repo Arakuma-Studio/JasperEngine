@@ -87,6 +87,12 @@ namespace {
             assetsSystem.reset();
         }
 
+        // What moves unused maps away runs at a close, and knows the files alone: the scene is saved first
+        void saveAndCollect() {
+            ASSERT_TRUE(project->saveSceneToPath(scene->id, project->getProjectPath() / scene->filepath));
+            TerrainEditWindow::collectUnusedTerrainMaps(project.get());
+        }
+
         Texture& texture(terraincore::MapId map, Entity entity = NULL_ENTITY) {
             return *terrainMapTexture(entity == NULL_ENTITY ? terrain() : scene->scene->getComponent<TerrainComponent>(entity), map);
         }
@@ -309,9 +315,9 @@ namespace {
                     EXPECT_TRUE(bytesOf(writer.maps[i]) == before[i].shown) << "undo gives the picture back";
                 }
                 expectSourcesAsTheyWere("the undo");
-                // (the collector a scene save runs)
                 if (collected) {
-                    ASSERT_TRUE(TerrainEditWindow::cleanUnusedTerrainMaps(project.get()));
+                    ASSERT_NO_FATAL_FAILURE(saveAndCollect());
+                    for (const auto& [path, bytes] : edited) EXPECT_FALSE(fs::exists(project->resolveAssetPath(path))) << path << " was not collected";
                 }
                 ASSERT_TRUE(history()->redo()) << history()->lastRefusal();
                 expectSourcesAsTheyWere("the redo");
@@ -383,9 +389,9 @@ TEST_F(TerrainOwnMapsTest, GenerateAtAnotherSizeReplacesTheMap) {
             EXPECT_EQ(texture(HEIGHT_MAP).getPath(0), path);
             EXPECT_TRUE(bytesOf(HEIGHT_MAP) == shown);
             EXPECT_TRUE(fileBytes(file) == stored) << "the undo wrote " << path;
-            // (the collector a scene save runs)
             if (collected) {
-                ASSERT_TRUE(TerrainEditWindow::cleanUnusedTerrainMaps(project.get()));
+                ASSERT_NO_FATAL_FAILURE(saveAndCollect());
+                EXPECT_FALSE(fs::exists(project->resolveAssetPath(made))) << made << " was not collected";
             }
             ASSERT_TRUE(history()->redo()) << history()->lastRefusal();
             settleFiles();
@@ -589,24 +595,17 @@ TEST_F(TerrainUnreadMapTest, AScatterKeepsALayersMissingMap) {
     EXPECT_EQ(texture(DENSITY_MAP).getPath(0), path);
 }
 
-// The collector a scene save runs: the step that removed the map has its path alone to give back
-TEST_F(TerrainUnreadMapTest, ASaveKeepsTheFileAnUndoStepNames) {
-    ASSERT_NO_FATAL_FAILURE(loseMap(HEIGHT_MAP, true));
-    const fs::path file = fileOf(HEIGHT_MAP);
-    const TerrainMapRef ref(TerrainMapTarget::HeightMap);
-    ASSERT_TRUE(window->deleteMapForTarget(ref));
-    ASSERT_TRUE(TerrainEditWindow::cleanUnusedTerrainMaps(project.get()));
-    EXPECT_TRUE(fs::exists(file)) << "the save deleted the file undo names";
-
+// The step that removed a map has its path alone to give back: no new map takes the name meanwhile
+TEST_F(TerrainUnreadMapTest, AnUndoStepHoldsTheNameOfItsFile) {
     const std::string name = "terrain_edit_1_1_height_held.png";
     {
         TerrainMapSnapshot before;
         before.empty = false;
         before.path = "terrain_maps/" + name;
-        const TerrainTextureEditCmd step(project.get(), scene->id, terrainEntity, ref, before, TerrainMapSnapshot());
+        const TerrainTextureEditCmd step(project.get(), scene->id, terrainEntity, TerrainMapRef(TerrainMapTarget::HeightMap), before, TerrainMapSnapshot());
         EXPECT_TRUE(TerrainMapFileHold::holds(name));
     }
-    EXPECT_FALSE(TerrainMapFileHold::holds(name)) << "the step is gone and its file is still kept";
+    EXPECT_FALSE(TerrainMapFileHold::holds(name)) << "the step is gone and its file's name is still taken";
 }
 
 TEST_F(TerrainUnreadMapTest, ASavedTerrainStillNamesItsMaps) {

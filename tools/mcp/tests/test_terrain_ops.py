@@ -70,6 +70,22 @@ async def test_dry_run_changes_nothing(ed: Editor):
     ed.check_eq(dry["ops"], real["ops"], "the same per-op numbers")
     ed.check(await hashes(ed, sid, terrain) != before, "the real run wrote")
 
+    # a detail layer without a map: the scatter counts on a blank one and makes none
+    await ed.call("set_properties", scene=sid, entity=terrain, values={"terrain": {"foliageLayers": [{"density": 1.0}]}})
+    await ed.call("save_scene", scene=sid, path="scenes/Dry.scene")
+    async def state():
+        values = (await ed.call("get_entity", scene=sid, entity=terrain, components=["terrain"], properties=["foliageLayers"]))["components"]["terrain"]
+        scenes = (await ed.call("list_scenes"))["scenes"]
+        return values["foliageLayers"], next(s["modified"] for s in scenes if s["id"] == sid), await hashes(ed, sid, terrain)
+    before, history = await state(), await step_ids()
+    scatter = [{"op": "scatter_by_rules", "target": {"detail_layer": 0}, "density": 1, "seed": 1, "shape": CIRCLE}]
+    dry = await ed.call("edit_terrain", scene=sid, entity=terrain, ops=scatter, dry_run=True)
+    ed.check_eq(await state(), before, "a dry run's scatter makes no density map")
+    ed.check_eq(await step_ids(), history, "and adds no undo step")
+    real = await ed.call("edit_terrain", scene=sid, entity=terrain, ops=scatter)
+    ed.check(real["changed"], f"the real one paints: {real}")
+    ed.check_eq((dry["changed"], dry["ops"]), (real["changed"], real["ops"]), "the same numbers")
+
 
 async def test_all_or_nothing(ed: Editor):
     sid, terrain = await new_terrain(ed, "Atomic")

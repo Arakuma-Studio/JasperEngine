@@ -20,7 +20,9 @@
 #include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
 #include "util/FileUtils.h"
+#include "util/TerrainMapUtils.h"
 #include "voxel/VoxelAssetFile.h"
+#include "window/TerrainEditWindow.h"
 
 #include "json.hpp"
 
@@ -221,6 +223,7 @@ void editor::Project::Impl::sweepOrphanedTemporaryFiles() {
         }
     }
     io::pruneQuarantine(quarantine);
+    io::pruneQuarantine(TerrainMapUtils::mapBackupDir(facade()), TerrainMapUtils::MAP_BACKUP_TIME);
     if (candidates.empty()) {
         return;
     }
@@ -655,13 +658,23 @@ void editor::Project::Impl::finishProjectSession(bool keepBackups, bool quick) {
             Out::warning("%s is still being written by another program: it gets its GUIDs when the project is opened again", file.c_str());
         }
     }
-    if (!projectPath.empty() && !keepBackups) {
-        // a backup still being written would come back after the cleanup
+    const bool collectsMaps = terrainMapsToCollect && !quick;
+    if (!projectPath.empty() && (!keepBackups || collectsMaps)) {
+        // a backup still being written would come back after the cleanup, or name a map that was moved away
         for (int i = 0; i < 200 && autosaveWritesInFlight->load() > 0; i++) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
+    }
+    if (!projectPath.empty() && !keepBackups) {
         SceneBackups::removeWrittenByThisRun(projectPath);
     }
+    // after the backups: one still there may name a map, and so may a scene or a backup whose write is
+    // not over. No undo is left to ask for one. (A stop by a signal is over at once, and leaves them to
+    // the next session)
+    if (collectsMaps && autosaveWritesInFlight->load() == 0 && !facade().isAnySceneSaving()) {
+        TerrainEditWindow::collectUnusedTerrainMaps(&facade());
+    }
+    terrainMapsToCollect = false;
     autosaveScenes.clear();
 }
 

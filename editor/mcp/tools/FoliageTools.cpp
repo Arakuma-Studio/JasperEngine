@@ -7,6 +7,7 @@
 
 #include "Project.h"
 #include "component/TerrainComponent.h"
+#include "component/TerrainWorldComponent.h"
 #include "foliage/FoliageOpRunner.h"
 #include "window/TerrainEditWindow.h"
 #include "App.h"
@@ -206,10 +207,12 @@ void editFoliageFromOps(const CallPtr& call, const TerrainTarget& target, std::v
         }
     }
 
-    // A layer just added has no density map: scatter_by_rules on it starts from an empty one. In
-    // memory only, so a dry run writes nothing either.
+    // A layer just added has no density map: scatter_by_rules on it starts from an empty one, which a
+    // dry run counts on without making it.
     TerrainEditWindow* window = Backend::getApp().getTerrainEditWindow();
     TerrainComponent& component = scene->getComponent<TerrainComponent>(target.entity);
+    const bool world = scene->findComponent<TerrainWorldComponent>(target.entity) != nullptr;
+    FoliageOpRunner::Request request;
     for (const Op& op : ops) {
         const OpParam* aim = op.params.find("target");
         const OpParam* layerParam = aim && aim->kind == OpParam::Kind::Object ? aim->find("detail_layer") : nullptr;
@@ -219,7 +222,10 @@ void editFoliageFromOps(const CallPtr& call, const TerrainTarget& target, std::v
         // (one still to load is not known to be unreadable yet)
         Texture& densityMap = component.foliageLayers[layer].densityMap;
         if (TerrainMapUtils::hasMap(densityMap)) TerrainMapUtils::loadNow(densityMap);
-        if (densityMap.empty()) {
+        if (dryRun && !world && !TerrainMapUtils::hasMap(densityMap)) {
+            request.blankDensityLayers.push_back(layer);
+            request.blankDensitySide = window->mapResolutionFor(TerrainMapTarget::DensityMap);
+        } else if (densityMap.empty()) {
             std::string error;
             if (!window->ensureDensityMap(target.project, target.scene, target.entity, layer, error)) {
                 call->fail(error);
@@ -229,7 +235,6 @@ void editFoliageFromOps(const CallPtr& call, const TerrainTarget& target, std::v
     }
 
     const std::vector<Op> listed = ops;
-    FoliageOpRunner::Request request;
     request.sceneId = target.scene->id;
     request.terrain = target.entity;
     request.ops = std::move(ops);

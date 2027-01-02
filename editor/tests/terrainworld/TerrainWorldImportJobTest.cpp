@@ -448,6 +448,21 @@ TEST_F(TerrainWorldBrushTest, AnImageLeftInTheComponentChangesNothing) {
     EXPECT_EQ(plainMaps(), left) << "the file stays as it was found";
 }
 
+// Terrain Height is not the range a World's tiles are stored in, so Keep World Heights has nothing to rescale
+TEST_F(TerrainWorldBrushTest, TerrainHeightLeavesTheTilesAsTheyAre) {
+    giveFileMap(TerrainMapRef(TerrainMapTarget::HeightMap), 16, ColorFormat::RED16, 1, [](size_t) { return 0x40; }, world);
+    settleFiles();
+    std::string error;
+    ASSERT_TRUE(stroke(TerrainBrushMode::Raise, 0, error)) << error;
+    const std::vector<uint8_t> raised = texel(MapId{MapKind::Height, 0});
+    ASSERT_NE(raised, (std::vector<uint8_t>{0, 0}));
+    window->openForEntity(world, scene->id);
+    const float height = component().maxHeight * 2.0f;
+    EXPECT_TRUE(window->setTerrainHeight(scene, height, error)) << error;
+    EXPECT_EQ(component().maxHeight, height);
+    EXPECT_EQ(texel(MapId{MapKind::Height, 0}), raised) << "the surface moved";
+}
+
 TEST_F(TerrainWorldBrushTest, AnImageLeftInTheComponentStopsNoOp) {
     giveFileMap(TerrainMapRef(TerrainMapTarget::BlendMap, 0), 16, ColorFormat::RGBA, 4, [](size_t i) { return i % 4 == 3 ? 255 : 0; }, world);
     settleFiles();
