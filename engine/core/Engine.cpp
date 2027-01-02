@@ -3334,7 +3334,17 @@ void Engine::runFrame(bool draw){
                 // Debug Draw's one-step shapes of the last step end as this one starts
                 DebugDraw::beginFixedStep();
                 ScriptScheduler::beginFixedStep();
+                // what scripts wrote to a body's Transform since the last transform pass (start, an
+                // input or contact callback) moves the body; what onFixedUpdate writes does not
+                for (int i = 0; i < sceneList().size(); i++) {
+                    sceneList()[i]->getSystem<PhysicsSystem>()->takeTransformWrites();
+                }
                 Engine::onFixedUpdate.call();
+                if (developmentBuild) {
+                    for (int i = 0; i < sceneList().size(); i++) {
+                        sceneList()[i]->getSystem<PhysicsSystem>()->warnDiscardedTransformWrites();
+                    }
+                }
                 for (int i = 0; i < sceneList().size(); i++) {
                     sceneList()[i]->fixedUpdate(updateTime);
                 }

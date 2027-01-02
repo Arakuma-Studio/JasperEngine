@@ -30,6 +30,8 @@ namespace jasperengine {
             Engine::timeScale = next.scale;
             return saved;
         }
+        // what Engine::getFixedStepsLeft says in the steps of a frame (1 outside them)
+        static void setFixedStepsLeft(int steps) { Engine::fixedStepsLeft = steps; }
         static void updateGamepadNavigation() { Engine::updateGamepadNavigation(); }
         static bool cursorMove(float x, float y) { return Engine::dispatchCursorPointer(Engine::CURSOR_MOVE, x, y); }
         // the gamepad cursor's press and release (its A button)
