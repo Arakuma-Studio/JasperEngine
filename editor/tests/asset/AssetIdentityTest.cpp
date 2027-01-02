@@ -728,6 +728,7 @@ namespace {
         uint64_t since = 0;
 
         void SetUp() override {
+            if (!Out::memorySinkId()) Out::startLogging();   // what metaErrors reads: no test before this one may have
             database.setBackgroundHashing(false);
             meta = dir.path / (hero + ".meta");
             assetIdentityWrite(dir.path / hero, "hero");
@@ -769,8 +770,9 @@ TEST_F(UnreadableMeta, AConflictInTheSettingsKeepsTheGuidAndTheFile) {
     EXPECT_EQ(assetIdentityRead(meta), conflictedImport()) << "written over";
     ASSERT_EQ(database.getUnreadableMetas().size(), 1u);
     EXPECT_TRUE(database.getUnreadableMetas()[0].identified);
-    EXPECT_EQ(metaErrors(since).size(), 2u) << "once per session";
-    EXPECT_NE(metaErrors(since)[0].find(hero + ".meta can't be read (an unresolved merge conflict)"), std::string::npos) << metaErrors(since)[0];
+    const std::vector<std::string> lines = metaErrors(since);
+    ASSERT_EQ(lines.size(), 2u) << "once per session";
+    EXPECT_NE(lines[0].find(hero + ".meta can't be read (an unresolved merge conflict)"), std::string::npos) << lines[0];
 
     writeOldMeta(meta, heroMeta("512"), 20);
     database.refresh();

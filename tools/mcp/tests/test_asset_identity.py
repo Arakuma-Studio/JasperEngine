@@ -110,6 +110,61 @@ async def test_find_references_transitive(ed: Editor):
              <= {d["target"]["path"] for d in deps["dependencies"]}, f"{deps}")
 
 
+async def test_an_unreadable_meta_loses_no_reference_and_moves_as_it_is(ed: Editor):
+    """A scene, a prefab and a material whose texture's .meta tells no GUID (a conflict between two of other projects)
+    are edited and saved: they keep the GUID they hold. The .meta moves with its file byte for byte, and once it reads
+    the references resolve. Red control: the .meta is written over"""
+    rel, owners = "assets/textures/mask.png", ["Closed.scene", "prefabs/Lamp.prefab", "materials/Brick.material"]
+    meta = ed.project / (rel + ".meta")
+    await ed.call("open_scene", scene="Closed.scene")
+    mask, good = meta_guid(ed, rel), meta.read_bytes()
+    before = {owner: (ed.project / owner).read_bytes() for owner in owners}
+
+    async def edit(roughness: float):
+        await ed.call("set_properties", scene="Closed.scene", entity="Boat", values={"transform": {"position": [roughness, 0, 0]}})
+        await ed.call("save_scene", scene="Closed.scene")
+        stage = (await ed.call("prefab_mode", action="open", prefab="prefabs/Lamp.prefab", auto_save=False))["scene_id"]
+        await ed.call("set_properties", scene=stage, entity="Lamp", values={"transform": {"position": [roughness, 0, 0]}})
+        await ed.call("prefab_mode", action="save")
+        await ed.call("prefab_mode", action="close")
+        await ed.call("update_material", path="materials/Brick.material", values={"roughnessFactor": roughness})
+
+    try:
+        # saved with the GUIDs first: the fixture holds paths
+        await edit(0.25)
+        for owner in owners:
+            ed.check_in(mask, (ed.project / owner).read_text(), f"{owner} holds the GUID")
+        await ed.call("close_scene", scene="Closed.scene")
+        bad = b"metaVersion: 1\n<<<<<<< HEAD\nguid: aaaa0000000011112222333344445555\n=======\nguid: bbbb0000000011112222333344445555\n>>>>>>> theirs\n"
+        meta.write_bytes(bad)
+        # not one another program is writing now
+        os.utime(meta, (meta.stat().st_mtime - 60,) * 2)
+        await ed.call("list_missing_assets")
+        ed.check_eq(meta.read_bytes(), bad, "the .meta was written over")
+        ed.check_eq((await ed.call("resolve_asset", asset=mask))["resolved_by"], "missing", "no GUID is made up for it")
+
+        await ed.call("open_scene", scene="Closed.scene")
+        await edit(0.375)
+        for owner in owners:
+            text = (ed.project / owner).read_text()
+            ed.check_in("0.375", text, f"{owner} was saved")
+            ed.check_in(mask, text, f"{owner} keeps the GUID")
+        await ed.call("move_asset", path=rel, to="assets/moved.png")
+        ed.check_eq((ed.project / "assets/moved.png.meta").read_bytes(), bad, "the .meta moved as it is")
+        ed.check(not meta.exists(), "the .meta stayed behind")
+        await ed.call("undo", scope="project")
+        ed.check_eq(meta.read_bytes(), bad, "the .meta came back as it was")
+
+        meta.write_bytes(good)
+        ed.check_eq((await ed.call("resolve_asset", asset=mask))["path"], rel, "fixed, without a restart")
+    finally:
+        meta.write_bytes(good)
+        await ed.call("close_scene", scene="Closed.scene", unsaved="discard")
+        for owner, data in before.items():
+            (ed.project / owner).write_bytes(data)
+        await ed.call("list_missing_assets")
+
+
 async def test_retarget_all_is_redirect(ed: Editor):
     """AC8: a deleted texture's references redirected to another: only its meta is written"""
     mask = meta_guid(ed, "assets/textures/mask.png")
@@ -165,61 +220,6 @@ async def test_rename_touches_no_referrers(ed: Editor):
     # back, for the tests after
     await ed.call("undo", scope="project")
     ed.check((ed.project / "assets/textures/mask.png").exists(), "the move was not undone")
-
-
-async def test_an_unreadable_meta_loses_no_reference_and_moves_as_it_is(ed: Editor):
-    """A scene, a prefab and a material whose texture's .meta tells no GUID (a conflict between two of other projects)
-    are edited and saved: they keep the GUID they hold. The .meta moves with its file byte for byte, and once it reads
-    the references resolve. Red control: the .meta is written over"""
-    rel, owners = "assets/textures/mask.png", ["Closed.scene", "prefabs/Lamp.prefab", "materials/Brick.material"]
-    meta = ed.project / (rel + ".meta")
-    await ed.call("open_scene", scene="Closed.scene")
-    mask, good = meta_guid(ed, rel), meta.read_bytes()
-    before = {owner: (ed.project / owner).read_bytes() for owner in owners}
-
-    async def edit(roughness: float):
-        await ed.call("set_properties", scene="Closed.scene", entity="Boat", values={"transform": {"position": [roughness, 0, 0]}})
-        await ed.call("save_scene", scene="Closed.scene")
-        stage = (await ed.call("prefab_mode", action="open", prefab="prefabs/Lamp.prefab", auto_save=False))["scene_id"]
-        await ed.call("set_properties", scene=stage, entity="Lamp", values={"transform": {"position": [roughness, 0, 0]}})
-        await ed.call("prefab_mode", action="save")
-        await ed.call("prefab_mode", action="close")
-        await ed.call("update_material", path="materials/Brick.material", values={"roughnessFactor": roughness})
-
-    try:
-        # saved with the GUIDs first: the fixture holds paths
-        await edit(0.25)
-        for owner in owners:
-            ed.check_in(mask, (ed.project / owner).read_text(), f"{owner} holds the GUID")
-        await ed.call("close_scene", scene="Closed.scene")
-        bad = b"metaVersion: 1\n<<<<<<< HEAD\nguid: aaaa0000000011112222333344445555\n=======\nguid: bbbb0000000011112222333344445555\n>>>>>>> theirs\n"
-        meta.write_bytes(bad)
-        # not one another program is writing now
-        os.utime(meta, (meta.stat().st_mtime - 60,) * 2)
-        await ed.call("list_missing_assets")
-        ed.check_eq(meta.read_bytes(), bad, "the .meta was written over")
-        await ed.call("resolve_asset", asset=mask, expect_error=True)
-
-        await ed.call("open_scene", scene="Closed.scene")
-        await edit(0.375)
-        for owner in owners:
-            text = (ed.project / owner).read_text()
-            ed.check_in("0.375", text, f"{owner} was saved")
-            ed.check_in(mask, text, f"{owner} keeps the GUID")
-        await ed.call("move_asset", path=rel, to="assets/moved.png")
-        ed.check_eq((ed.project / "assets/moved.png.meta").read_bytes(), bad, "the .meta moved as it is")
-        ed.check(not meta.exists(), "the .meta stayed behind")
-        await ed.call("undo", scope="project")
-        ed.check_eq(meta.read_bytes(), bad, "the .meta came back as it was")
-
-        meta.write_bytes(good)
-        ed.check_eq((await ed.call("resolve_asset", asset=mask))["path"], rel, "fixed, without a restart")
-    finally:
-        meta.write_bytes(good)
-        await ed.call("close_scene", scene="Closed.scene", unsaved="discard")
-        for owner, data in before.items():
-            (ed.project / owner).write_bytes(data)
-        await ed.call("list_missing_assets")
 
 
 async def test_text_references_broken(ed: Editor):
