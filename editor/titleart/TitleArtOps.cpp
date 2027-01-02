@@ -9,6 +9,7 @@
 #include "titleart/TitleEffectRegistry.h"
 
 #include "fx/FxPresets.h"
+#include "io/AtomicFile.h"
 #include "util/FileUtils.h"
 
 #include <algorithm>
@@ -1591,6 +1592,22 @@ bool TitleArtOps::runCoreOp(TitleOpContext& ctx, const TitleJson& op, std::strin
     const bool ok = batch.run(name, op);
     if (undoName) *undoName = batch.undoName;
     return ok;
+}
+
+bool TitleArtOps::writeFilesOutsideUndo(const std::vector<TitleOpFile>& files, std::string& error) {
+    for (const TitleOpFile& f : files) {
+        if (f.undoable) continue;
+        const std::string name = "'" + FileUtils::pathToGenericUtf8(f.path) + "'";
+        if (f.remove) {
+            std::error_code ec;
+            std::filesystem::remove(f.path, ec);
+            if (ec) error = "could not delete " + name + ": " + ec.message();
+        } else if (const io::WriteResult written = io::writeFileAtomic(f.path, f.content); !written.ok()) {
+            error = "could not write " + name + ": " + io::describeWriteError(written) + "; nothing after it was written or deleted";
+        }
+        if (!error.empty()) return false;
+    }
+    return true;
 }
 
 bool TitleArtOps::registerOp(const std::string& name, TitleOpHandler handler) {

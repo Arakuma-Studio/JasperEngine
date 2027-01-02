@@ -6,6 +6,7 @@
 #include "command/CommandHistory.h"
 #include "command/type/RemoveFilesCmd.h"
 #include "command/type/WriteFilesCmd.h"
+#include "io/watch/SharedFileReader.h"
 #include "pose/PoseDofs.h"
 #include "pose/PoseRanges.h"
 #include "pose/PoseRig.h"
@@ -13,8 +14,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <cctype>
-#include <fstream>
-#include <iterator>
 #include <optional>
 
 using namespace jasperengine;
@@ -50,15 +49,6 @@ namespace {
 
     bool sameName(const std::string& a, const std::string& b){
         return lower(trim(a)) == lower(trim(b));
-    }
-
-    bool readWhole(const fs::path& path, std::string& text){
-        std::ifstream in(path, std::ios::binary);
-        if (!in){
-            return false;
-        }
-        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        return !in.bad();
     }
 
     // A template from file text; false when the text is not a pose animation or has no
@@ -115,7 +105,7 @@ namespace {
         for (const fs::path& file : files){
             std::string text;
             editor::PoseTemplate parsed;
-            if (!readWhole(file, text) || !parseTemplate(text, file.stem().string(), parsed)){
+            if (!SharedFileReader::readAll(file, text) || !parseTemplate(text, file.stem().string(), parsed)){
                 continue;
             }
             parsed.info.user = true;
@@ -404,7 +394,7 @@ std::vector<editor::PoseTemplates::CheckFinding> editor::PoseTemplates::check(co
     for (const fs::path& file : files){
         const std::string rel = file.lexically_relative(projectPath).generic_string();
         std::string text;
-        if (!readWhole(file, text)){
+        if (!SharedFileReader::readAll(file, text)){
             out.push_back({rel, "error", "cannot read the file"});
         }else{
             checkTemplateText(rel, text, out);

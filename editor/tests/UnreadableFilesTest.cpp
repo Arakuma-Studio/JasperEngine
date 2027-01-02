@@ -2,18 +2,21 @@
 // SPDX-License-Identifier: MIT
 
 // A disk error in the middle of a file the editor reads to write it again, or to keep it for undo: the step
-// fails, and every file stays as it was. An std::ifstream does not reliably tell such a read from the
-// end of the file, so these go through SharedFileReader, whose reads the test makes fail.
+// fails, and every file stays as it was; an export makes no pack of the part that was read. An std::ifstream
+// does not reliably tell such a read from the end of the file, so these go through SharedFileReader, whose
+// reads the test makes fail.
 
 #include "Project.h"
 #include "bundle/BundleKeys.h"
 #include "command/type/RemoveFilesCmd.h"
 #include "command/type/SaveSlotCmd.h"
 #include "command/type/WriteFilesCmd.h"
+#include "cook/JPakWriter.h"
 #include "io/watch/SharedFileReader.h"
 #include "jobs/JobSystem.h"
 #include "save/SaveGameStore.h"
 #include "util/SafeWrite.h"
+#include "util/ZipArchive.h"
 #include "vat/VatAssetFiles.h"
 
 #include "support/TestTempDir.h"
@@ -98,6 +101,20 @@ namespace {
              [](const fs::path& root) {
                  std::string error;
                  return safewrite::copyResolvedBeneath(root, root / "image.png", root / "a.txt", true, error);
+             }},
+            {"a game's content pack", "content/music.ogg", std::string(LENGTH, 'm'),
+             [](const fs::path& root) {
+                 cook::JPakStats stats;
+                 std::string error;
+                 return cook::writeJPak(root / "content", root / "game.jpak", {}, stats, error);
+             }},
+            {"an Android package", "lib/libgame.so", std::string(LENGTH, 'l'),
+             [](const fs::path& root) {
+                 const TestTempDir out("unreadable-files");
+                 ZipWriter package;
+                 std::string error;
+                 return package.open(out / "game.apk", error) && package.addFile("lib/arm64-v8a/libgame.so", root / "lib/libgame.so", true, error) &&
+                        package.finish(error);
              }},
             // (cut at a line's end it still parses, as a shorter list)
             {"the public bundle keys", "EditorSettings/BundleSigning.yaml", "formatVersion: 1\n" + std::string(LENGTH, '\n') + "future: 1\n",

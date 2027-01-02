@@ -17,22 +17,21 @@
 #include "command/CommandHistory.h"
 #include "command/type/RemoveFilesCmd.h"
 #include "command/type/WriteFilesCmd.h"
-#include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 #include "titleart/fx/FxPresets.h"
 #include "titleart/ColorSchemeApply.h"
 #include "titleart/TitleArtIO.h"
 #include "titleart/TitleArtSchema.h"
 #include "titleart/TitleEffectRegistry.h"
 #include "titleart/fonts/FontTables.h"
+#include "util/FileUtils.h"
 
 #include <algorithm>
 #include <functional>
 #include <chrono>
 #include <cmath>
 #include <ctime>
-#include <fstream>
 #include <set>
-#include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -53,15 +52,6 @@ namespace {
     std::string str(const Json& object, const char* key, const std::string& fallback = {}) {
         auto it = object.find(key);
         return it != object.end() && it->is_string() ? it->get<std::string>() : fallback;
-    }
-
-    bool readBytes(const fs::path& path, std::string& out) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
-        std::ostringstream ss;
-        ss << in.rdbuf();
-        out = ss.str();
-        return true;
     }
 
     // ---- the layer tree ----
@@ -874,6 +864,12 @@ namespace {
         ctx.result.files.push_back({file, text, scope == LibraryScope::Project, false});
     }
 
+    // A file the op copies whole or not at all
+    bool readItemFile(TitleOpContext& ctx, const fs::path& file, std::string& bytes) {
+        return SharedFileReader::readAll(file, bytes) ||
+               ctx.fail("read_failed", "'" + FileUtils::pathToUtf8(file.filename()) + "' cannot be read whole (" + FileUtils::pathToGenericUtf8(file) + ")", "ref");
+    }
+
     bool saveLook(TitleOpContext& ctx, const Json& op) {
         Json* layer = ctx.layer(op);
         if (!layer) return false;
@@ -899,7 +895,10 @@ namespace {
         const fs::path filesDir = file.parent_path() / (slug + ".files");
         for (const CapturedAsset& a : assets) {
             std::string bytes;
-            if (!readBytes(TitleLibrary::get().assetsDir() / fs::path(a.assetPath), bytes)) continue;
+            const fs::path asset = TitleLibrary::get().assetsDir() / fs::path(a.assetPath);
+            std::error_code ec;
+            if (!fs::exists(asset, ec) && !ec) continue;
+            if (!readItemFile(ctx, asset, bytes)) return false;
             writeItem(ctx, scope, filesDir / a.file, bytes);
         }
         writeItem(ctx, scope, file, writeLook(look));
@@ -1056,7 +1055,9 @@ namespace {
             if (fs::is_directory(files, ec)) {
                 for (const auto& e : fs::directory_iterator(files, ec)) {
                     std::string bytes;
-                    if (readBytes(e.path(), bytes)) writeItem(ctx, scope, file.parent_path() / (slug + ".files") / e.path().filename(), bytes);
+                    if (!e.is_regular_file(ec)) continue;
+                    if (!readItemFile(ctx, e.path(), bytes)) return false;
+                    writeItem(ctx, scope, file.parent_path() / (slug + ".files") / e.path().filename(), bytes);
                 }
             }
         }
@@ -1075,7 +1076,7 @@ namespace {
         std::vector<fs::path> paths = {item->file};
         const fs::path files = item->file.parent_path() / (item->file.stem().string() + ".files");
         std::error_code ec;
-        if (fs::is_directory(files, ec)) for (const auto& e : fs::directory_iterator(files, ec)) paths.push_back(e.path());
+        if (fs::is_directory(files, ec)) for (const auto& e : fs::directory_iterator(files, ec)) if (e.is_regular_file(ec)) paths.push_back(e.path());
         if (item->scope == LibraryScope::Project) {
             if (!libraryOnlyBatch) {
                 return ctx.fail("bad_op", "deleting a project library item is its own undo step: send it in a batch of library ops only (no document `path`)", "op");
@@ -1087,12 +1088,11 @@ namespace {
             const fs::path trash = TitleLibrary::get().userDir() / ".trash" / std::to_string((long long)now);
             for (const fs::path& p : paths) {
                 std::string bytes;
-                if (readBytes(p, bytes)) {
-                    const fs::path rel = p.lexically_relative(TitleLibrary::get().userDir());
-                    ctx.result.files.push_back({trash / rel, bytes, false, false});
-                }
-                ctx.result.files.push_back({p, {}, false, true});
+                if (!readItemFile(ctx, p, bytes)) return false;
+                ctx.result.files.push_back({trash / p.lexically_relative(TitleLibrary::get().userDir()), bytes, false, false});
             }
+            // only once all of it is in the trash (writeFilesOutsideUndo stops at the first write that fails)
+            for (const fs::path& p : paths) ctx.result.files.push_back({p, {}, false, true});
         }
         ctx.result.details[std::to_string(ctx.opIndex)] = Json{{"ref", item->ref}, {"scope", libraryScopeName(item->scope)}};
         ctx.undoName = std::string("Delete ") + libraryKindLabel(kind) + " " + item->name.any();
@@ -1229,18 +1229,9 @@ TitleOpsResult titlelibrary::runLibraryBatch(Project* project, const Json& ops) 
             return result;
         }
     }
-    for (const TitleOpFile& f : result.files) {
-        if (f.undoable) continue;
-        std::error_code ec;
-        if (f.remove) {
-            fs::remove(f.path, ec);
-            continue;
-        }
-        const io::WriteResult written = io::writeFileAtomic(f.path, f.content);
-        if (!written.ok()) {
-            result.ok = false;
-            result.problems.push_back(TitleOpProblem{"error", "write_failed", -1, {}, "could not write '" + f.path.generic_string() + "': " + io::describeWriteError(written)});
-        }
+    if (std::string error; !TitleArtOps::writeFilesOutsideUndo(result.files, error)) {
+        result.ok = false;
+        result.problems.push_back(TitleOpProblem{"error", "write_failed", -1, {}, error});
     }
     TitleLibrary::get().invalidate();
     return result;

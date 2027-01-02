@@ -5,6 +5,7 @@
 
 #include "util/FileUtils.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 
 #include "stb_image.h"
 #include "tinyexr.h"
@@ -16,8 +17,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
-#include <iterator>
 
 namespace jasperengine::editor {
 
@@ -366,13 +365,8 @@ namespace jasperengine::editor {
             setError(error, path + ": file not found");
             return false;
         }
-        std::ifstream file(filePath, std::ios::binary);
-        if (!file) {
-            setError(error, path + ": can't be read");
-            return false;
-        }
-        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-        if (file.bad()) {
+        std::vector<uint8_t> bytes;
+        if (!SharedFileReader::readAll(filePath, bytes)) {
             setError(error, path + ": can't be read");
             return false;
         }

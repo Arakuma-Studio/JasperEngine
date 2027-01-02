@@ -302,7 +302,8 @@ Never upload it beside the bundle; give it to your server, which hands it to ent
 
 Export every bundle of one platform into the same folder so its catalog lists them all. Exporting
 into a folder whose catalog the project's keys do not verify replaces that catalog
-(`W-BUNDLE-CATALOG-REPLACED`).
+(`W-BUNDLE-CATALOG-REPLACED`). When the catalog is there and cannot be read (a disk error, no permission), the export fails and
+leaves it as it is: it is the only list of the folder's other bundles.
 
 ## The game side
 

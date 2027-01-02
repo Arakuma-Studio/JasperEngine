@@ -9,6 +9,7 @@
 
 #include "LookMaskControl.h"
 
+#include "io/watch/SharedFileReader.h"
 #include "titleart/TitleArtIO.h"
 #include "titleart/TitleArtOps.h"
 #include "titleart/TitleArtSchema.h"
@@ -21,6 +22,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 
 namespace TitleLibraryTest_cpp {
@@ -513,6 +515,48 @@ TEST_F(TitleLibraryFixture, SaveLookProjectAndUserScopes) {
     TitleOpsResult builtin = titleLibraryApplyOps(keptDoc(), TitleLibraryJson{{"op", "delete_library_item"}, {"ref", "metal/test-gold"}});
     EXPECT_FALSE(builtin.ok);
     EXPECT_EQ(builtin.problems.back().code, "library_item_builtin");
+}
+
+// The personal library is outside the project: no undo, only the copy in .trash
+TEST_F(TitleLibraryFixture, DeletingKeepsAnItemThatDoesNotReachTheTrash) {
+    const fs::path folder = TitleLibrary::get().scopeDir(LibraryScope::User, LibraryKind::Look);
+    const std::string texture(static_cast<size_t>(kFaultChunkSize) * 2, 't');
+    fs::create_directories(folder / "mine.files");
+    std::ofstream(folder / "mine.titlelook", std::ios::binary) << GOLD_LOOK;
+    std::ofstream(folder / "mine.files" / "a.png", std::ios::binary) << texture;
+    TitleLibrary::get().invalidate();
+    const auto files = [](const fs::path& dir) {
+        std::map<std::string, std::string> found;
+        std::error_code ec;
+        for (const auto& e : fs::recursive_directory_iterator(dir, ec)) {
+            std::string bytes;
+            if (e.is_regular_file() && SharedFileReader::readAll(e.path(), bytes)) found[e.path().filename().string()] = bytes;
+        }
+        return found;
+    };
+    const std::map<std::string, std::string> item = {{"mine.titlelook", GOLD_LOOK}, {"a.png", texture}};
+    const TitleLibraryJson remove = {{"op", "delete_library_item"}, {"ref", "user/mine"}};
+    const fs::path trash = scratch / "user" / ".trash";
+
+    setReadFaultInjector([](const fs::path& path, uint64_t offset) { return path.filename() == "a.png" && offset == kFaultChunkSize; });
+    const TitleOpsResult unreadable = runLibraryBatch(nullptr, remove);
+    setReadFaultInjector(nullptr);
+    EXPECT_FALSE(unreadable.ok);
+    EXPECT_NE(unreadable.error().find("a.png"), std::string::npos) << unreadable.error();
+    EXPECT_TRUE(files(folder) == item);
+    EXPECT_FALSE(fs::exists(trash));
+
+    std::ofstream(trash) << "a file where the trash's folder goes";
+    const TitleOpsResult unwritable = runLibraryBatch(nullptr, remove);
+    EXPECT_FALSE(unwritable.ok);
+    EXPECT_NE(unwritable.error().find(".trash"), std::string::npos) << unwritable.error();
+    EXPECT_TRUE(files(folder) == item);
+    fs::remove(trash);
+
+    const TitleOpsResult done = runLibraryBatch(nullptr, remove);
+    EXPECT_TRUE(done.ok) << done.error();
+    EXPECT_TRUE(files(folder).empty());
+    EXPECT_TRUE(files(trash) == item);
 }
 
 TEST_F(TitleLibraryFixture, SaveTemplateNeedsAPlaceholder) {
