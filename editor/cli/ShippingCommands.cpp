@@ -186,8 +186,6 @@ namespace {
 
 int ShippingCommands::resolveBuildConfig(Project& project, const BuildCommandOptions& options, ExportConfig& config, std::string& error) {
     config.startSceneId = sceneIdOf(project, options.startScene);
-    // no --android-format: the project's (Project Settings > Android > Package Format)
-    if (options.androidFormat.empty()) parseAndroidFormat(project.settings().getAndroidProjectSettings().packageFormat, config.androidFormat);
     // a Build Profile supplies the platform, backend, flavour and folder; an explicit one that differs is refused
     const BuildPlatform asked = config.platform;
     const std::string askedBackend = normalizeBackend(config.graphicBackend);
@@ -211,6 +209,12 @@ int ShippingCommands::resolveBuildConfig(Project& project, const BuildCommandOpt
         config.graphicBackend = projectPlayerBackend(project, config.platform);
     }
     if (config.graphicBackend.empty()) config.graphicBackend = platformBackends(config.platform).front();
+    // no --android-format: the build's (Project Settings > Android > Package Format, or the profile's)
+    if (options.androidFormat.empty() && config.platform == BuildPlatform::Android) {
+        const std::shared_ptr<Project> settings = settingsOfProfile(project, config.buildProfile, error);
+        if (!settings) return 2;
+        parseAndroidFormat(settings->settings().getAndroidProjectSettings().packageFormat, config.androidFormat);
+    }
     applyProjectBuildSettings(project, config);
     config.leaveOutBrokenAdditions = true;    // a build server's script keeps the build it had
     if (!options.startScene.empty() && config.startSceneId == 0) {
@@ -441,7 +445,7 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
                 // --run-device: the device first (its ABI, patch or full install), then the build
                 if (!runDevice.empty()) {
                     std::string pickError;
-                    const std::vector<platform::RunDevice> devices = platform::devicesOf(config.platform, std::max(project.settings().getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR));
+                    const std::vector<platform::RunDevice> devices = platform::devicesOf(config.platform, mcp::builddevice::minSdkOf(project, config.buildProfile));
                     const platform::RunDevice* device = platform::pickDevice(devices, config.platform, runDevice, pickError);
                     if (!device) error = "--run-device: " + pickError;
                     else deploy = mcp::builddevice::prepare(&project, config, *device, noPatch ? std::optional<bool>(false) : std::nullopt, error);

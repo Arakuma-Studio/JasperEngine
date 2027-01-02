@@ -47,8 +47,9 @@ namespace {
     // Nothing in the build reads the whole font: no component, page or script names it, no path a script builds may,
     // nor does Always Include, and every shipped document that does names its subset (one only a script or a Visual
     // Effect loads is in no plan, so it keeps the font's own path)
-    bool onlyRelinkedTitlesRead(const Project* project, const ShippedFont& font, const std::string& path, const std::string& assetsPrefix, const fs::path& assetsDst){
-        if (buildglob::firstMatch(project->settings().getAssetStripping().alwaysInclude, assetsPrefix + path)) return false;
+    bool onlyRelinkedTitlesRead(const Project* project, const ShippedFont& font, const std::string& path, const std::string& assetsPrefix, const fs::path& assetsDst,
+                              const Project* settings){
+        if (buildglob::firstMatch((settings ? settings : project)->settings().getAssetStripping().alwaysInclude, assetsPrefix + path)) return false;
         const AssetIndex& index = project->getAssetIndex();
         if (!index.isOpen() || !index.isReady() || index.anyRuntimePathTo(assetsPrefix + path)) return false;
         const std::vector<DepEdge> edges = index.referencesTo(Guid::parse(font.asset.guid), assetsPrefix + path, false, SIZE_MAX);
@@ -66,7 +67,7 @@ namespace {
 
 }
 
-TitleArtFontShipResult editor::shipTitleArtFonts(Project* project, const TitleArtExportPlan& plan, const fs::path& assetsDst){
+TitleArtFontShipResult editor::shipTitleArtFonts(Project* project, const TitleArtExportPlan& plan, const fs::path& assetsDst, const Project* settings){
     TitleArtFontShipResult result;
     if (!project || plan.runtimeTitles.empty()) return result;
     const fs::path assetsRoot = project->getAssetsPath();
@@ -166,7 +167,7 @@ TitleArtFontShipResult editor::shipTitleArtFonts(Project* project, const TitleAr
             return result;
         }
         for (const std::string& document : font.documents) relinks[document][path] = subsetPath;
-        const bool wholeLeftOut = onlyRelinkedTitlesRead(project, font, path, assetsPrefix, assetsDst);
+        const bool wholeLeftOut = onlyRelinkedTitlesRead(project, font, path, assetsPrefix, assetsDst, settings);
         if (wholeLeftOut) fs::remove(assetsDst / path, ec);
         TitleFontCredit credit = titleFontCredit(info, assetsPrefix + subsetPath, true);
         if (subset.renamed) credit.family = subset.family;

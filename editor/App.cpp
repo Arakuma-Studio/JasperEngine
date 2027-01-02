@@ -340,12 +340,13 @@ editor::App::App(){
         [this](const std::string& message) {
             const std::string path = PlayContentCheck::pathOfMessage(message);
             const std::vector<std::string>& include = project.settings().getAssetStripping().alwaysInclude;
-            return !path.empty() && message.find("(unreferenced)") != std::string::npos &&
+            // (a Build Profile's own list is not the project's)
+            return !path.empty() && message.find("change Always Include (") != std::string::npos &&
                    std::find(include.begin(), include.end(), path) == include.end();
         },
         [this](const std::string& message) { PlayContentCheck::addToAlwaysInclude(project, PlayContentCheck::pathOfMessage(message)); });
     ConsoleWindow::addMessageCommand(PlayContentCheck::PREFIX, ICON_FA_BAN " Show Exclude From Build",
-        [](const std::string& message) { return message.find("(excluded: ") != std::string::npos; },
+        [](const std::string& message) { return message.find("change Exclude From Build (") != std::string::npos; },
         [this](const std::string&) { projectSettingsWindow.open(&project, "Player", "Exclude From Build"); });
     playInput = new PlayInput(&project);
     sceneWindow = new SceneWindow(&project);

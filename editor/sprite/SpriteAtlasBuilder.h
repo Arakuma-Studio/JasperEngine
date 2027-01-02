@@ -220,9 +220,10 @@ namespace jasperengine::editor::sprite {
 
         // ---- the build, callable on its own (export, MCP preview, tests)
         // main thread: the members of an atlas resolved, their stamps and import files; false
-        // with *error when the atlas file does not read
+        // with *error when the atlas file does not read. `settings`: a Build Profile's (its Texture Strategy), none: the
+        // project's
         static bool gather(Project& project, const std::string& atlasPath, const SpriteAtlasDocument& doc, const std::string& platform,
-                           AtlasBuildInput& out);
+                           AtlasBuildInput& out, const Project* settings = nullptr);
         // any thread
         std::shared_ptr<AtlasBuildResult> build(const AtlasBuildInput& input, AtlasProgress* progress = nullptr,
                                                 const jobs::CancelToken* cancel = nullptr);

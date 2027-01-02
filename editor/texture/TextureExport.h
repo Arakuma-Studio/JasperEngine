@@ -38,15 +38,17 @@ namespace jasperengine::editor {
     class TextureExport {
     public:
         // The settings and references of every texture source (main thread); false when a
-        // reference reads an editor-decoded source (TIFF, PSB) as a file
-        static bool gather(Project& project, std::map<std::string, TextureCookInputs>& inputs, std::string& error);
+        // reference reads an editor-decoded source (TIFF, PSB) as a file. `settings`: a Build Profile's (its Always
+        // Include), none: the project's
+        static bool gather(Project& project, std::map<std::string, TextureCookInputs>& inputs, std::string& error, const Project* settings = nullptr);
 
         // Cooks `inputs` for `families` (any thread) into <assetsOut>/je-cooked; an empty
-        // assetsOut cooks into the cache only (`cook-textures`). `progress` gets (done, total, path).
+        // assetsOut cooks into the cache only (`cook-textures`). `progress` gets (done, total, path). `settings`: a Build
+        // Profile's (its Texture Strategy), none: the project's
         static TextureExportResult cookForExport(Project& project, const std::map<std::string, TextureCookInputs>& inputs,
                                                  const std::vector<TextureFamily>& families, const std::filesystem::path& assetsOut,
                                                  int threads, const std::function<void(int, int, const std::string&)>& progress,
-                                                 const std::function<bool()>& cancelled);
+                                                 const std::function<bool()>& cancelled, const Project* settings = nullptr);
 
         // Writes <assetsOut>/je-cooked/<family>/ for the cooked items (their artifacts and index.json)
         static bool writeFamily(TextureCookCache& cache, TextureFamily family, const std::vector<TextureBatchItem>& items,
