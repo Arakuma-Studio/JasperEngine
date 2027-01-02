@@ -13,6 +13,7 @@
 #include "Scene.h"
 #include "Stream.h"
 #include "StreamMigrations.h"
+#include "component/LightComponent.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "device/DeviceSettings.h"
