@@ -306,7 +306,7 @@ TEST(AndroidProject, AnEarlierExportsCodeAddsNoPermission) {
         SCOPED_TRACE(c.name);
         if (*c.link && !tests::symlinksPermitted()) continue;
         TestTempDir dir("android-export-permissions");
-        const fs::path folder = dir / c.folder, code = folder / "platform" / "linux" / "System.cpp";
+        const fs::path folder = dir.path() / c.folder, code = folder / "platform" / "linux" / "System.cpp";
         TestTempDir::write(code, "#include \"net/Http.h\"\nvoid f() { System::instance().vibrate(10); System::getInternetReachability(); }\n");
         TestTempDir::write(folder / "project" / "assets" / "readme.txt", "assets");
         if (*c.marker) TestTempDir::write(folder / c.marker, "#");
