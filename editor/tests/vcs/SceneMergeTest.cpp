@@ -124,6 +124,29 @@ TEST(SceneMerge, BothSidesAddTheSameIdTheirsIsRenumbered) {
     EXPECT_EQ(camera->Scalar(), std::to_string(renumbered));
 }
 
+// A scene of one light lists shader keys past the signed 64-bit range (#1895): a merge writes our side's
+// list, digit for digit. Their side's is left out, as any derived value is: a save, a build or Play
+// computes the keys of the merged content again.
+TEST(SceneMerge, ShaderKeysOfOneLightKeepEveryDigit) {
+    const auto with = [](const std::string& keys, const std::string& entities) {
+        std::string text = scene(entities);
+        return text.insert(text.find("entities:"), "shaderKeys:\n  - type: mesh\n    properties: 33554504\n" + keys);
+    };
+    const std::string one = "  - type: mesh\n    properties: 9223372036888330312\n  - type: mesh\n    properties: 9223372036888330314\n";
+    const std::string base = with("", entity(10, "A") + entity(11, "B"));
+    const std::string listed = with(one, entity(10, "A", "[1, 0, 0]") + entity(11, "B"));
+    const std::string unlisted = with("", entity(10, "A") + entity(11, "B", "[0, 2, 0]"));
+
+    const MergeResult ours = merge(base, listed, unlisted);
+    EXPECT_TRUE(ours.conflicts.empty());
+    EXPECT_NE(ours.text.find("properties: 33554504\n" + one), std::string::npos) << ours.text;
+
+    const MergeResult theirs = merge(base, unlisted, listed);
+    EXPECT_TRUE(theirs.conflicts.empty());
+    EXPECT_NE(theirs.text.find("properties: 33554504\n"), std::string::npos) << theirs.text;
+    EXPECT_EQ(theirs.text.find(one), std::string::npos) << theirs.text;
+}
+
 TEST(SceneMerge, NextEntityTakesTheMax) {
     auto prefab = [](uint64_t next, const std::string& members) {
         return "type: Prefab\nversion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Prefab)) +

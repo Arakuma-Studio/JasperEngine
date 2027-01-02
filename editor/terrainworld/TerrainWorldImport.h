@@ -8,8 +8,8 @@
 // T1's import guesses them); PNG, EXR and other raw depths decode whole, up to 8,193 samples a side.
 // The job slices it against the world's tiles as the files hold them and writes every tile it changes
 // into a stash under .jasperengine/trash; the main thread then swaps them in as one undo step
-// (TerrainWorldImportCmd). A cancel, a failure or a world edited meanwhile leaves the world's folder
-// untouched. Spacing and max height are the world's: the file's samples land one on each of its own.
+// (TerrainWorldImportCmd). A cancel, a failure, a disk without room or a world edited meanwhile leaves the
+// world's folder untouched, or the error says which tiles are not. Spacing and max height are the world's: the file's samples land one on each of its own.
 
 #include "ecs/Entity.h"
 #include "terrain/world/WorldImport.h"
@@ -64,7 +64,7 @@ namespace jasperengine::editor {
     struct TerrainWorldImportResult {
         bool ok = false;
         bool cancelled = false;
-        std::string error;
+        std::string error;  // whole sentences, with whether anything was changed
         int tiles = 0;      // covered
         int changed = 0;    // written
     };
@@ -92,7 +92,7 @@ namespace jasperengine::editor {
     };
 
     // Starts the import of a plan made just now; done runs on the main thread (EditorHost's queue) once
-    // the step is on the scene's history ("Import Heightmap (Name)"), or with why nothing changed
+    // the step is on the scene's history ("Import Heightmap (Name)"), or with why it is not
     std::shared_ptr<TerrainWorldImportTask> startTerrainWorldImport(Project* project, uint32_t sceneId, Entity world, const TerrainWorldImportPlan& plan,
                                                                     std::function<void(const TerrainWorldImportResult&)> done);
 

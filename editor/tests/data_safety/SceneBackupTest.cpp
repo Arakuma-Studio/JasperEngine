@@ -154,6 +154,30 @@ TEST(SceneBackup, ScanUsableStaleNone) {
     EXPECT_EQ(SceneBackups::scan(project, source).status, BackupStatus::None);
 }
 
+#if !defined(_WIN32)
+// It may be the only copy of unsaved work: not taken for one with nothing in it, which is deleted
+TEST(SceneBackup, OneThatCannotBeReadIsSetAside) {
+    if (::geteuid() == 0) GTEST_SKIP() << "root reads every file";
+    TestTempDir dir("backup-unreadable");
+    const fs::path project = dir.path();
+    const fs::path source = "scenes/Level1.scene";
+    const std::string saved = "name: Level1\n";
+    const std::string edited = "name: Level1\nentities: []\n";
+    TestTempDir::write(project / source, saved);
+    plantBackup(project, source, edited, DocumentFiles::sha1(saved), deadPid());
+    const fs::path backup = SceneBackups::backupPath(project, BackupKind::Scene, source);
+    fs::permissions(backup, fs::perms::owner_write);
+
+    const SceneBackupInfo found = SceneBackups::scan(project, source);
+    EXPECT_EQ(found.status, BackupStatus::Stale);
+    EXPECT_FALSE(fs::exists(backup)) << "the next auto save writes there";
+    ASSERT_TRUE(fs::exists(found.backup)) << "deleted";
+    fs::permissions(found.backup, fs::perms::owner_read | fs::perms::owner_write);
+    EXPECT_EQ(TestTempDir::read(found.backup), edited);
+    EXPECT_TRUE(fs::exists(SceneBackups::sidecarPath(found.backup)));
+}
+#endif
+
 TEST(SceneBackup, ResolveRestoreDiscardKeep) {
     TestTempDir dir("backups");
     const fs::path project = dir.path();

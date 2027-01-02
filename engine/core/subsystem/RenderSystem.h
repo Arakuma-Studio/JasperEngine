@@ -79,6 +79,10 @@ namespace jasperengine::pixelart{
     class PaletteQuantizer;
 }
 
+namespace jasperengine::terraincore{
+	class DetailArrayLoad;
+}
+
 namespace jasperengine{
 
 	struct FoliageViewList;
@@ -574,6 +578,9 @@ namespace jasperengine{
 		// every Light component of the scene is Directional (enabled or not, so a flashlight
 		// switched on keeps the variant): the 'Dlo' variant of Lit and of the forks that take it
 		bool directionalLightsOnly = false;
+		// the scene has one Light component at most (enabled or not): the lit variants without shadows
+		// loop over one light ('Lim', ShaderPool::getSingleLightProperty)
+		bool singleLight = false;
 		// S99: the scene has an Area Light / a light with an IES Profile (enabled or not): the
 		// built-in Lit's pixel-lit variants take USE_AREA_LIGHTS / USE_IES (in their builtin:lit
 		// reference); without them every variant stays the one it was
@@ -2258,6 +2265,10 @@ namespace jasperengine{
 		// every Light component is Directional (checkLightsAndShadow), and as the meshes loaded
 		bool directionalLightsOnly = false;
 		bool loadedDirectionalLightsOnly = false;
+		// two Light components were in the scene at once since load(), or a point or spot Light followed
+		// directional ones: the variants for several lights stay until the next load, and as the meshes loaded
+		bool severalLightsSeen = false;
+		bool loadedSeveralLights = false;
 		// docs/specs/baked-probes-and-indirect.md R21: the scene's bake has indirect light or probes
 		bool bakeLights = false;
 		bool loadedBakeLights = false;
@@ -3389,6 +3400,8 @@ namespace jasperengine{
 			int maxSize = MAX_TERRAIN_DETAIL_SIZE;
 			GpuTextureFormat format = GpuTextureFormat::RGBA8;
 			uint64_t bytes = 0;
+			// while a job makes it: no texture yet, and nothing of it draws
+			std::shared_ptr<terraincore::DetailArrayLoad> load;
 		};
 		std::unordered_map<Entity, TerrainDetailArray> terrainDetailArrays;
 
@@ -3432,8 +3445,18 @@ namespace jasperengine{
 		void updateTerrainMacroNormal(Entity entity, TerrainComponent& terrain, const MeshComponent& mesh);
 		void destroyTerrainMacroNormal(Entity entity);
 
-		TerrainDetailArray* getTerrainDetailArray(Entity entity, TerrainComponent& terrain);
+		// false while a job makes the array of the terrain's current layers; then the array, NULL for a
+		// terrain that has none. Frames later only for a first load (Texture::BudgetedUploads): a terrain
+		// on screen, and an explicit load(), wait for it in the call
+		bool prepareTerrainDetailArray(Entity entity, const TerrainComponent& terrain, TerrainDetailArray*& array);
 		void destroyTerrainDetailArray(Entity entity);
+		// #1365: a scene's first terrain waits for its array or its uploads. What is not on screen yet waits with it, so that
+		// no object shows longer without its ground than when one frame read it all. Each frame anew, by what the terrain
+		// waits for then: one that cannot load (no height map, a full pool) holds nothing
+		bool groundPending = false;
+		bool groundWaited = false;      // the scene's first terrains are there, or an object is without them
+		std::vector<Entity> firstTerrains; // (this frame's; they load before the other objects)
+		void findFirstTerrains();
 		void applyTerrainLayersUniform(ObjectRender& render, int slot, Entity entity, TerrainComponent& terrain, ShaderData& shaderData);
 		// T3 D1 (RenderSystemTerrain.cpp)
 		void applyTerrainMacroVertexUniform(ObjectRender& render, int slot, const TerrainComponent& terrain);
@@ -3457,9 +3480,11 @@ namespace jasperengine{
 			std::array<int, 16> surfaceSlice;
 			bool failed = false;
 			bool sharesTerrain = false;
+			std::shared_ptr<terraincore::DetailArrayLoad> load;
 		};
 		std::unordered_map<Entity, VoxelDetailArray> voxelDetailArrays;
-		VoxelDetailArray* getVoxelDetailArray(Entity owner, TextureRender*& bound);
+		// false while a job makes it; `bound` stays NULL for a volume that has none
+		bool prepareVoxelDetailArray(Entity owner, TextureRender*& bound);
 		void destroyVoxelDetailArrays();
 		bool loadVoxelTextures(Entity owner, ObjectRender& render, ShaderData& shaderData);
 		void applyVoxelLayersUniform(ObjectRender& render, int slot, Entity owner, const Vector3& eye);
@@ -3811,6 +3836,9 @@ namespace jasperengine{
 		// scene in draw(), the view's own in a secondary view
 		Framebuffer* targetFramebuffer() const;
 		Rect targetViewRect() const;
+		// a colour pass's viewport as gl_FragCoord sees it: in the window it is drawn higher while
+		// Keyboard Avoidance moves the image (SystemRender::setWindowShift)
+		static Rect windowViewport(const Rect& viewport, bool window);
 		bool isBaseLayer() const;
 		// shadow cameras of the pass being drawn, or of shadows
 		const LightCamera& lightCamera(int lightIndex, const LightComponent& light, int cameraIndex) const;

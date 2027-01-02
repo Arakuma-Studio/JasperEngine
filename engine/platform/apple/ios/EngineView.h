@@ -21,5 +21,7 @@
 - (void)hideTextInput;
 // System::setTextInputArea: engine pixels from the top left, as touches report them
 - (void)setTextInputArea:(CGRect)area;
+// Screen.keyboardArea from the keyboard's last frame, for the view's size and place now
+- (void)updateKeyboardArea;
 
 @end

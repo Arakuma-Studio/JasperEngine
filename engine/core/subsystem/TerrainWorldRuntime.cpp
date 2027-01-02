@@ -7,6 +7,8 @@
 #include "Scene.h"
 #include "component/Transform.h"
 #include "device/Device.h"
+#include "device/EqualDefaults.h"
+#include "device/PlatformDefaults.h"
 #include "io/AssetIOService.h"
 #include "io/FileData.h"
 #include "physics/TerrainWorldCollision.h"
@@ -264,19 +266,36 @@ terraincore::TileCodec jasperengine::terrainWorldDecodeCodec() {
     return codec;
 }
 
-terraincore::WorldPlatformBudget jasperengine::terrainWorldPlatformBudget(Platform platform) {
-    switch (platform) {
-        case Platform::Web:
+namespace {
+
+    // The editor's export and dialogs answer the same for a build's platform (terrainWorldPlatformOf,
+    // editor/cook/TerrainWorldCooker.cpp): change both together
+    terraincore::WorldPlatformBudget budgetOfPlatform(Platform platform) {
+        switch (platform) {
+            case Platform::Web:
 #if defined(__EMSCRIPTEN_PTHREADS__)
-            return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Web);
+                return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Web);
 #else
-            // simulated too: the build every web export has
-            return terraincore::worldPlatformBudget(terraincore::WorldPlatform::WebSingleThread);
+                // simulated too: the build every web export has
+                return terraincore::worldPlatformBudget(terraincore::WorldPlatform::WebSingleThread);
 #endif
-        case Platform::Android: return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Mobile);
-        case Platform::iOS: return terraincore::worldPlatformBudget(terraincore::WorldPlatform::IOS);
-        default: return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Desktop);
+            case Platform::Android: return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Mobile);
+            case Platform::iOS: return terraincore::worldPlatformBudget(terraincore::WorldPlatform::IOS);
+            default: return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Desktop);
+        }
     }
+
+}
+
+terraincore::WorldPlatformBudget jasperengine::terrainWorldPlatformBudget(Platform platform) {
+    terraincore::WorldPlatformBudget budget = budgetOfPlatform(platform);
+    // what the player sees and stands on; the memory and the largest tile stay the platform's
+    if (PlatformDefaults::isEqual()) {
+        budget.lodDistance = equaldefaults::WORLD_LOD_DISTANCE;
+        budget.nearTiles = equaldefaults::WORLD_NEAR_TILES;
+        budget.collisionRadius = equaldefaults::WORLD_COLLISION_RADIUS;
+    }
+    return budget;
 }
 
 terraincore::WorldPlatformBudget jasperengine::terrainWorldPlatformBudget() {

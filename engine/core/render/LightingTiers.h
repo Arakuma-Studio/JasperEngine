@@ -30,7 +30,7 @@ namespace jasperengine {
     class JASPERENGINE_API LightingTiers {
     public:
         // the default tier of a platform (Engine::Platform as an int: MacOS, iOS, Web, Android,
-        // Linux, Windows)
+        // Linux, Windows), as the project's Platform Defaults have it (device/PlatformDefaults.h)
         static LightingTier defaultTier(int platform);
         // the tier this build draws at: the one set, else the device's, else this platform's default
         static LightingTier getTier();

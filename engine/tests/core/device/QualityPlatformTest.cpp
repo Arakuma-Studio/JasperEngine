@@ -14,6 +14,7 @@
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "device/Device.h"
+#include "device/PlatformDefaults.h"
 #include "device/QualityResolver.h"
 #include "navigation/NavTypes.h"
 #include "object/Camera.h"
@@ -21,6 +22,7 @@
 #include "object/Primitive.h"
 #include "object/Terrain.h"
 #include "particles/ParticleWorld.h"
+#include "pool/ShaderPool.h"
 #include "render/LightingTiers.h"
 #include "render/shadow/ShadowTiers.h"
 #include "subsystem/RenderSystem.h"
@@ -89,6 +91,7 @@ namespace {
 
         void TearDown() override{
             Device::resetSession();
+            PlatformDefaults::setMode(PlatformDefaultsMode::PER_PLATFORM);
             for (int p = 0; p < PLATFORMS; p++)
                 ShadowTiers::setPlatformTier(p, (ShadowTier)shadowsBefore[p]);
             Engine::setAtmosphereQualityDefaults(fogBefore[0], fogBefore[1], fogBefore[2]);
@@ -154,6 +157,41 @@ TEST_F(QualityPlatform, ASimulatedPlatformResolvesToItsOwnValues){
         }
         Device::resetSession();
         EXPECT_EQ(row.now(), row.expected[running]) << row.name << " after the simulation";
+    }
+}
+
+// Platform Defaults Equal: what no setting decides has one value on every platform, one a phone can
+// carry; what is memory keeps the platform's
+TEST_F(QualityPlatform, EqualDefaultsAreTheSameOnEveryPlatform){
+    PlatformDefaults::setMode(PlatformDefaultsMode::EQUAL);
+    struct Row {
+        const char* name;
+        std::function<double(Platform)> now;
+        double expected;
+    };
+    const std::vector<Row> rows = {
+        {"shadow tier", [](Platform p){ return (double)(int)ShadowTiers::defaultTier((int)p); }, (double)(int)ShadowTier::MEDIUM},
+        {"lighting tier", [](Platform){ return (double)(int)LightingTiers::getTier(); }, (double)(int)LightingTier::MEDIUM},
+        {"tiled lights", [](Platform){ return LightingTiers::usesTiledLights() ? 1.0 : 0.0; }, 1},
+        {"particles", [](Platform){ return (double)particles::defaultWorldBudget(); }, 65536},
+        {"carved tiles", [](Platform){ return (double)nav::NavigationSettings::defaults().effectiveCarveTilesPerTick(); }, 2},
+        {"wake map", [](Platform){ return (double)WaterInteractionSystem::getWakeMapSize((int)WaterWakeResolution::AUTO); }, 128},
+        {"voxel tier", [](Platform){ return (double)(int)voxelPlatformLimits().autoTier; }, (double)(int)VoxelTier::Medium},
+        {"world detail distance", [](Platform p){ return (double)terrainWorldPlatformBudget(p).lodDistance; }, 0.5},
+        {"world near tiles", [](Platform p){ return (double)terrainWorldPlatformBudget(p).nearTiles; }, 6},
+        {"world collision", [](Platform p){ return (double)terrainWorldPlatformBudget(p).collisionRadius; }, 128},
+    };
+    for (const Row& row : rows){
+        for (int p = 0; p < PLATFORMS; p++){
+            simulate((Platform)p);
+            EXPECT_DOUBLE_EQ(row.now((Platform)p), row.expected) << row.name << " on " << DeviceNames::platform((Platform)p);
+        }
+    }
+    const PerPlatform voxelMiB = {256, 256, 32, 64, 256, 256}, worldTiles = {64, 64, 16, 20, 64, 64};
+    for (int p = 0; p < PLATFORMS; p++){
+        simulate((Platform)p);
+        EXPECT_EQ((int)(voxelPlatformLimits().cpuBudget >> 20), voxelMiB[p]) << DeviceNames::platform((Platform)p);
+        EXPECT_EQ(terrainWorldPlatformBudget((Platform)p).poolSize, worldTiles[p]) << DeviceNames::platform((Platform)p);
     }
 }
 
@@ -278,6 +316,8 @@ TEST_F(QualityPlatformGpu, ATiersVariantsAreKnownBeforeItDraws){
         Device::setSimulation(simulation);
         draw();
         EXPECT_EQ(perTier[t], loaded()) << DeviceNames::tierLabel(tier);
+        EXPECT_EQ((loaded()[0].first & ShaderPool::getShadowsLowProperty()) != 0, tier == DeviceTier::Low)
+            << DeviceNames::tierLabel(tier) << ": the cap alone gives a phone the Low shadow variants";
     }
     Device::resetSession();
     EXPECT_NE(perTier[0], perTier[1]) << "Low has no tiles, SSAO, fog slices nor High shadows";

@@ -176,8 +176,17 @@ namespace jasperengine { namespace jobs {
     JASPERENGINE_API void pump(double budgetMs);
     JASPERENGINE_API Stats stats(int windowFrames = 60);
 
+    enum class MainPost : uint8_t {
+        Game,     // a script's: dropped when the game ends (dropGamePosts), its code may go then
+        Engine,   // the engine's or the editor's own work: it outlives the Play
+    };
     // Queues `fn` for the main thread; Engine runs the queue at the start of every frame.
-    JASPERENGINE_API void postToMain(std::function<void()> fn);
+    JASPERENGINE_API void postToMain(std::function<void()> fn, MainPost kind = MainPost::Game);
+    // Play stop: destroys the queued MainPost::Game functions without running them, those of a drain that
+    // is running too. Main thread.
+    JASPERENGINE_API void dropGamePosts();
+    // Engine shutdown: drops everything queued.
+    JASPERENGINE_API void clearMainQueue();
     // Runs what postToMain queued (main thread). Returns the number run.
     JASPERENGINE_API size_t drainMainQueue();
     // What postToMain queued and no drain ran yet (the test suites' leftover check).

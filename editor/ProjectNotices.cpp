@@ -3,6 +3,7 @@
 
 #include "ProjectNotices.h"
 
+#include "Generator.h"
 #include "Out.h"
 #include "Project.h"
 #include "Workspace.h"
@@ -84,6 +85,29 @@ namespace {
         };
         notice.restore = [](Project& project, const mcp::Json& before) {
             auto* command = new DeviceSettingsCmd(&project, deviceCutsBack(project, before));
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
+    // Play loads as the exported game does since new projects have Async Loading on: one with it off had
+    // its loads in the background in Play whatever the setting said
+    ProjectNotice asyncLoadingOff() {
+        ProjectNotice notice;
+        notice.id = "async-loading-off";
+        notice.raisedBy = [](const YAML::Node& root) {
+            return !root["loading"].IsDefined() || !root["loading"]["asyncLoading"].IsDefined();
+        };
+        notice.text = "Play now loads as the exported game does. With Async Loading off, as in this project, Play can start slower and "
+                      "pauses while a scene, model, texture or sound loads.";
+        notice.details = "Loads them in the background, in Play and in exported games: the game keeps running and objects appear once "
+                         "loaded. One undo step.";
+        notice.button = "Turn On Async Loading";
+        notice.setting = "player.async_loading";
+        notice.pending = [](const Project& project, const mcp::Json&) { return !project.settings().getLoadingSettings().asyncLoading; };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new ProjectSettingsValuesCmd(&project, {{"player.async_loading", mcp::Json(true)}}, "Turn On Async Loading");
             command->setNoMerge();
             project.getProjectCommandHistory()->addCommand(command);
         };
@@ -241,9 +265,32 @@ namespace {
         return notice;
     }
 
+    // A project made before Platform Defaults keeps its values per platform: said once, until it is equalized
+    ProjectNotice platformsDiffer() {
+        ProjectNotice notice;
+        notice.id = "platforms-differ";
+        notice.raisedBy = [](const YAML::Node& root) { return !root["platformDefaults"].IsDefined(); };
+        notice.raisedByEveryLoad = true;
+        notice.text = "This game looks different on phones and the web than on this computer. Window > General > Device Preview lists how.";
+        notice.details = "Gives every platform the same value for each quality setting that the project has not set itself: phones and the web "
+                         "draw more and work more than now, computers draw a little less. Memory limits stay per platform. One undo step.";
+        notice.button = "Equalize";
+        notice.setting = "quality.platform_defaults";
+        notice.pending = [](const Project& project, const mcp::Json&) {
+            return project.settings().getPlatformDefaults() == PlatformDefaultsMode::PER_PLATFORM;
+        };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new PlatformDefaultsCmd(&project, PlatformDefaultsMode::EQUAL);
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
     // (a list: find() hands out pointers)
     std::list<ProjectNotice>& noticeTable() {
-        static std::list<ProjectNotice> table = {deviceQualityOff(), dragThreshold(), linuxTouch(), microphoneVoiceProcessing(), characterInterpolationNone()};
+        static std::list<ProjectNotice> table = {deviceQualityOff(), asyncLoadingOff(), dragThreshold(), linuxTouch(), microphoneVoiceProcessing(),
+                                               characterInterpolationNone(), platformsDiffer()};
         return table;
     }
 
@@ -309,7 +356,7 @@ bool ProjectNotices::raise(const Project& project, const std::string& id, mcp::J
 
 bool ProjectNotices::isStored(const std::string& id) {
     const ProjectNotice* notice = find(id);
-    return !notice || !notice->button.empty();
+    return !notice || (!notice->button.empty() && !notice->raisedByEveryLoad);
 }
 
 bool ProjectNotices::isPending(const Project& project, const std::pair<std::string, mcp::Json>& entry) const {

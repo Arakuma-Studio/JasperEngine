@@ -407,12 +407,19 @@ void addMeshPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, con
     if (prop & shaderPropertyBit(27)) defs.push_back({"HAS_TERRAIN_PBR", "1"});            // 'Tpb'
     if (prop & shaderPropertyBit(28)) defs.push_back({"USE_VERTEX_LIGHTS", "1"});          // 'Vtl'
     // bits 29-30: capacity tier of the per-object lights blocks ('Lc4', 'L16', neither = 8)
-    defs.push_back({"LIGHT_CAPACITY", (prop & shaderPropertyBit(29)) ? "4" : ((prop & shaderPropertyBit(30)) ? "16" : "8")});
+    const std::string lightCapacity = (prop & shaderPropertyBit(29)) ? "4" : ((prop & shaderPropertyBit(30)) ? "16" : "8");
+    // a scene of one light ('Lim' without shadows): the light loops turn once, the blocks keep their size
+    if (ShaderPool::isSingleLight(prop)){
+        defs.push_back({"LIGHT_CAPACITY", "1"});
+        defs.push_back({"LIGHT_BLOCK_CAPACITY", lightCapacity});
+    }else{
+        defs.push_back({"LIGHT_CAPACITY", lightCapacity});
+    }
     if (prop & shaderPropertyBit(31)) defs.push_back({"USE_POST_COLOR", "1"});          // 'Pcl'
     // a terrain is never deformed (its variant keeps the bit inert)
     if ((prop & shaderPropertyBit(32)) && !(prop & shaderPropertyBit(17))) defs.push_back({"HAS_LATTICE", "1"}); // 'Ltc'
     if (prop & shaderPropertyBit(33)) defs.push_back({"USE_SHADOWS_HQ", "1"});         // 'Shq' (S10; bit 5 is 'Sto')
-    else if (prop & ShaderPool::getShadowsLowProperty()) defs.push_back({"USE_SHADOWS_LOW", "1"}); // 'Lim'
+    else if ((prop & shaderPropertyBit(4)) && (prop & ShaderPool::getShadowsLowProperty())) defs.push_back({"USE_SHADOWS_LOW", "1"}); // 'Lim'
     // includes/vat.glsl: Bones mode ('Vab') wins when a key has both
     if (vat) defs.push_back({"HAS_VAT", "1"});                                              // 'Vat', 'Vab'
     if (vat && (prop & ShaderPool::getVatProperty(ShaderType::MESH, true))) defs.push_back({"HAS_VAT_BONES", "1"}); // 'Vab'
@@ -1512,6 +1519,43 @@ void dropBakedMaskDefines(std::vector<shadercompiler::define_t>& defines){
     }), defines.end());
 }
 
+// Whether a stage reaches a project file that declares the lights' blocks without LIGHT_BLOCK_CAPACITY: a
+// fork's own copy of an includes/lights.glsl made before it, or a shader with blocks of its own. Their
+// arrays take LIGHT_CAPACITY. (includes/tiled_lights.glsl sets its own and has no array a light.)
+bool sizesLightBlocksByLoopCapacity(const std::unordered_map<std::string, std::string>& files,
+                                    const std::map<std::string, std::string>& projectFiles, const std::string& entry){
+    static const std::regex lightsBlock(R"(\buniform\s+u_[vf]s_objectLights\b)");
+    std::vector<std::string> pending = {entry};
+    std::set<std::string> seen;
+    while (!pending.empty()){
+        const std::string file = pending.back();
+        pending.pop_back();
+        auto source = files.find(file);
+        if (!seen.insert(file).second || source == files.end())
+            continue;
+        const std::string& text = source->second;
+        if (projectFiles.count(file) && text.find("LIGHT_BLOCK_CAPACITY") == std::string::npos &&
+                text.find("#undef LIGHT_CAPACITY") == std::string::npos && std::regex_search(text, lightsBlock))
+            return true;
+        for (const std::string& include : ShaderVariantCompiler::getIncludeKeys(text))
+            pending.push_back(include);
+    }
+    return false;
+}
+
+// the variant for a scene of one light ('Lim') as the one for several: its loops run to the blocks' size
+void dropSingleLightDefines(std::vector<shadercompiler::define_t>& defines){
+    auto block = std::find_if(defines.begin(), defines.end(), [](const shadercompiler::define_t& define){ return define.def == "LIGHT_BLOCK_CAPACITY"; });
+    if (block == defines.end())
+        return;
+    const std::string capacity = block->value;
+    defines.erase(block);
+    for (shadercompiler::define_t& define : defines){
+        if (define.def == "LIGHT_CAPACITY")
+            define.value = capacity;
+    }
+}
+
 // Where a GLSL source's #version line ends (past its newline; npos: none before the code), with its
 // line number (1-based): comments and blank lines may precede it
 size_t depthNormalsVersionEnd(const std::string& source, int& line){
@@ -1684,6 +1728,15 @@ bool prepareVariantArgs(ShaderKey key, ShaderBackend backend, const CustomShader
         if (!customSources->vertFile.empty())
             args.vert_file = customSources->vertFile;
         args.frag_file = customSources->fragFile;
+        // the renderer fills the lights' blocks at the variant's capacity, so they must keep that size
+        if (shaderType == ShaderType::MESH && ShaderPool::isSingleLight(properties)){
+            for (const std::string& entry : {args.vert_file, args.frag_file}){
+                if (sizesLightBlocksByLoopCapacity(args.fileBuffers, customSources->files, entry)){
+                    dropSingleLightDefines(args.defines);
+                    break;
+                }
+            }
+        }
         // enabled @feature / @keywords defines of the variant
         for (const std::string& define : customSources->defines)
             args.defines.push_back({define, "1"});

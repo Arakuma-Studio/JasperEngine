@@ -374,7 +374,7 @@ void editObjectsFromOps(const CallPtr& call, const TerrainCallTarget& target, st
     if (trees) {
         FoliageSystem* foliage = scene->getSystem<FoliageSystem>().get();
         store = foliage ? foliage->getTreeStore(entity) : nullptr;
-        if (terrain.world) {
+        if (scene->findComponent<TerrainWorldComponent>(entity)) {
             worldTrees = std::make_unique<TerrainWorldTreeEdit>(project, sceneProject->id, entity);
             if (!worldTrees->runtime()) {
                 call->fail(worldTrees->error());
@@ -626,7 +626,8 @@ bool sampleTerrainExtras(const CallPtr& call, Project* project, SceneProject* sc
 
     if (hasKey(args, "issues") && args["issues"].get<bool>()) {
         Json issues = Json::array();
-        for (const TerrainIssue& issue : TerrainIssues::check(terrain, TerrainMapFileWriter::get().failedCount())) {
+        const bool isTerrainWorld = scene->findComponent<TerrainWorldComponent>(entity) != nullptr;
+        for (const TerrainIssue& issue : TerrainIssues::check(terrain, TerrainMapFileWriter::get().failedCount(), isTerrainWorld)) {
             Json item = {{"code", issue.code}, {"severity", TerrainIssues::severityName(issue.severity)}, {"message", issue.message}};
             if (!issue.fixLabel.empty()) item["fix"] = issue.fixLabel;
             issues.push_back(item);
@@ -842,8 +843,18 @@ void editTerrainTool(const CallPtr& call) {
             call->fail("create: \"" + id + "\" is not a preset: test_patch, mobile, small, medium, large, huge.");
             return;
         }
+        // (before the next question: a height map that could not be read is empty())
+        std::string unread;
+        if (!canMakeTerrainMap(target.project, target.scene, target.entity, MapId{MapKind::Height, 0}, unread)) {
+            call->fail("create: " + unread);
+            return;
+        }
         if (!scene->getComponent<TerrainComponent>(target.entity).heightMap.empty()) {
             call->fail("create: the terrain already has a height map; leave create out to edit it.");
+            return;
+        }
+        if (scene->findComponent<TerrainWorldComponent>(target.entity)) {
+            call->fail("create: this is a Terrain World, whose heights are its tiles; leave create out to edit it.");
             return;
         }
         if (dryRun) {
@@ -1009,7 +1020,7 @@ void exportTerrainHeightmapTool(const CallPtr& call) {
         call->fail("path is required: where under the project to write, such as \"assets/heights.r16\".");
         return;
     }
-    if (terrain.world) {
+    if (target.scene->scene->findComponent<TerrainWorldComponent>(target.entity)) {
         call->fail("This is a Terrain World: its heights are its tiles' files, and this tool writes the one height map of a Terrain. Nothing was written.");
         return;
     }
