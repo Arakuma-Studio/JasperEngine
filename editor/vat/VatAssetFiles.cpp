@@ -5,6 +5,7 @@
 
 #include "animation/VertexAnimation.h"
 #include "component/ModelComponent.h"
+#include "io/watch/SharedFileReader.h"
 #include "registry/EntityRegistry.h"
 #include "util/FileUtils.h"
 #include "util/Util.h"
@@ -16,9 +17,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
 #include <initializer_list>
-#include <iterator>
 
 namespace fs = std::filesystem;
 using namespace jasperengine;
@@ -48,13 +47,6 @@ namespace{
 
     void writeU32(std::string& bytes, size_t at, uint32_t value){
         for (int i = 0; i < 4; i++) bytes[at + (size_t)i] = (char)((value >> (8 * i)) & 0xFFu);
-    }
-
-    bool readBytes(const fs::path& path, std::string& out){
-        std::ifstream file(path, std::ios::binary);
-        if (!file) return false;
-        out.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-        return !file.bad();
     }
 
     // the JSON chunk's place in a GLB's bytes: [start, start + length)
@@ -277,7 +269,7 @@ std::string editor::vat::pairRenameRefusal(const fs::path& from, const fs::path&
 bool editor::vat::readGlbJson(const fs::path& glb, std::string& json){
     std::string bytes;
     size_t start = 0, length = 0;
-    if (!readBytes(glb, bytes) || !jsonChunk(bytes, start, length)){
+    if (!SharedFileReader::readAll(glb, bytes) || !jsonChunk(bytes, start, length)){
         return false;
     }
     json = bytes.substr(start, length);
@@ -287,7 +279,7 @@ bool editor::vat::readGlbJson(const fs::path& glb, std::string& json){
 bool editor::vat::writeGlbJson(const fs::path& glb, const std::string& json){
     std::string bytes;
     size_t start = 0, length = 0;
-    if (!readBytes(glb, bytes) || !jsonChunk(bytes, start, length)){
+    if (!SharedFileReader::readAll(glb, bytes) || !jsonChunk(bytes, start, length)){
         return false;
     }
     std::string chunk = json;
