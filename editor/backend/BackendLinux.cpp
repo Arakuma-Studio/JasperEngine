@@ -1836,11 +1836,12 @@ void processEvent(XEvent& event) {
             if (window == backend->mainWindow) {
                 // XWayland may not send RESOURCE_MANAGER PropertyNotify.
                 applyDesktopUiScaleToMonitors();
-                if (!backend->mouseControlSuspended &&
-                    (backend->gameMouseMode == MouseMode::CAPTURED ||
-                     backend->gameMouseMode == MouseMode::CONFINED))
-                    editor::Backend::setMouseMode(backend->gameMouseMode);
             }
+            // an undocked Game view is a window of its own; a confined pointer stays inside the main one
+            if (!backend->mouseControlSuspended &&
+                (backend->gameMouseMode == MouseMode::CAPTURED ||
+                 (backend->gameMouseMode == MouseMode::CONFINED && window == backend->mainWindow)))
+                editor::Backend::setMouseMode(backend->gameMouseMode);
             break;
         case FocusOut:
             backend->physicalKeys.clear();
@@ -1848,10 +1849,8 @@ void processEvent(XEvent& event) {
             window->focused = false;
             if (window->inputContext) XUnsetICFocus(window->inputContext);
             io.AddFocusEvent(false);
-            if (window == backend->mainWindow) {
-                WindowLinux::releasePointer();
-                WindowLinux::discardSavedPointer();
-            }
+            WindowLinux::releasePointer();
+            WindowLinux::discardSavedPointer();
             if (window == backend->mainWindow && backend->menu.activeTop >= 0)
                 closeNativeMenu();
             break;
@@ -1874,19 +1873,27 @@ void processEvent(XEvent& event) {
             break;
         case MotionNotify: {
             backend->redrawRequested = true;
-            if (WindowLinux::isRelativeMouse() && window == backend->mainWindow) {
+            if (WindowLinux::isRelativeMouse()) {
+                // the pointer is held at the main window's centre, where an undocked panel may cover it
+                // and get the events
+                const Window mainHandle = backend->mainWindow->handle;
+                int pointerX = event.xmotion.x;
+                int pointerY = event.xmotion.y;
+                Window child = None;
+                if (window != backend->mainWindow)
+                    XTranslateCoordinates(backend->display, window->handle, mainHandle, pointerX, pointerY, &pointerX, &pointerY, &child);
                 int width = 0;
                 int height = 0;
-                getWindowSize(window, width, height);
+                getWindowSize(backend->mainWindow, width, height);
                 const int centerX = width / 2;
                 const int centerY = height / 2;
                 // XWarpPointer emits a MotionNotify at the center. Always discard
                 // zero-delta center events; multiple queued warps may produce more
                 // than one and must not start a warp feedback loop.
-                if (event.xmotion.x == centerX && event.xmotion.y == centerY) break;
+                if (pointerX == centerX && pointerY == centerY) break;
                 // (PlayInput turns the movement into the game's)
-                float dx = static_cast<float>(event.xmotion.x - centerX);
-                float dy = static_cast<float>(event.xmotion.y - centerY);
+                float dx = static_cast<float>(pointerX - centerX);
+                float dy = static_cast<float>(pointerY - centerY);
                 // (the Scene view's fly camera keeps the desktop's pointer speed)
                 const bool gameLook = backend->gameMouseMode == MouseMode::CAPTURED && !backend->mouseControlSuspended;
                 if (gameLook && Input::isRawMouseDelta()) X11Pen::takeRawMotion(dx, dy, event.xmotion.x_root, event.xmotion.y_root);
@@ -1895,7 +1902,7 @@ void processEvent(XEvent& event) {
                 backend->virtualMouseY += dy;
                 io.AddMousePosEvent(static_cast<float>(backend->virtualMouseX),
                                     static_cast<float>(backend->virtualMouseY));
-                XWarpPointer(backend->display, None, window->handle,
+                XWarpPointer(backend->display, None, mainHandle,
                              0, 0, 0, 0, centerX, centerY);
             } else {
                 float x = static_cast<float>(event.xmotion.x);

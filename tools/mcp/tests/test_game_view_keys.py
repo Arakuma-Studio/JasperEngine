@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import shutil
 import subprocess
 
@@ -263,3 +264,70 @@ async def test_play_started_from_another_window_leaves_it_the_mouse(ed: Editor):
         ed.check(abs(turned[-1] - 8) < 0.5, f"the editor has the focus and the mouse: {turned}")
     finally:
         await ed.call("play", action="stop")
+
+
+async def undock_game(ed: Editor, back: str) -> str:
+    """Gives the Game view a window of its own: over the main window's centre, where a captured pointer is held, and
+    past its edge (inside it the panel would stay a part of it). The layout before is saved as `back`."""
+    await ed.call("focus_window", window="game")
+    await ed.call("wait", frames=10)
+    layout = ed.scratch.root / "undocked.yaml"
+    await ed.call("edit_layout_presets", action="save", name=back)
+    await ed.call("edit_layout_presets", action="export", name=back, path=str(layout))
+    preset = yaml.safe_load(layout.read_text())
+    sections = [s for s in re.split(r"(?m)^(?=\[)", preset["ini"]) if not s.startswith("[Window][Game]")]
+    preset["ini"] = "[Window][Game]\nPos=700,300\nSize=1000,400\nCollapsed=0\n\n" + "".join(sections)
+    preset["name"] = "Undocked Game"
+    layout.write_text(yaml.safe_dump(preset, sort_keys=False))
+    await ed.call("edit_layout_presets", action="import", path=str(layout))
+    await ed.call("edit_layout_presets", action="apply", name="Undocked Game")
+    await ed.call("focus_window", window="game")
+    await ed.call("wait", frames=20)
+    panel = xdo(ed, "search", "--onlyvisible", "--name", "^Game$").split()
+    ed.check(panel, "the Game view's own X window")
+    return panel[-1]
+
+
+async def test_an_undocked_game_view_captures_the_mouse(ed: Editor):
+    """Detachable Windows: the focus captures the mouse in the Game view's own window as in the main one, and
+    another program gets its pointer back from there."""
+    await ed.call("set_project_settings", values={"input.mouse_delta": "raw"})
+    scene = await look_scene(ed, "Undocked")
+    other = other_window(ed)
+    await ed.call("run_command", id="window.detachableWindows")
+    try:
+        panel = await undock_game(ed, "Docked Game")
+
+        def pointer() -> int:
+            return int(xdo(ed, "getmouselocation").split()[0].removeprefix("x:"))
+
+        async def moved(window: str) -> tuple[float, int]:
+            """With the focus in `window`, what two moves of 8 over the Game view turn and how far they take the pointer"""
+            xdo(ed, "windowfocus", "--sync", window)
+            await ed.call("wait", frames=6)
+            # the first of them may only tell where the pointer is
+            for to in (("mousemove", "--window", panel, "150", "200"), ("mousemove_relative", "8", "0")):
+                xdo(ed, *to)
+                await ed.call("wait", frames=4)
+            await ed.call("eval_lua", code="look.x, look.y = 0, 0")
+            before = pointer()
+            for _ in range(2):
+                xdo(ed, "mousemove_relative", "8", "0")
+                await ed.call("wait", frames=4)
+            return round((await ed.call("eval_lua", code="return look"))["values"][0]["x"]), pointer() - before
+
+        got = {}
+        for name, order in (("another program", (other, panel)), ("the Game view", (panel, other))):
+            xdo(ed, "windowfocus", "--sync", order[0])
+            await ed.call("play", action="start", scene=scene)
+            try:
+                await ed.call("focus_window", window="game")
+                got[name] = [await moved(window) for window in (*order, *order)]
+            finally:
+                await ed.call("play", action="stop")
+        free, held = (0, 16), (16, 0)
+        ed.check_eq(got, {"another program": [free, held, free, held], "the Game view": [held, free, held, free]},
+                    "(look, pointer) with the focus there, in the other window, and both again")
+    finally:
+        await ed.call("edit_layout_presets", action="apply", name="Docked Game")
+        await ed.call("run_command", id="window.detachableWindows")
