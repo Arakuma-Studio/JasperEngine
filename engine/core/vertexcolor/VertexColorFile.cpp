@@ -239,7 +239,8 @@ namespace jasperengine::vertexcolor {
     bool readFile(const std::filesystem::path& path, Data& out, std::string& error) {
         std::vector<uint8_t> bytes;
         if (!SharedFileReader::readAll(path, bytes)) {
-            error = "cannot read '" + path.generic_string() + "'";
+            std::error_code ec;
+            error = (std::filesystem::exists(path, ec) ? "cannot read '" : "cannot open '") + path.generic_string() + "'";
             return false;
         }
         std::string reason;
