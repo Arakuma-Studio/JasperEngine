@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import shutil
 import subprocess
 
@@ -47,7 +48,7 @@ LOOK = """---@class LookCounter : ScriptInstance
 local LookCounter = { properties = {} }
 
 function LookCounter:init()
-    look = { x = 0, y = 0 }
+    look = { x = 0, y = 0, down = {}, up = {}, wheel = 0 }
     Engine.mouseMode = MouseMode.CAPTURED
     RegisterEngineEvent(self, "onUpdate")
 end
@@ -55,6 +56,11 @@ end
 function LookCounter:onUpdate()
     look.x = look.x + Input.mouseDelta.x
     look.y = look.y + Input.mouseDelta.y
+    look.wheel = look.wheel + Input.mouseScrollDelta.y
+    for button = 0, 4 do
+        if Input.getMouseButtonDown(button) then table.insert(look.down, button) end
+        if Input.getMouseButtonUp(button) then table.insert(look.up, button) end
+    end
 end
 
 return LookCounter
@@ -263,3 +269,166 @@ async def test_play_started_from_another_window_leaves_it_the_mouse(ed: Editor):
         ed.check(abs(turned[-1] - 8) < 0.5, f"the editor has the focus and the mouse: {turned}")
     finally:
         await ed.call("play", action="stop")
+
+
+async def layout_of(ed: Editor, name: str) -> dict:
+    """The editor's layout now, saved as the preset `name`"""
+    path = ed.scratch.root / f"{name}.yaml"
+    await ed.call("edit_layout_presets", action="save", name=name)
+    await ed.call("edit_layout_presets", action="export", name=name, path=str(path))
+    return yaml.safe_load(path.read_text())
+
+
+async def test_a_click_after_a_long_turn_is_the_games(ed: Editor):
+    """A captured mouse that turned far: every button and the wheel still reach the game, never the panel that lies
+    where the pointer would be. After Escape a click outside the view is the editor's, one in it the game's again.
+    Behind another tab the game does not hold the mouse."""
+    await ed.call("set_project_settings", values={"input.mouse_delta": "raw"})
+    scene = await look_scene(ed, "Shoot")
+
+    async def look() -> dict:
+        await ed.call("wait", frames=4)
+        return (await ed.call("eval_lua", code="return look"))["values"][0]
+
+    async def focused() -> str:
+        return (await ed.call("editor_status"))["windows"]["focused"]
+
+    got = {}
+    for turn in ((0, 0), (900, 0), (-900, 0), (1800, 0), (-1800, 0), (0, 1800), (0, -1800)):
+        await ed.call("play", action="start", scene=scene)
+        try:
+            await look_around(ed)
+            for _ in range(6):
+                xdo(ed, "mousemove_relative", "--", str(turn[0] // 6), str(turn[1] // 6))
+                await ed.call("wait", frames=2)
+            for button in ("1", "2", "3", "8", "9", "4", "5", "4"):
+                xdo(ed, "click", button)
+                await ed.call("wait", frames=4)
+            # a turn and a click the editor sees in one frame
+            xdo(ed, "mousemove_relative", "--", str(turn[0] // 3), str(turn[1] // 3), "click", "1")
+            clicked = await look()
+            await ed.call("eval_lua", code="look.x = 0")
+            xdo(ed, "mousemove_relative", "8", "0")
+            after = (await look())["x"]
+            got[turn] = (sorted(clicked["down"]), sorted(clicked["up"]), clicked["wheel"], round(after), await focused())
+        finally:
+            await ed.call("play", action="stop")
+    ed.check_eq(got, {turn: ([0, 0, 1, 2, 3, 4], [0, 0, 1, 2, 3, 4], 1, 8, "Game") for turn in got},
+                "(buttons down, up, wheel, the look after, the focused panel) by turn")
+
+    await ed.call("play", action="start", scene=scene)
+    try:
+        await look_around(ed)
+        xdo(ed, "mousemove_relative", "900", "0")
+        await ed.call("wait", frames=2)
+        await press(ed, "Escape")
+        row = (await ed.call("find_ui_item", label="Look", window="Hierarchy"))["items"][0]["rect"]
+
+        async def click_outside() -> tuple[int, str]:
+            xdo(ed, "mousemove", str(round(row["x"] + row["width"] / 2)), str(round(row["y"] + row["height"] / 2)))
+            await ed.call("wait", frames=4)
+            await ed.call("eval_lua", code="look.down = {}")
+            xdo(ed, "click", "1")
+            return len((await look())["down"]), await focused()
+
+        ed.check_eq(await click_outside(), (0, "Hierarchy"), "after Escape a click in another panel is the editor's")
+        game = re.search(r"\[Window\]\[Game\]\nPos=(\d+),(\d+)\nSize=(\d+),(\d+)", (await layout_of(ed, "Shooting"))["ini"])
+        left, top, width, height = map(int, game.groups())
+        xdo(ed, "mousemove", str(left + width // 2), str(top + height // 2))
+        await ed.call("wait", frames=4)
+        xdo(ed, "click", "1")
+        await look()
+        xdo(ed, "mousemove_relative", "900", "0", "click", "1")
+        await ed.call("eval_lua", code="look.x = 0")
+        xdo(ed, "mousemove_relative", "8", "0")
+        ed.check_eq((round((await look())["x"]), await focused()), (8, "Game"), "a click in the Game view gives the mouse back to the game")
+
+        # a game that captures the mouse while its view lies behind another tab does not get it
+        await ed.call("eval_lua", code="Engine.mouseMode = MouseMode.NORMAL")
+        await ed.call("focus_window", window="scene")
+        await ed.call("wait", frames=6)
+        await ed.call("eval_lua", code="Engine.mouseMode = MouseMode.CAPTURED")
+        await ed.call("wait", frames=4)
+        ed.check_eq(await click_outside(), (0, "Hierarchy"), "the Scene tab in front: the mouse is the editor's")
+
+        # Escape with a button held: the pointer is the editor's, the game still gets the button's release
+        await look_around(ed)
+        await ed.call("eval_lua", code="look.down, look.up = {}, {}")
+        xdo(ed, "mousedown", "1")
+        await look()
+        await press(ed, "Escape")
+        await ed.call("eval_lua", code="look.x, look.y = 0, 0")
+        xdo(ed, "mousemove_relative", "--", "-300", "0")
+        moved = await look()
+        xdo(ed, "mouseup", "1")
+        released = await look()
+        ed.check_eq((moved["down"], len(moved["up"]), released["up"], released["x"], released["y"]), ([0], 0, [0], 0, 0),
+                    "(down, up while held, up, look) for a button held during Escape")
+    finally:
+        await ed.call("play", action="stop")
+
+
+async def undock_game(ed: Editor, back: str) -> str:
+    """Gives the Game view a window of its own: over the main window's centre, where a captured pointer is held, and
+    past its edge (inside it the panel would stay a part of it). The layout before is saved as `back`."""
+    await ed.call("focus_window", window="game")
+    await ed.call("wait", frames=10)
+    preset = await layout_of(ed, back)
+    sections = [s for s in re.split(r"(?m)^(?=\[)", preset["ini"]) if not s.startswith("[Window][Game]")]
+    preset["ini"] = "[Window][Game]\nPos=700,300\nSize=1000,400\nCollapsed=0\n\n" + "".join(sections)
+    preset["name"] = "Undocked Game"
+    layout = ed.scratch.root / "undocked.yaml"
+    layout.write_text(yaml.safe_dump(preset, sort_keys=False))
+    await ed.call("edit_layout_presets", action="import", path=str(layout))
+    await ed.call("edit_layout_presets", action="apply", name="Undocked Game")
+    await ed.call("focus_window", window="game")
+    await ed.call("wait", frames=20)
+    panel = xdo(ed, "search", "--onlyvisible", "--name", "^Game$").split()
+    ed.check(panel, "the Game view's own X window")
+    return panel[-1]
+
+
+async def test_an_undocked_game_view_captures_the_mouse(ed: Editor):
+    """Detachable Windows: the focus captures the mouse in the Game view's own window as in the main one, and
+    another program gets its pointer back from there."""
+    await ed.call("set_project_settings", values={"input.mouse_delta": "raw"})
+    scene = await look_scene(ed, "Undocked")
+    other = other_window(ed)
+    await ed.call("run_command", id="window.detachableWindows")
+    try:
+        panel = await undock_game(ed, "Docked Game")
+
+        def pointer() -> int:
+            return int(xdo(ed, "getmouselocation").split()[0].removeprefix("x:"))
+
+        async def moved(window: str) -> tuple[float, int]:
+            """With the focus in `window`, what two moves of 8 over the Game view turn and how far they take the pointer"""
+            xdo(ed, "windowfocus", "--sync", window)
+            await ed.call("wait", frames=6)
+            # the first move may only tell where the pointer is
+            for to in (("mousemove", "--window", panel, "150", "200"), ("click", "1"), ("mousemove_relative", "8", "0")):
+                if to[0] != "click" or window == panel:
+                    xdo(ed, *to)
+                    await ed.call("wait", frames=4)
+            await ed.call("eval_lua", code="look.x, look.y = 0, 0")
+            before = pointer()
+            for _ in range(2):
+                xdo(ed, "mousemove_relative", "8", "0")
+                await ed.call("wait", frames=4)
+            return round((await ed.call("eval_lua", code="return look"))["values"][0]["x"]), pointer() - before
+
+        got = {}
+        for name, order in (("another program", (other, panel)), ("the Game view", (panel, other))):
+            xdo(ed, "windowfocus", "--sync", order[0])
+            await ed.call("play", action="start", scene=scene)
+            try:
+                await ed.call("focus_window", window="game")
+                got[name] = [await moved(window) for window in (*order, *order)]
+            finally:
+                await ed.call("play", action="stop")
+        free, held = (0, 16), (16, 0)
+        ed.check_eq(got, {"another program": [free, held, free, held], "the Game view": [held, free, held, free]},
+                    "(look, pointer) with the focus there, in the other window, and both again")
+    finally:
+        await ed.call("edit_layout_presets", action="apply", name="Docked Game")
+        await ed.call("run_command", id="window.detachableWindows")

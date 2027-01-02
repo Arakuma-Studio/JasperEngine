@@ -7,6 +7,7 @@
 #include "Out.h"
 #include "io/AtomicFile.h"
 #include "io/UserSettingsStore.h"
+#include "io/watch/SharedFileReader.h"
 #include "test/GameTests.h"
 #include "test/TestOptions.h"
 #include "util/FileUtils.h"
@@ -15,7 +16,6 @@
 
 #include <algorithm>
 #include <fstream>
-#include <sstream>
 
 #ifdef _WIN32
 #include <process.h>
@@ -149,11 +149,13 @@ bool PlayData::saveSnapshot(Project* project, const std::string& name, std::stri
     for (fs::recursive_directory_iterator it(source, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
         if (ec) break;
         if (!it->is_regular_file(ec)) continue;
-        std::ifstream in(it->path(), std::ios::binary);
-        std::ostringstream content;
-        content << in.rdbuf();
-        bytes += content.str().size();
-        items.push_back({target / it->path().lexically_relative(source), content.str()});
+        std::string content;
+        if (!SharedFileReader::readAll(it->path(), content)) {
+            error = "No snapshot was saved: " + FileUtils::pathToUtf8(it->path()) + " cannot be read whole.";
+            return false;
+        }
+        bytes += content.size();
+        items.push_back({target / it->path().lexically_relative(source), std::move(content)});
     }
     if (items.empty()) {
         error = "The " + std::string(active() ? "session's" : "project's") + " Play data is empty (" + FileUtils::pathToUtf8(source) +

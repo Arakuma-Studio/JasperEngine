@@ -13,6 +13,7 @@
 #include "command/CommandHistory.h"
 #include "command/type/EditBundleCmd.h"
 #include "command/type/RenameFileCmd.h"
+#include "io/watch/SharedFileReader.h"
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
 #include "util/AssetDatabase.h"
@@ -353,6 +354,47 @@ TEST(BundleEdits, EveryEditIsOneUndoStep) {
     EXPECT_FALSE(fileText(p.file("arcade-2")));
     EXPECT_EQ(BundleRegistry(p.project).bundleOfScene(p.guid(p.arcade)), "base") << "a deleted bundle's scenes go back to base";
     undoRedo(p.file("arcade-2"), arcadeText);
+}
+
+// A disk error while an edit reads what its undo would put back: no step, and the file is named
+TEST(BundleEdits, AFileThatIsNotReadWholeIsNotChanged) {
+    BundleProject p;
+    p.open();
+    if (HasFatalFailure()) return;
+    std::string error;
+    p.run(bundleedits::add(p.project, "arcade", error), error);
+    const size_t position = p.history()->position();
+    BundleDefinition edited;
+    ASSERT_TRUE(bundles::load(p.dir.path(), "arcade", edited, error)) << error;
+    edited.includeInBuild = true;
+
+    // the bundle is listed first (one good read), then read for the undo
+    auto refused = [&](int goodReads, const char* file, const std::function<std::unique_ptr<EditBundleCmd>()>& edit) {
+        int reads = 0;
+        setReadFaultInjector([&reads, goodReads, file](const fs::path& path, uint64_t offset) {
+            if (path.filename() != file) return false;
+            if (offset == 0) reads++;
+            return reads > goodReads;
+        });
+        error.clear();
+        const std::unique_ptr<EditBundleCmd> step = edit();
+        setReadFaultInjector(nullptr);
+        EXPECT_FALSE(step) << file << " after " << goodReads;
+        EXPECT_NE(error.find("cannot be read"), std::string::npos) << error;
+    };
+    for (int goodReads : {0, 1}) {
+        refused(goodReads, "arcade.bundle", [&] { return bundleedits::remove(p.project, "arcade", error); });
+        EXPECT_NE(error.find("delete it in the file manager"), std::string::npos) << error;
+        refused(goodReads, "arcade.bundle", [&] { return bundleedits::rename(p.project, "arcade", "arcade-2", error); });
+        refused(goodReads, "arcade.bundle", [&] { return bundleedits::set(p.project, edited, "Set Include In Build", error); });
+    }
+    const fs::path keys = bundlekeys::publicKeysFile(p.project.getProjectPath());
+    jasperengine::test::TestTempDir::write(keys, "formatVersion: 1\n");
+    refused(1, "BundleSigning.yaml", [&] {
+        return bundleedits::editKeys(p.project, "Edit Keys", [](BundleSigningFile&, std::string&) { return true; }, error);
+    });
+    EXPECT_EQ(p.history()->position(), position);
+    EXPECT_EQ(fileText(p.file("arcade")), std::optional<std::string>("formatVersion: 1\n"));
 }
 
 // An edit that would stop its bundle exporting is refused with the fix, and leaves no step

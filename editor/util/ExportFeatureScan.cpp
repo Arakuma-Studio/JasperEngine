@@ -3,6 +3,7 @@
 
 #include "ExportFeatureScan.h"
 
+#include "export/ExportFiles.h"
 #include "io/watch/LinkedFolders.h"
 #include "io/watch/FileWatcher.h"
 
@@ -73,7 +74,8 @@ std::string ExportFeatureScan::luaOfHtml(const std::string& html) {
     return lua;
 }
 
-void ExportFeatureScan::collect(const fs::path& root, const fs::path& dir, std::vector<fs::path>& files) {
+void ExportFeatureScan::collect(const fs::path& root, const fs::path& dir, std::vector<fs::path>& files,
+                                const std::string& appName) {
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) return;
     // the files of a linked folder ship too, so what they use counts
@@ -81,7 +83,7 @@ void ExportFeatureScan::collect(const fs::path& root, const fs::path& dir, std::
          !ec && it != end; it.increment(ec)) {
         const std::string name = it->path().filename().string();
         if (it->is_directory(ec)) {
-            if (watch::isExcludedName(name)) it.disable_recursion_pending();
+            if (watch::isExcludedName(name) || (!appName.empty() && !exportfiles::exportFolderMarker(it->path(), appName).empty())) it.disable_recursion_pending();
             continue;
         }
         if (it->is_regular_file(ec)) files.push_back(it->path().lexically_relative(root));

@@ -4,16 +4,15 @@
 #include "cook/TerrainWorldCooker.h"
 
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "terrain/world/TerrainTileFormat.h"
 #include "terrain/world/TerrainWorldData.h"
 #include "terrainworld/TerrainWorldFiles.h"
 
 #include <algorithm>
-#include <fstream>
 #include <map>
 #include <memory>
-#include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -23,13 +22,10 @@ namespace fs = std::filesystem;
 namespace {
 
     std::shared_ptr<terraincore::WorldTile> loadCookTile(const fs::path& folder, terraincore::TileCoord tile) {
-        std::ifstream file(worldFilePath(folder, terrainWorldTileName(tile)), std::ios::binary);
-        if (!file) return nullptr;
-        std::ostringstream text;
-        text << file.rdbuf();
-        const std::string bytes = text.str();
+        std::vector<uint8_t> bytes;
+        if (!SharedFileReader::readAll(worldFilePath(folder, terrainWorldTileName(tile)), bytes)) return nullptr;
         auto data = std::make_shared<terraincore::WorldTile>();
-        if (decodeTile(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()), terrainWorldDecodeCodec(), *data) !=
+        if (decodeTile(bytes, terrainWorldDecodeCodec(), *data) !=
             terraincore::TileError::None) {
             return nullptr;
         }
@@ -131,15 +127,12 @@ bool TerrainWorldCooker::cook(const fs::path& source, const fs::path& destinatio
 
         // R27: T5's trees of the tile ship beside it, as they are (world.bin lists them)
         if (info.trees) {
-            std::ifstream file(worldFilePath(source, terrainWorldTreeName(tile)), std::ios::binary);
-            std::ostringstream text;
-            text << file.rdbuf();
-            if (!file) {
+            std::vector<uint8_t> treeBytes;
+            if (!SharedFileReader::readAll(worldFilePath(source, terrainWorldTreeName(tile)), treeBytes)) {
                 error = terrainWorldTreeName(tile) + " of " + source.filename().string() + " could not be read";
                 return false;
             }
-            const std::string treeBytes = text.str();
-            if (!writeCooked(destination / terrainWorldTreeName(tile), std::vector<uint8_t>(treeBytes.begin(), treeBytes.end()), error)) return false;
+            if (!writeCooked(destination / terrainWorldTreeName(tile), treeBytes, error)) return false;
             report.compressedBytes += treeBytes.size();
         }
 

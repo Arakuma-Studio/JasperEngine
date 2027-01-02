@@ -11,6 +11,7 @@
 #include "texture/TextureFallback.h"
 
 #include "htmlui/compat/Hash.h"
+#include "io/watch/SharedFileReader.h"
 #include "lighting/HdriSun.h"
 #include "util/Sha256.h"
 
@@ -210,8 +211,14 @@ uint64_t TextureCooker::encodes(){
 int TextureCooker::decodeSource(const fs::path& path, bool cube, std::array<TextureData, 6>& faces, std::string& error,
                                 bool removeSunDisc, std::string* sunDiscNote, std::string* pixelsSha256){
     textureSourceDecodes++;
+    // (read here: the decoder takes the first part of a JPEG for the whole picture)
+    std::vector<uint8_t> bytes;
+    if (!SharedFileReader::readAll(path, bytes)){
+        error = "cannot read " + path.filename().generic_string() + " whole";
+        return 0;
+    }
     TextureData image;
-    if (!image.loadTextureFromFile(path.generic_string().c_str()) || !image.getData()){
+    if (!image.loadTextureFromFileData(path.generic_string().c_str(), bytes.data(), (unsigned int)bytes.size()) || !image.getData()){
         error = "cannot decode " + path.filename().generic_string();
         return 0;
     }
