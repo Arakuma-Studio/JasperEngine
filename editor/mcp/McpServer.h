@@ -221,6 +221,10 @@ namespace jasperengine::editor::mcp {
         void addDeferred(Deferred deferred);
         bool hasDeferred(const McpCall* call) const;
 
+        // The calls whose handler or continuation is on the main thread's stack, a batch's step with the
+        // batch: who raised an alert (App)
+        std::vector<uint64_t> runningCalls() const;
+
         // A short description of the dialog blocking edits (empty if none)
         std::string blockingDialogMessage() const;
 
@@ -332,6 +336,8 @@ namespace jasperengine::editor::mcp {
         std::mutex settleMutex;
         std::vector<Settle> settles;
         bool settlesClosed = false;       // stop() ran: what completes later answers at once
+        std::vector<CallPtr> runningCode;  // main thread only: the calls whose code is on the stack
+        uint64_t toldAlert = 0;           // the user's alert an edit's result named already
         int handlersOnStack = 0;          // main thread only: tool handlers and deferred callbacks running
         void queueSettle(Settle settle);
         void runSettles();

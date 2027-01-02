@@ -5,6 +5,8 @@
 
 #include "Engine.h"
 #include "device/Device.h"
+#include "device/EqualDefaults.h"
+#include "device/PlatformDefaults.h"
 
 #include <algorithm>
 #include <cstring>
@@ -21,6 +23,8 @@ namespace {
 }
 
 LightingTier LightingTiers::defaultTier(int platform){
+    if (PlatformDefaults::isEqual())
+        return equaldefaults::LIGHTING;
     // Engine::Platform: MacOS, iOS, Web, Android, Linux, Windows
     switch (platform){
         case 1: // iOS

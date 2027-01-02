@@ -1373,6 +1373,15 @@ void McpServer::onFilePickerOpened() {
     }
 }
 
+std::vector<uint64_t> McpServer::runningCalls() const {
+    std::vector<uint64_t> serials;
+    if (!appPtr || !appPtr->isMainThread()) return serials;
+    for (const CallPtr& running : runningCode) {
+        for (CallPtr call = running; call; call = call->parent()) serials.push_back(call->serial());
+    }
+    return serials;
+}
+
 std::string McpServer::blockingDialogMessage() const {
     if (!appPtr) return {};
     EditorDialogInfo dialog;
@@ -1381,6 +1390,12 @@ std::string McpServer::blockingDialogMessage() const {
 }
 
 namespace {
+
+struct RunningCode {
+    std::vector<CallPtr>& stack;
+    RunningCode(std::vector<CallPtr>& calls, const CallPtr& call) : stack(calls) { stack.push_back(call); }
+    ~RunningCode() { stack.pop_back(); }
+};
 
 // A hint the agent must see: the text and next (clients show only part of each)
 void addAgentHint(ToolResult& result, const std::string& hint) {
@@ -1588,9 +1603,10 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
     }
     if (refuseIfBusy(call, effectiveActivity(def))) return;
 
-    // An info alert (or an error box) left from earlier only needs OK; anything else needs an
-    // answer first, except a modal window built to keep concurrent edits (Project Settings) and a
-    // question about edits already made (lock-on-edit's prompts: blocksEdits)
+    // A tool's info alert (or an error box) left from earlier only needs OK; anything else needs an
+    // answer first, except what blocks no edit: the user's info alert (App::usersAlert), a modal window
+    // built to keep concurrent edits (Project Settings) and a question about edits already made
+    // (lock-on-edit's prompts)
     std::string notes;
     EditorDialogInfo dialog;
     if (!def.annotations.readOnly && app.getOpenDialog(dialog) && dialog.blocksEdits) {
@@ -1634,7 +1650,8 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
     const uint64_t refusedAssetFiles = EditedAssetFiles::get().refusals();
     const std::string toolTitle = def.title.empty() ? def.name : def.title;
     std::weak_ptr<McpCall> weakCall = call;
-    call->setFinalizer([this, alertSerial, refusedProjectSaves, refusedPrefabSaves, refusedChangedSaves, refusedAssetFiles, notes, toolTitle, weakCall, schema = &def.inputSchema](ToolResult& result) {
+    call->setFinalizer([this, alertSerial, refusedProjectSaves, refusedPrefabSaves, refusedChangedSaves, refusedAssetFiles, notes, toolTitle, weakCall, callSerial = call->serial(), readOnly = def.annotations.readOnly,
+                        schema = &def.inputSchema](ToolResult& result) {
         // (the registry's definitions live as long as the server)
         if (result.isError) {
             if (CallPtr done = weakCall.lock()) McpRegistry::suggestNearestNames(*schema, done->args(), result.text);
@@ -1718,8 +1735,26 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
             }
         }
         EditorDialogInfo raised;
+        if (const uint64_t users = app.usersAlert()) {
+            // the user's to close, and the agent's to know: once, with the first edit's result
+            if (readOnly || (finished && finished->nested()) || toldAlert == users || !app.getOpenDialog(raised) || raised.kind != "alert") return;
+            toldAlert = users;
+            // respond_dialog's result has the dialog already
+            if (result.structured.is_object() && result.structured.contains("dialog")) return;
+            constexpr size_t LONGEST = 1000;
+            std::string message = raised.message;
+            if (message.size() > LONGEST) {
+                truncateUtf8(message, LONGEST);
+                message += "... (all of it: editor_status)";
+            }
+            addAgentHint(result, "The editor shows the user an alert, \"" + raised.title + "\": " + message +
+                                 " It stays open for them; edits run under it.");
+            return;
+        }
         if (app.getAlertSerial() == alertSerial || !app.getOpenDialog(raised) || raised.kind != "alert") return;
         if (raised.choices.size() == 1) {
+            // another running call's: that one answers it
+            if (!Platform::isHeadless() && !app.isAlertOfCall(callSerial)) return;
             // An info alert only needs OK; mostly errors the tool reported this way
             std::string error;
             app.answerDialog("ok", {}, error);
@@ -1747,11 +1782,9 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
         // an agent's edit in the frame's profile (benches tell an edit's frame from others: S32 R22)
         JE_PROFILE_SCOPE("MCP tool");
         if (onMainThread) FrameTimes::markHostWork();
-        struct RunningHandler {
-            std::vector<CallPtr>& stack;
-            RunningHandler(std::vector<CallPtr>& s, const CallPtr& c) : stack(s) { stack.push_back(c); }
-            ~RunningHandler() { stack.pop_back(); }
-        } running(runningHandlers, call);
+        RunningCode running(runningHandlers, call);
+        std::optional<RunningCode> code;
+        if (onMainThread) code.emplace(runningCode, call);
         McpRefs::NoteScope refNotes(call->resolveNotes(), call->resolvedScenes());
         def.handler(call);
     } catch (...) {
@@ -1923,6 +1956,7 @@ void McpServer::tick() {
             call->fail("Cancelled.");
             continue;
         }
+        RunningCode code(runningCode, call);
         // a continuation writes beneath the project as the tool's run did
         McpWriteScope writeScope;
         try {

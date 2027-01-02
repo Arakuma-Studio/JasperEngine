@@ -9,6 +9,8 @@
 
 #include "Engine.h"
 #include "device/Device.h"
+#include "device/EqualDefaults.h"
+#include "device/PlatformDefaults.h"
 #include "Log.h"
 #include "Scene.h"
 #include "component/MeshComponent.h"
@@ -86,6 +88,8 @@ VoxelLimits jasperengine::voxelPlatformLimits(Platform platform){
         limits.meshBudget = 32 * 1024 * 1024;
         limits.autoTier = VoxelTier::Low;
     }
+    static_assert(equaldefaults::VOXEL_TIER == static_cast<int>(VoxelTier::Medium));
+    if (PlatformDefaults::isEqual()) limits.autoTier = VoxelTier::Medium;
     return limits;
 }
 

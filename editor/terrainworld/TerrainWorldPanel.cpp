@@ -209,7 +209,7 @@ void ConvertTerrainWorldDialog::show() {
             running = false;
             cancel = nullptr;
             if (result.entity == NULL_ENTITY) {
-                error = result.error;
+                error = result.failure();
                 return;
             }
             isOpen = false;
