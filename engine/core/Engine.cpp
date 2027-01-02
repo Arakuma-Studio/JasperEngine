@@ -5267,6 +5267,15 @@ void Engine::systemMouseUp(int button, float x, float y, int mods){
     }
 }
 
+Vector2 Engine::capturedMouseStep(const Vector2& pixels, const Vector2& raw){
+    if (!Input::isRawMouseDelta()) return pixels;
+    // transformCoordPos takes it back: one of the mouse's units is one of the canvas's in every window,
+    // and a recording, which keeps positions of the canvas, plays the same in another
+    const Vector2 canvas = pointerCanvasSize();
+    if (canvas.x <= 0.0f || canvas.y <= 0.0f || viewRect.getWidth() <= 0.0f || viewRect.getHeight() <= 0.0f) return pixels;
+    return Vector2(raw.x * viewRect.getWidth() / canvas.x, raw.y * viewRect.getHeight() / canvas.y);
+}
+
 void Engine::systemMouseMove(float x, float y, int mods){
     if (input::InputRecorder::isActive() && !input::InputRecorder::record(input::RecordedEvent::of(input::RecordKind::MouseMove, 0, 0, x, y, mods))) return;
     // the movement counts outside the canvas too (a captured or dragged mouse looks around)

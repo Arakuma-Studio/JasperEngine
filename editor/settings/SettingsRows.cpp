@@ -4283,6 +4283,24 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(std::move(s));
         }
+        {
+            Setting s;
+            s.key = "input.mouse_delta";
+            s.type = "enum";
+            s.values = {"raw", "canvas"};
+            s.description = "Input.getMouseDelta() while the mouse is captured. raw: the mouse's own movement, without the window's size or "
+                            "the system's acceleration. canvas: canvas units, so a larger window turns slower (projects older than this setting).";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->settings().isRawMouseDelta() ? "raw" : "canvas"); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                if (!value.is_string() || (value != "raw" && value != "canvas")) {
+                    error = "must be raw or canvas";
+                    return false;
+                }
+                if (apply) ctx.project()->settings().setRawMouseDelta(value == "raw");
+                return true;
+            };
+            add(std::move(s));
+        }
 
         // ---- UI (#984)
         {
@@ -6036,6 +6054,7 @@ const Placement placements[] = {
     {"input.simulate_touch_from_mouse", "Input", "", "Simulate Touch From Mouse", "input touch mouse finger emulate simulate mobile"},
     {"input.drag_threshold", "Input", "", "Drag Threshold", "input touch finger tap drag scroll distance slop millimetres pixeldragthreshold"},
     {"input.linux_touch", "Input", "", "Touch Screens on Linux", "input touch finger mouse click linux touchscreen multitouch steam deck"},
+    {"input.mouse_delta", "Input", "", "Mouse Delta", "input mouse look sensitivity raw captured locked acceleration canvas units camera"},
     {"ui.default_font", "UI", "", "Default Font", "font text default typeface ttf otf tmp"},
     {"ui.keyboard_avoidance", "UI", "", "Keyboard Avoidance", "on-screen soft virtual keyboard covers text field input scroll pan mobile"},
     {"time.fixed_timestep", "Time", "", "Fixed Timestep", "time fixed step fixeddeltatime physics hz rate onfixedupdate"},

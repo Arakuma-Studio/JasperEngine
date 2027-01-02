@@ -1368,6 +1368,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_dragThreshold.reset();
     if (project->settings().isDragThresholdChosen()) m_dragThreshold = project->settings().getDragThreshold();
     m_linuxTouch = project->settings().getLinuxTouch();
+    m_rawMouseDelta = project->settings().isRawMouseDelta();
     m_fixedTimestep = project->settings().getFixedTimestep();
     m_maximumDeltaTime = project->settings().getMaximumDeltaTime();
     m_smoothStartFrames = project->settings().getSmoothStartFrames();
@@ -4732,6 +4733,19 @@ void ProjectSettingsWindow::drawInputSettings() {
                 endSettingsRow("What a Linux build gets from a touch screen. Touches: every finger, as on Windows and phones. "
                     "Mouse Click: the first finger is the mouse, for a game that only listens to the mouse. A project that "
                     "chose neither keeps the mouse click, and its Linux export says so.");
+            }
+
+            if (settingsui::beginRow("input.mouse_delta")) {
+                if (projectBeginSettingsRow("Mouse Delta", !m_rawMouseDelta)) m_rawMouseDelta = true;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                if (settingsui::beginCombo("##MouseDelta", m_rawMouseDelta ? "Raw" : "Canvas Units")) {
+                    if (ImGui::Selectable("Raw", m_rawMouseDelta)) m_rawMouseDelta = true;
+                    if (ImGui::Selectable("Canvas Units", !m_rawMouseDelta)) m_rawMouseDelta = false;
+                    ImGui::EndCombo();
+                }
+                endSettingsRow("What Input.getMouseDelta() gives while the mouse is captured. Raw: its own movement, without the "
+                    "window's size or the system's acceleration. Canvas Units: a larger window turns slower; projects "
+                    "made before this setting keep it. A free pointer always moves in canvas units.");
             }
 
             if (settingsui::beginRow("input.rebinding_overrides")) {
@@ -8293,6 +8307,9 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setSimulateTouchFromMouse(m_simulateTouchFromMouse);
     m_project->settings().setDragThreshold(m_dragThreshold);
     m_project->settings().setLinuxTouch(m_linuxTouch);
+    // (an older project's file gets the field only when the row changed)
+    if (m_project->settings().isRawMouseDelta() != m_rawMouseDelta)
+        m_project->getProjectCommandHistory()->addCommand(new MouseDeltaCmd(m_project, m_rawMouseDelta));
     m_project->settings().setFixedTimestep(m_fixedTimestep);
     m_project->settings().setMaximumDeltaTime(m_maximumDeltaTime);
     m_project->settings().setSmoothStartFrames(m_smoothStartFrames);

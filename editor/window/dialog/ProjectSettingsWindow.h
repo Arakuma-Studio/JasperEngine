@@ -164,6 +164,7 @@ namespace jasperengine::editor {
         bool m_simulateTouchFromMouse = false;
         std::optional<float> m_dragThreshold;   // nothing: not chosen (no key in project.yaml)
         LinuxTouch m_linuxTouch = LinuxTouch::NotChosen;
+        bool m_rawMouseDelta = false;
         GamepadCursorSettings m_gamepadCursor;
         char m_gamepadCursorGraphic[512] = {};
         std::vector<fs::path> m_inputActionsFiles;

@@ -2,7 +2,7 @@
 spec 6.8. Escape in the focused Game view is the game's key, as in Unity (a pause menu reads it), and the
 view keeps the focus: ImGui's keyboard navigation took Escape to leave the view's canvas, so the game
 never saw it and the keys after it went nowhere. The other keys a game uses for menus (Tab, the arrows,
-Space, Enter) reach it the same way.
+Space, Enter) reach it the same way. And the real mouse, captured: Project Settings > Input > Mouse Delta.
 
 A Lua script counts the key downs it reads in onUpdate; Play runs freely (no auto_pause) while the keys
 are pressed.
@@ -10,9 +10,12 @@ are pressed.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import shutil
 import subprocess
+
+import yaml
 
 import harness
 from harness import Editor
@@ -37,6 +40,24 @@ function KeyCounter:onUpdate()
 end
 
 return KeyCounter
+"""
+
+
+LOOK = """---@class LookCounter : ScriptInstance
+local LookCounter = { properties = {} }
+
+function LookCounter:init()
+    look = { x = 0, y = 0 }
+    Engine.mouseMode = MouseMode.CAPTURED
+    RegisterEngineEvent(self, "onUpdate")
+end
+
+function LookCounter:onUpdate()
+    look.x = look.x + Input.mouseDelta.x
+    look.y = look.y + Input.mouseDelta.y
+end
+
+return LookCounter
 """
 
 
@@ -86,5 +107,159 @@ async def test_escape_in_the_focused_game_view_reaches_the_game(ed: Editor):
                     f"the Game view kept the focus after Escape: {got}")
         await press(ed, "Escape")
         ed.check_eq((await keys(ed))["escape"], 2, "a second Escape reaches it as well")
+    finally:
+        await ed.call("play", action="stop")
+
+
+def other_window(ed: Editor) -> str:
+    """Another program's X window, which xdotool can give the focus. It goes with the test's process."""
+    xdo(ed, "version")   # skips without the harness' Xvfb
+    x11 = ctypes.CDLL("libX11.so.6")
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    display = ctypes.c_void_p(x11.XOpenDisplay(ed._xvfb.display.encode()))
+    window = x11.XCreateSimpleWindow(display, x11.XDefaultRootWindow(display), 0, 0, 40, 40, 0, 0, 0)
+    x11.XMapWindow(display, window)
+    x11.XSync(display, 0)
+    return str(window)
+
+
+async def look_scene(ed: Editor, name: str) -> int:
+    """A scene whose script captures the mouse and adds up its movement in `look`."""
+    scene = (await ed.call("create_scene", name=name, type="3D", path=f"scenes/{name}"))["scene"]["id"]
+    ent = await ed.call("create_entity", scene=scene, type="empty", name="Look")
+    await ed.call("create_script", kind="lua", name=f"{name}Counter", content=LOOK, scene=scene, entity=ent["entity_id"])
+    await ed.call("save_scene", scene=scene)
+    return scene
+
+
+async def look_around(ed: Editor) -> str:
+    """Gives the playing Game view the focus and moves the mouse, which only tells where it is. The X window."""
+    await ed.call("focus_window", window="game")
+    window = xdo(ed, "search", "--onlyvisible", "--name", "JasperEngine").split()[-1]
+    xdo(ed, "windowfocus", "--sync", window)
+    await ed.call("wait", frames=6)
+    for _ in range(3):
+        xdo(ed, "mousemove_relative", "5", "5")
+        await ed.call("wait", frames=2)
+    await ed.call("eval_lua", code="look.x, look.y = 0, 0")
+    return window
+
+
+async def test_a_captured_mouse_looks_the_same_at_every_size(ed: Editor):
+    """Mouse Delta: 80 of the mouse's units are 80 in Raw whatever the canvas, and follow it in Canvas Units.
+    A project older than the setting keeps Canvas Units, and its developer is told once its game captures the mouse."""
+    scene = await look_scene(ed, "Look")
+
+    async def turned(mode: str, width: int, height: int) -> dict:
+        await ed.call("set_project_settings", values={"input.mouse_delta": mode, "graphics.canvas_width": width,
+                                                      "graphics.canvas_height": height})
+        await ed.call("play", action="start", scene=scene)
+        try:
+            await look_around(ed)
+            for _ in range(10):
+                xdo(ed, "mousemove_relative", "--", "8", "-3")
+                await ed.call("wait", frames=2)
+            await ed.call("wait", frames=4)
+            return (await ed.call("eval_lua", code="return look"))["values"][0]
+        finally:
+            await ed.call("play", action="stop")
+
+    for width, height in ((1280, 720), (320, 180)):
+        got = await turned("raw", width, height)
+        ed.check(abs(got["x"] - 80) < 0.5 and abs(got["y"] + 30) < 0.5, f"raw, canvas {width}x{height}: {got}")
+    large, small = await turned("canvas", 1280, 720), await turned("canvas", 320, 180)
+    ed.check(abs(large["x"] / small["x"] - 4) < 0.2, f"canvas units follow the canvas: {large}, {small}")
+
+    await ed.call("save_project")
+    original = ed.project.resolve()
+    older = ed.scratch.root / "older-look"
+    shutil.copytree(original, older, ignore=shutil.ignore_patterns(".jasperengine"))
+    settings = yaml.safe_load((older / "project.yaml").read_text())
+    settings.pop("mouseDelta")
+    (older / "project.yaml").write_text(yaml.safe_dump(settings))
+    try:
+        opened = await ed.call("open_project", path=str(older), unsaved="discard")
+        ed.check("notices" not in opened, "nothing to tell before the game captures the mouse")
+        scene = (await ed.call("open_scene", scene="scenes/Look.scene"))["scene"]["id"]
+        await ed.call("play", action="start", scene=scene)
+        try:
+            await ed.call("focus_window", window="game")
+            await ed.call("wait", frames=6)
+        finally:
+            await ed.call("play", action="stop")
+        ed.check_eq([n["id"] for n in (await ed.call("editor_status"))["notices"]], ["mouse-delta-canvas"])
+        await ed.call("set_project_settings", values={"project_notices.mouse-delta-canvas": "restore"})
+        ed.check_eq(yaml.safe_load((older / "project.yaml").read_text())["mouseDelta"], "raw")
+        ed.check("notices" not in await ed.call("editor_status"), "answered")
+    finally:
+        await ed.call("open_project", path=str(original), unsaved="discard")
+
+
+async def test_the_mouse_of_another_window_does_not_turn_the_look(ed: Editor):
+    """A captured mouse: what it does while another window has the focus is not the game's, then or afterwards."""
+    scene = await look_scene(ed, "Focus")
+    other = other_window(ed)
+
+    async def moved_by(x: int) -> float:
+        await ed.call("eval_lua", code="look.x, look.y = 0, 0")
+        xdo(ed, "mousemove_relative", "--", str(x), "0")
+        await ed.call("wait", frames=4)
+        return (await ed.call("eval_lua", code="return look"))["values"][0]["x"]
+
+    for mode in ("raw", "canvas"):
+        await ed.call("set_project_settings", values={"input.mouse_delta": mode})
+        await ed.call("play", action="start", scene=scene)
+        try:
+            window = await look_around(ed)
+            playing = await moved_by(8)
+            ed.check(playing > 1 if mode == "canvas" else abs(playing - 8) < 0.5, f"{mode}: the game has the mouse: {playing}")
+            xdo(ed, "windowfocus", "--sync", other)
+            await ed.call("wait", frames=4)
+            elsewhere = [await moved_by(x) for x in (300, -120, 90)]
+            xdo(ed, "windowfocus", "--sync", window)
+            await ed.call("wait", frames=6)
+            # the first move may only tell where the pointer is (in Canvas Units it also brings it back)
+            first, again = await moved_by(8), [await moved_by(8), await moved_by(8)]
+            got = f"{mode}: {playing} while playing, {elsewhere} in another window, {first} and {again} back in the game"
+            ed.check_eq(elsewhere, [0, 0, 0], got)
+            ed.check(all(abs(x - playing) < 0.5 for x in again), got)
+            ed.check(mode == "canvas" or -0.5 < first < 8.5, got)
+        finally:
+            await ed.call("play", action="stop")
+
+
+async def test_play_started_from_another_window_leaves_it_the_mouse(ed: Editor):
+    """An agent starts a game that captures the mouse while the user works in another window: the pointer stays
+    free and turns no look, the agent's own mouse does, and the editor's focus captures it."""
+    await ed.call("set_project_settings", values={"input.mouse_delta": "raw"})
+    scene = await look_scene(ed, "Elsewhere")
+    window = xdo(ed, "search", "--onlyvisible", "--name", "JasperEngine").split()[-1]
+    xdo(ed, "windowfocus", "--sync", other_window(ed))
+    xdo(ed, "mousemove", "400", "300")
+    await ed.call("wait", frames=4)
+    await ed.call("play", action="start", scene=scene)
+
+    async def look() -> float:
+        await ed.call("wait", frames=4)
+        return (await ed.call("eval_lua", code="local x = look.x; look.x = 0; return x"))["values"][0]
+
+    try:
+        await ed.call("focus_window", window="game")
+        await look()
+        turned = []
+        for x in (200, -60, 40):
+            xdo(ed, "mousemove_relative", "--", str(x), "0")
+            turned.append(await look())
+        pointer = xdo(ed, "getmouselocation").split()[0]
+        ed.check_eq((turned, pointer), ([0, 0, 0], "x:580"), "the other window's pointer")
+        await ed.call("send_input", events=[{"type": "mouse", "action": "move", "dx": 25, "dy": 0}])
+        agent = await look()
+        ed.check(abs(agent - 25) < 1, f"the agent's mouse turns the look by 25: {agent}")
+
+        xdo(ed, "windowfocus", "--sync", window)
+        for _ in range(2):
+            xdo(ed, "mousemove_relative", "8", "0")
+            turned.append(await look())
+        ed.check(abs(turned[-1] - 8) < 0.5, f"the editor has the focus and the mouse: {turned}")
     finally:
         await ed.call("play", action="stop")

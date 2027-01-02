@@ -159,6 +159,9 @@ namespace jasperengine::editor{
         bool simulateTouchFromMouse = false;
         std::optional<float> dragThreshold;
         LinuxTouch linuxTouch = LinuxTouch::NotChosen;
+        // Input > Mouse Delta: Raw, else Canvas Units, which a project without the field keeps
+        bool rawMouseDelta = false;
+        bool mouseDeltaDeclared = false;
         // Time: the fixed step and the frame delta cap, set before init in games and at Play start
         double fixedTimestep = 1.0 / 60.0;
         double maximumDeltaTime = 0.25;
